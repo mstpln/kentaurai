@@ -5,6 +5,7 @@ import { legacyBackupCapability, getLegacyBackupStatus, beginLegacyBackup, pollL
 import { multipartBackupCapability, multipartDiagnosticCapability, inspectMultipartBackupState, inspectMultipartD1Metadata, safeMultipartStartError, privateMultipartBackup } from './legacy-multipart-backup.js';
 import { importReferenceRound } from './import/reference-round-safe.js';
 import { normalizeCapturedOfficialGameSequential } from './import/official-live-sequential.js';
+import { startV75Backfill, stepV75Backfill, getV75Backfill } from './import/v75-backfill.js';
 import { captureUpcomingOfficialGames, normalizeNextPendingOfficialGame } from './import/official-live-scheduled.js';
 import { syncOnePendingHorseStartPointSource } from './import/official-start-points.js';
 import { syncOnePendingOfficialSnapshotSource } from './import/official-snapshots.js';
@@ -379,6 +380,17 @@ async function handleFetch(request, env) {
     return data ? json(data) : json({ error: 'not_found' }, 404);
   }
   if (request.method === 'POST' && path === '/v1/provider/capture') return json(await handleProviderCapture(env, await readJson(request)), 201);
+  if (request.method === 'POST' && path === '/v1/v75/backfill/start') {
+    const body = await readJson(request);
+    return json(await startV75Backfill(env, body.start_date, body.end_date, { resume: body.resume === true }), 201);
+  }
+  if (request.method === 'POST' && path === '/v1/v75/backfill/step') {
+    const body = await readJson(request);
+    return json(await stepV75Backfill(env, body.job_id));
+  }
+  if (request.method === 'GET' && path === '/v1/v75/backfill/status') {
+    return json(await getV75Backfill(env, url.searchParams.get('job_id')));
+  }
   if (request.method === 'POST' && path === '/v1/live/capture') {
     const body = await readJson(request);
     return json(await captureUpcomingOfficialGames(env, body.scheduled_at ?? Date.now(), {
@@ -832,7 +844,9 @@ async function runDailyOfficialIncremental(env, scheduledTime) {
 
 async function runDailyXlabsIncremental(env, scheduledTime) {
   const recent = await ensureRecentDailyXlabsJobs(env, scheduledTime, 3);
-  if (recent.lookbackDays !== 3 || (recent.jobs || []).some((job) => job.scope !== 'daily_v85_v86')) {
+  const continuations = recent.continuationJobs || [];
+  const jobs = [...continuations, ...(recent.jobs || [])];
+  if (recent.lookbackDays !== 3 || continuations.length > 1 || jobs.some((job) => job.scope !== 'daily_v85_v86')) {
     throw new Error('automatic X-Labs work must use the bounded daily_v85_v86 scope');
   }
   let batchCount = 0;
@@ -841,10 +855,15 @@ async function runDailyXlabsIncremental(env, scheduledTime) {
   const failures = [];
   let remaining = DAILY_XLABS_BATCH_RUNS;
 
-  for (const job of recent.jobs || []) {
+  const now = new Date(scheduledTime || Date.now()).toISOString();
+  for (const job of jobs) {
     if (remaining <= 0) break;
+    if (job.status !== 'running' || (job.retry_after && job.retry_after > now)) continue;
     try {
-      const batch = await runXlabsBackfillBatch(env, job.id);
+      const batch = await runXlabsBackfillBatch(env, job.id, {
+        now: scheduledTime || Date.now(),
+        allowPrerequisiteExpiry: !continuations.some(item => item.id === job.id)
+      });
       batchCount += 1;
       remaining -= 1;
       finalStatus = batch?.status || 'unknown';
@@ -862,6 +881,7 @@ async function runDailyXlabsIncremental(env, scheduledTime) {
   return {
     lookbackDays: recent.lookbackDays,
     jobIds: (recent.jobs || []).map((job) => job.id),
+    continuationJobIds: continuations.map(job => job.id),
     processedJobIds,
     batchCount,
     maxBatches: DAILY_XLABS_BATCH_RUNS,

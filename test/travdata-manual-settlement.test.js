@@ -12,16 +12,18 @@ const payouts={
   '6':{payoutSek:10},'5':{payoutSek:1}
 };
 
-async function seed(env,{scratched=false,payoutsValue=payouts}={}){
+async function seed(env,{scratched=false,payoutsValue=payouts,gameType='V85',date='2026-11-07'}={}){
+  const roundId=gameType+'_'+date;
+  const legCount=gameType==='V75'?7:8;
   await env.DB.prepare("INSERT INTO horses(id,canonical_name) VALUES ('horse-a','A'),('horse-b','B')").run();
   await env.DB.prepare(
-    "INSERT INTO game_rounds(id,game_type,round_date,status) VALUES ('V85_2026-11-07','V85','2026-11-07','results')"
-  ).run();
-  for(let i=1;i<=8;i++){
+    "INSERT INTO game_rounds(id,game_type,round_date,status) VALUES (?,?,?,'results')"
+  ).bind(roundId,gameType,date).run();
+  for(let i=1;i<=legCount;i++){
     await env.DB.prepare('INSERT INTO races(id,race_date,race_number,status) VALUES (?,?,?,?)')
-      .bind('settle-race-'+i,'2026-11-07',i,'results').run();
+      .bind('settle-race-'+i,date,i,'results').run();
     await env.DB.prepare('INSERT INTO game_legs(game_round_id,leg_number,race_id) VALUES (?,?,?)')
-      .bind('V85_2026-11-07',i,'settle-race-'+i).run();
+      .bind(roundId,i,'settle-race-'+i).run();
     for(let number=1;number<=2;number++){
       await env.DB.prepare('INSERT INTO race_entries(id,race_id,horse_id,start_number,scratched) VALUES (?,?,?,?,?)')
         .bind('settle-entry-'+i+'-'+number,'settle-race-'+i,
@@ -36,13 +38,14 @@ async function seed(env,{scratched=false,payoutsValue=payouts}={}){
   ).run();
   await env.DB.prepare(
     "INSERT INTO game_round_final_results(game_round_id,game_type,source_record_id,captured_at,status,payouts_json) " +
-    "VALUES ('V85_2026-11-07','V85','final-source','2026-11-07T17:00:00Z','results',?)"
-  ).bind(JSON.stringify(payoutsValue)).run();
+    "VALUES (?,?,'final-source',?,'results',?)"
+  ).bind(roundId,gameType,date+'T17:00:00Z',JSON.stringify(payoutsValue)).run();
   await syncTravdataPersonal(env,{systems:[{
-    id:'system-test',roundId:'V85_2026-11-07',gameType:'V85',
-    systemName:'Matematiskt',legs,
+    id:'system-test',roundId,gameType,
+    systemName:'Matematiskt',legs:legs.slice(0,legCount),
     createdAt:'2026-11-07T12:00:00.000Z',updatedAt:'2026-11-07T12:00:00.000Z'
   }]});
+  return roundId;
 }
 
 test('the exact-row distribution includes lower-tier wins on covered systems', () => {
@@ -54,6 +57,66 @@ test('the exact-row distribution includes lower-tier wins on covered systems', (
   assert.equal(result.payoutSek,2136);
   assert.equal(result.correctLegs,8);
   assert.deepEqual(result.winningLines,{'5':56,'6':28,'7':8,'8':1});
+});
+
+test('seven-leg V75 settles exact 7/6/5 rows and does not inherit V85 tiers or its leg count', () => {
+  const seven=legs.slice(0,7),sevenWinners=winners.slice(0,7);
+  const distribution=manualWinningRowCounts(seven,sevenWinners,'V75');
+  assert.deepEqual(distribution.slice(5),[21,7,1]);
+  assert.equal(distribution.reduce((a,b)=>a+b,0),128);
+  const outcome=evaluateManualPayout(seven,sevenWinners,'V75',payouts);
+  assert.equal(outcome.state,'settled');
+  assert.equal(outcome.payoutSek,191);
+  assert.equal(outcome.correctLegs,7);
+  assert.deepEqual(outcome.winningLines,{'5':21,'6':7,'7':1});
+  assert.equal(evaluateManualPayout(legs,winners,'V75',payouts).state,'manual_review');
+  assert.equal(evaluateManualPayout(seven,sevenWinners,'V86',payouts).state,'manual_review');
+  assert.equal(evaluateManualPayout([[1,1],...seven.slice(1)],sevenWinners,'V75',payouts).state,'manual_review');
+  assert.equal(evaluateManualPayout(seven,[0,...sevenWinners.slice(1)],'V75',payouts).state,'manual_review');
+  assert.deepEqual(evaluateManualPayout(legs,winners,'V86',payouts).winningLines,{'6':28,'7':8,'8':1});
+});
+
+test('V75 saved systems settle once at 60 ore and retain a seven-leg result', async () => {
+  const {env}=createTestEnv();
+  await seed(env,{gameType:'V75',date:'2026-12-05'});
+  const status=await settleNextTravdataManualSystems(env,{now:'2026-12-06T05:15:00Z'});
+  assert.equal(status.settled,1);
+  const {systems}=await getTravdataPersonal(env);
+  assert.equal(systems[0].stakeSek,76.8);
+  assert.equal(systems[0].payoutSek,191);
+  assert.equal(systems[0].netSek,114.2);
+  assert.equal(systems[0].correctLegs,7);
+  assert.deepEqual(systems[0].winnerNumbers,winners.slice(0,7));
+  assert.equal((await settleNextTravdataManualSystems(env,{now:'2026-12-06T05:15:00Z'})).processed,0);
+});
+
+test('only an explicit tier jackpot converts an unknown tier amount to calculated zero', async () => {
+  const jackpotPayouts={
+    '7':{payoutSek:100},'6':{payoutSek:10},'5':{payoutSek:null,jackpot:true}
+  };
+  const rawBefore=JSON.stringify(jackpotPayouts);
+  const outcome=evaluateManualPayout(legs.slice(0,7),winners.slice(0,7),'V75',jackpotPayouts);
+  assert.equal(outcome.state,'settled');
+  assert.equal(outcome.payoutSek,170);
+  assert.deepEqual(outcome.winningLines,{'5':21,'6':7,'7':1});
+  assert.equal(JSON.stringify(jackpotPayouts),rawBefore);
+  for (const tier of [undefined,{payoutSek:null},{payoutSek:null,jackpot:false},{payoutSek:null,jackpot:'true'}]) {
+    const unresolved=evaluateManualPayout(legs.slice(0,7),winners.slice(0,7),'V75',{
+      ...jackpotPayouts,'5':tier,jackpot:true
+    });
+    assert.equal(unresolved.state,'manual_review');
+    assert.equal(unresolved.reason,'verified_payout_tier_missing');
+  }
+  const {env}=createTestEnv();
+  const roundId=await seed(env,{gameType:'V75',date:'2026-12-05',payoutsValue:jackpotPayouts});
+  const status=await settleNextTravdataManualSystems(env,{now:'2026-12-06T05:15:00Z'});
+  assert.equal(status.settled,1);
+  const {systems}=await getTravdataPersonal(env);
+  assert.equal(systems[0].payoutSek,170);
+  assert.equal(systems[0].netSek,93.2);
+  const storedRaw=await env.DB.prepare('SELECT payouts_json FROM game_round_final_results WHERE game_round_id=?').bind(roundId).first();
+  assert.equal(storedRaw.payouts_json,rawBefore);
+  assert.equal(JSON.parse(storedRaw.payouts_json)['5'].payoutSek,null);
 });
 
 test('automatic manual-system settlement uses only official unique winners and verified payouts', async () => {

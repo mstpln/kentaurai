@@ -9,7 +9,7 @@ import { createTestEnv } from './helpers/d1.js';
 
 test('settings uses understandable source labels and compact status symbols', () => {
   assert.equal(friendlyRunName('official_historical_race_normalize'), 'Historiska lopp & resultat');
-  assert.equal(friendlyRunName('official_live_capture'), 'Kommande V85/V86');
+  assert.equal(friendlyRunName('official_live_capture'), 'Kommande V75/V86');
   assert.equal(friendlyRunName('xlabs_telemetry_normalize'), 'X-Labs');
 
   const html = renderAppPage();

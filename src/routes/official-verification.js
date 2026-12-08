@@ -1,4 +1,5 @@
 import { validateOfficialGamePayload } from '../import/official-live.js';
+import { officialScheduledStartAt } from '../official-time.js';
 
 const SOURCE_TYPE = 'official_provider';
 const EXTERNAL_SOURCE = 'official';
@@ -328,7 +329,11 @@ export async function verifyCapturedOfficialNormalization(env, sourceRecordId) {
   addCheck(checks, 'round.game_type', validated.gameType, round.game_type);
   addCheck(checks, 'round.round_date', validated.roundDate, round.round_date);
   addCheck(checks, 'round.status', validated.status, round.status);
-  addCheck(checks, 'round.leg_count', 8, Number(round.leg_count));
+  addCheck(checks, 'round.leg_count', validated.legCount, Number(round.leg_count));
+  if (validated.gameType === 'V75') {
+    addCheck(checks, 'round.scheduled_start_at', officialScheduledStartAt(firstRace.scheduledStartTime, validated.gameType), round.scheduled_start_at);
+    addCheck(checks, 'race.scheduled_start_at', officialScheduledStartAt(firstRace.scheduledStartTime, validated.gameType), race.scheduled_start_at);
+  }
   if (rawTrackIds.size > 1) addCheck(checks, 'round.primary_track_for_multitrack', null, round.primary_track_id);
 
   addCheck(checks, 'race.id', firstRace.id, race.id);
@@ -340,6 +345,10 @@ export async function verifyCapturedOfficialNormalization(env, sourceRecordId) {
   addCheck(checks, 'race.observation_status', NORMALIZED_QUALITY, raceObservation?.quality_status ?? null);
   addCheck(checks, 'race.source_distance_m', Number(firstRace.distance), finiteNumber(raceFields?.distanceM));
   addCheck(checks, 'race.source_start_method', firstRace.startMethod, maybeText(raceFields?.startMethod));
+  if (validated.gameType === 'V75') {
+    addCheck(checks, 'race.source_scheduled_start_time', maybeText(firstRace.scheduledStartTime), maybeText(raceFields?.scheduledStartAt));
+    addCheck(checks, 'race.source_start_time', maybeText(firstRace.startTime), maybeText(raceFields?.startTime));
+  }
 
   addCheck(checks, 'entry.horse_external_id', String(firstStart.horse.id), String(entry.horse_external_id));
   addConflictAwareNameChecks(checks, 'entry.horse_name', firstStart.horse.name, entry.horse_name, horseObservation);

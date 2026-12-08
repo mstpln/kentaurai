@@ -1,18 +1,22 @@
 import { getFinalGameResult } from './game-final-result-v1.js';
+import { GAME_TYPE_CONFIG, getGameLegCount } from './game-types.js';
 
-export const MANUAL_SETTLEMENT_TIERS = Object.freeze({
-  V85:[8,7,6,5], V86:[8,7,6]
-});
+export const MANUAL_SETTLEMENT_TIERS = Object.freeze(Object.fromEntries(
+  Object.entries(GAME_TYPE_CONFIG).map(([type, config]) => [type, config.payoutTiers])
+));
 
 /** Count exact winning rows by tier, without guessing from system-wide hits. */
-export function manualWinningRowCounts(legs, winners) {
-  if (!Array.isArray(legs) || !Array.isArray(winners) || legs.length !== 8 || winners.length !== 8) {
-    throw new Error('eight verified selections and winners are required');
+export function manualWinningRowCounts(legs, winners, gameType = 'V85') {
+  const legCount = getGameLegCount(gameType);
+  if (!legCount || !Array.isArray(legs) || !Array.isArray(winners) || legs.length !== legCount || winners.length !== legCount) {
+    throw new Error('verified selections and winners must match the game leg count');
   }
   let polynomial=[1];
-  for (let index=0;index<8;index++) {
+  for (let index=0;index<legCount;index++) {
     const selections=legs[index];
-    if (!Array.isArray(selections) || !selections.length || !Number.isInteger(winners[index])) {
+    if (!Array.isArray(selections) || !selections.length || !Number.isInteger(winners[index]) ||
+        winners[index]<1 || winners[index]>15 || selections.some(n=>!Number.isInteger(Number(n)) || Number(n)<1 || Number(n)>15) ||
+        new Set(selections.map(Number)).size!==selections.length) {
       throw new Error('unsupported manual system or winner identity');
     }
     const hits=selections.filter(n=>Number(n)===winners[index]).length;
@@ -35,14 +39,16 @@ export function evaluateManualPayout(legs, winners, gameType, officialPayouts) {
     return { state:'manual_review', reason:'verified_payouts_missing' };
   }
   let lines;
-  try { lines=manualWinningRowCounts(legs,winners); }
+  try { lines=manualWinningRowCounts(legs,winners,gameType); }
   catch { return { state:'manual_review', reason:'invalid_system_or_winners' }; }
   const correctLegs=legs.filter((numbers,index)=>numbers.includes(winners[index])).length;
   let payout=0;
   for(const tier of tiers){
     if (!lines[tier]) continue;
     const record=officialPayouts[String(tier)];
-    const amount=record?.payoutSek;
+    // A confirmed jackpot for this tier means no current payout. Keep the
+    // source's missing amount unchanged; zero is used only in this calculation.
+    const amount=record?.payoutSek==null&&record?.jackpot===true?0:record?.payoutSek;
     if (typeof amount !== 'number' || !Number.isFinite(amount) || amount < 0) {
       return { state:'manual_review', reason:'verified_payout_tier_missing', correctLegs };
     }
@@ -60,7 +66,12 @@ export function evaluateManualPayout(legs, winners, gameType, officialPayouts) {
   };
 }
 
-async function roundWinnerState(env, roundId, legs) {
+async function roundWinnerState(env, roundId, legs, gameType) {
+  const legCount = getGameLegCount(gameType);
+  if (!legCount || !Array.isArray(legs) || legs.length !== legCount ||
+      legs.some(leg => !Array.isArray(leg) || !leg.length)) {
+    return { state:'manual_review',reason:'invalid_stored_system' };
+  }
   const {results=[]}=await env.DB.prepare(
     'SELECT gl.leg_number,re.start_number,re.scratched,rr.placing,rr.result_status ' +
     'FROM game_legs gl LEFT JOIN race_entries re ON re.race_id=gl.race_id ' +
@@ -68,7 +79,10 @@ async function roundWinnerState(env, roundId, legs) {
     'WHERE gl.game_round_id=? ORDER BY gl.leg_number,re.start_number'
   ).bind(roundId).all();
   const winners=[],scratchByLeg=[];
-  for(let leg=1;leg<=8;leg++){
+  if (results.some(row => !Number.isInteger(Number(row.leg_number)) || Number(row.leg_number) < 1 || Number(row.leg_number) > legCount)) {
+    return { state:'manual_review',reason:'invalid_system_or_winners' };
+  }
+  for(let leg=1;leg<=legCount;leg++){
     const rows=results.filter(row=>Number(row.leg_number)===leg);
     if(!rows.length)return { state:'pending',reason:'entry_history_missing' };
     const winning=rows.filter(row=>row.result_status==='official'&&Number(row.placing)===1);
@@ -131,7 +145,7 @@ export async function settleNextTravdataManualSystems(env, options={}) {
       summaries.push({id:s.id,state:'manual_review'});
       continue;
     }
-    const state=await roundWinnerState(env,s.game_round_id,legs);
+    const state=await roundWinnerState(env,s.game_round_id,legs,s.game_type);
     if(state.state==='pending'){
       await updateDeferred(env,s.id,now,state.reason);
       summaries.push({id:s.id,state:'pending'});

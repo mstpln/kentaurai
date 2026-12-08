@@ -577,8 +577,12 @@ test('statistics source audit fails closed if an eligible round later loses its 
   const {env,db}=createTestEnv();
   seedRound(db);
   await seedRecordedSystem(env,db);
+  await ensureStatisticsDataBackfillQueue(env,'2100-01-01T00:00:00Z');
   db.prepare("DELETE FROM game_legs WHERE game_round_id='stats_round' AND leg_number=8").run();
-  await assert.rejects(()=>auditStatisticsRound(env,'stats_round'),/exactly eight legs/);
+  await assert.rejects(()=>auditStatisticsRound(env,'stats_round'),/exactly the required game legs/);
+  const failed=await runNextStatisticsDataBackfill(env,{roundId:'stats_round',now:'2100-01-01T00:01:00Z'});
+  assert.equal(failed.status,'manual_review');
+  assert.equal(failed.reason,'audit: audit_ineligible_or_invalid');
 });
 
 

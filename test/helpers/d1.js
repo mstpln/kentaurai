@@ -158,7 +158,9 @@ export function createTestEnv() {
     '../../migrations/0068_historical_source_provenance_recovery.sql',
     '../../migrations/0069_settings_source_health_lookup_indexes.sql',
     '../../migrations/0070_travdata_personal_v1.sql',
-    '../../migrations/0071_legacy_cleanup_private_backup.sql'
+    '../../migrations/0071_legacy_cleanup_private_backup.sql',
+    '../../migrations/0072_v75_game_support.sql',
+    '../../migrations/0073_v75_backfill_jobs.sql'
   ]) {
     db.exec(readFileSync(new URL(migration, import.meta.url), 'utf8'));
   }
@@ -173,6 +175,7 @@ export function createTestEnv() {
     env: {
       DB: new D1Adapter(db, d1Metrics, d1Faults),
       ADMIN_TOKEN: 'synthetic-test-admin-token',
+      V75_LINE_PRICE_SEK: '0.60',
       V85_LINE_PRICE_SEK: '0.50',
       V86_LINE_PRICE_SEK: '0.25',
       RAW_BUCKET: {

@@ -27,7 +27,7 @@ export function friendlyRunName(sourceType, fallback = 'Automatisk körning') {
     return 'Historiska lopp & resultat';
   }
   if (value.includes('scheduled') || value.includes('orchestrator')) return 'Schemalagd datasynk';
-  if (value.includes('live') || value.includes('calendar') || value.includes('game')) return 'Kommande V85/V86';
+  if (value.includes('live') || value.includes('calendar') || value.includes('game')) return 'Kommande V75/V86';
   if (value.includes('official') || value.includes('provider') || value.includes('race_capture')) return 'Lopp- och resultatdata';
   const candidate = String(fallback || '').trim();
   return candidate && !looksTechnical(candidate) ? candidate : 'Automatisk körning';

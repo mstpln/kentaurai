@@ -1,12 +1,10 @@
+import { normalizeGameType, getGameLegCount, gameLegCountSql, V75_RELAUNCH_DATE } from '../game-types.js';
+import { firstLegStartSql, v75RoundCutoffSql, requireV75RoundCutoff } from '../analysis-round-time.js';
 import { parsePaceSeconds } from '../statistics/horse-form-index.js';
 import { swedenDateKey } from '../statistics/core.js';
 import { raceScopeCondition } from '../race-scope.js';
 import { getCalendarYearDetailForm, getCalendarYearHorseFormsBatch } from '../entity-detail-calendar-statistics.js';
 
-function normalizeGameType(value) {
-  const type = String(value || '').toUpperCase();
-  return type === 'V85' || type === 'V86' ? type : null;
-}
 
 function clampLimit(value, fallback = 30, max = 100) {
   const parsed = Number(value);
@@ -67,6 +65,15 @@ function cutoffDateTime(roundDate, scheduledStartAt) {
   return `${roundDate}T23:59:59Z`;
 }
 
+function roundHistoryCutoff(round, leg) {
+  if (round.gameType === 'V75') return requireV75RoundCutoff({
+    bet_stop_at:round.betStopAt,
+    scheduled_start_at:round.scheduledStartAt,
+    first_leg_start:round.legs.find(item => item.legNumber === 1)?.scheduledStartAt
+  }).at;
+  return cutoffDateTime(round.roundDate, leg.scheduledStartAt || round.scheduledStartAt);
+}
+
 function priorRaceCondition(alias = 'hr') {
   return `(
     (${alias}.scheduled_start_at IS NOT NULL AND datetime(${alias}.scheduled_start_at) < datetime(?))
@@ -108,6 +115,7 @@ function formatBest(rows, field, predicate = () => true) {
 export async function listUpcomingGames(env, options = {}) {
   if (!env.DB) throw new Error('DB is not configured');
   const gameType = normalizeGameType(options.gameType);
+  if (String(options.gameType || '').trim() && String(options.gameType).trim().toLowerCase() !== 'all' && !gameType) throw new Error('unsupported game type');
   const asOfDate = String(options.asOfDate || swedenDateKey());
   const asOfNow = String(options.asOfNow || new Date().toISOString());
   const limit = clampLimit(options.limit);
@@ -121,11 +129,7 @@ export async function listUpcomingGames(env, options = {}) {
       gr.id,
       gr.game_type,
       gr.round_date,
-      COALESCE(gr.scheduled_start_at,(
-        SELECT MIN(rstart.scheduled_start_at)
-        FROM game_legs glstart JOIN races rstart ON rstart.id=glstart.race_id
-        WHERE glstart.game_round_id=gr.id
-      )) AS scheduled_start_at,
+      COALESCE(gr.scheduled_start_at,${firstLegStartSql()}) AS scheduled_start_at,
       gr.bet_stop_at,
       gr.status,
       (SELECT COUNT(*) FROM systems sx WHERE sx.game_round_id = gr.id) AS system_count,
@@ -193,28 +197,29 @@ export async function listUpcomingGames(env, options = {}) {
         )
       ) AS latest_fetched_at
     FROM game_rounds gr
-    WHERE gr.game_type IN ('V85','V86')
+    WHERE gr.game_type IN ('V75','V86')
+      AND (gr.game_type<>'V75' OR gr.round_date>='${V75_RELAUNCH_DATE}')
       AND (
         gr.round_date > ?
         OR (
           gr.round_date = ?
-          AND datetime(COALESCE(
+          AND datetime(CASE WHEN gr.game_type='V75' THEN ${v75RoundCutoffSql()} ELSE COALESCE(
             gr.bet_stop_at,
             gr.scheduled_start_at,
             (SELECT MIN(rnow.scheduled_start_at) FROM game_legs glnow JOIN races rnow ON rnow.id=glnow.race_id WHERE glnow.game_round_id=gr.id),
             gr.round_date || 'T23:59:59Z'
-          )) > datetime(?)
+          ) END) > datetime(?)
         )
       )
       ${typeFilter}
-      AND (SELECT COUNT(*) FROM game_legs gl8 WHERE gl8.game_round_id = gr.id) = 8
+      AND (SELECT COUNT(*) FROM game_legs gl8 WHERE gl8.game_round_id = gr.id) = ${gameLegCountSql()}
       AND (
         SELECT COUNT(DISTINCT gls.leg_number)
         FROM game_legs gls
         JOIN race_entries res ON res.race_id = gls.race_id
         JOIN race_results rrs ON rrs.race_entry_id = res.id AND rrs.placing = 1
         WHERE gls.game_round_id = gr.id
-      ) < 8
+      ) < ${gameLegCountSql()}
     ORDER BY gr.round_date ASC, COALESCE(gr.scheduled_start_at, gr.bet_stop_at, '') ASC, gr.id ASC
     LIMIT ?
   `).bind(...bindings).all();
@@ -252,7 +257,7 @@ export async function getUpcomingGameRound(env, roundId) {
     SELECT gr.id, gr.game_type, gr.round_date, gr.scheduled_start_at, gr.bet_stop_at, gr.status,
       (SELECT COUNT(*) FROM systems sx WHERE sx.game_round_id=gr.id) system_count
     FROM game_rounds gr
-    WHERE gr.id=? AND gr.game_type IN ('V85','V86')
+    WHERE gr.id=? AND gr.game_type IN ('V75','V85','V86')
     LIMIT 1
   `).bind(id).first();
   if (!round) return null;
@@ -269,10 +274,12 @@ export async function getUpcomingGameRound(env, roundId) {
     GROUP BY gl.leg_number,r.id,r.race_number,r.race_name,r.distance_m,r.start_method,r.scheduled_start_at,t.id,t.canonical_name
     ORDER BY gl.leg_number
   `).bind(id).all();
-  if ((legs || []).length !== 8) return null;
+  const legCount = getGameLegCount(round.game_type);
+  if ((legs || []).length !== legCount || legs.some((leg, index) => Number(leg.leg_number) !== index + 1)) return null;
   return {
     id:round.id,
     gameType:round.game_type,
+    legCount,
     roundDate:round.round_date,
     scheduledStartAt:round.scheduled_start_at,
     betStopAt:round.bet_stop_at,
@@ -301,7 +308,7 @@ export async function getUpcomingGameLeg(env, roundId, legNumber) {
   if (!round) return null;
   const leg = round.legs.find((item) => item.legNumber === Number(legNumber));
   if (!leg) return null;
-  const targetStart = cutoffDateTime(round.roundDate, leg.scheduledStartAt || round.scheduledStartAt);
+  const targetStart = roundHistoryCutoff(round, leg);
 
   const { results:entries } = await env.DB.prepare(`
     SELECT re.id race_entry_id,re.horse_id,re.driver_id,re.trainer_id,re.start_number,re.actual_lane,re.start_tier,
@@ -484,7 +491,7 @@ export async function getUpcomingEntryFacts(env, roundId, legNumber, raceEntryId
   if (!entry) return null;
 
   const asOfDate = String(options.asOfDate || swedenDateKey());
-  const targetStart = cutoffDateTime(round.roundDate, leg.scheduledStartAt || round.scheduledStartAt);
+  const targetStart = roundHistoryCutoff(round, leg);
   const priorDate = round.roundDate;
   const twelveMonthStart = rollingYearStart(asOfDate);
   const method = canonicalStartMethod(leg.startMethod);

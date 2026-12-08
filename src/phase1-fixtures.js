@@ -1,3 +1,5 @@
+import { getGameTypeConfig, V75_RELAUNCH_DATE } from './game-types.js';
+
 const demoStart = (date, track, number, distanceM, method, lane, driver, placing, kmTime, x200, x400) => ({
   date, track, raceNumber: number, distanceM, startMethod: method, lane,
   driverName: driver, placing, kmTime, first200: x200, last400: x400
@@ -84,10 +86,16 @@ const horses = [
   }
 ];
 
+function demoStartAt(date) {
+  const offset = new Intl.DateTimeFormat('en', { timeZone: 'Europe/Stockholm', timeZoneName: 'longOffset' })
+    .formatToParts(new Date(`${date}T12:00:00Z`)).find(part => part.type === 'timeZoneName').value.replace('GMT', '');
+  return `${date}T15:00:00${offset}`;
+}
+
 const round = (id, gameType, roundDate, trackNames, baseDistance, startMethod, index, demoHorses) => ({
-  id, gameType, roundDate, trackNames, scheduledStartAt: `${roundDate}T15:00:00+02:00`,
-  betStopAt: `${roundDate}T15:00:00+02:00`, roundStatus: 'upcoming', source: 'synthetic',
-  legs: Array.from({ length: 8 }, (_, i) => ({
+  id, gameType, roundDate, trackNames, scheduledStartAt: demoStartAt(roundDate),
+  betStopAt: demoStartAt(roundDate), roundStatus: 'upcoming', source: 'synthetic',
+  legs: Array.from({ length: getGameTypeConfig(gameType).legCount }, (_, i) => ({
     number: i + 1,
     raceNumber: i + 1,
     raceId: `${id}-race-${i + 1}`,
@@ -153,10 +161,10 @@ function nextWeekday(dateText, targetDay) {
 
 export function createPhase1DemoRounds(asOfDate = stockholmToday()) {
   const horsesForDate = demoHorsesFor(asOfDate);
-  const v85Date = nextWeekday(asOfDate, 6);
+  const v75Date = nextWeekday(asOfDate < V75_RELAUNCH_DATE ? addDays(V75_RELAUNCH_DATE, -1) : asOfDate, 6);
   const v86Date = nextWeekday(asOfDate, 3);
   return [
-    round(`demo-v85-${v85Date}`, 'V85', v85Date, 'Solvalla · Åby', 2140, 'Auto', 0, horsesForDate),
+    round(`demo-v75-${v75Date}`, 'V75', v75Date, 'Solvalla · Åby', 2140, 'Auto', 0, horsesForDate),
     round(`demo-v86-${v86Date}`, 'V86', v86Date, 'Bergsåker · Jägersro', 1640, 'Auto', 1, horsesForDate)
   ];
 }
@@ -164,14 +172,12 @@ export function createPhase1DemoRounds(asOfDate = stockholmToday()) {
 export const PHASE1_DEMO_ROUNDS = Object.freeze(createPhase1DemoRounds());
 
 export function createPhase1DemoHistoricalRound(asOfDate = stockholmToday()) {
-  const date = addDays(asOfDate, -30);
-  const sourceRound = createPhase1DemoRounds(asOfDate)[0];
+  const date = [addDays(asOfDate, -30), '2026-11-21'].sort()[0];
+  const sourceRound = round(`demo-v85-historical-${date}`, 'V85', date, 'Åby', 2140, 'Auto', 0, demoHorsesFor(date));
   return {
     ...sourceRound,
     id: `demo-v85-historical-${date}`,
     roundDate: date,
-    scheduledStartAt: `${date}T15:00:00+02:00`,
-    betStopAt: `${date}T15:00:00+02:00`,
     roundStatus: 'settled',
     historical: true,
     legs: sourceRound.legs.map(leg => ({
@@ -190,14 +196,14 @@ const manySpikePicks = picks([[1], [2], [3, 6], [5], [2, 7], [4], [3, 9], [6]]);
 const winningNumbers = [1, 4, 6, 5, 2, 8, 9, 6];
 const demoSystem = (id, roundId, gameType, name, legs, { state = 'settled', payout = 0, historical = false } = {}) => {
   const rowCount = legs.reduce((sum, leg) => sum * leg.length, 1);
-  const stakeSek = rowCount * (gameType === 'V85' ? 0.5 : 0.25);
+  const stakeSek = Math.round(rowCount * getGameTypeConfig(gameType).linePriceSek * 100) / 100;
   return {
     id, roundId, gameType, roundDate: historical ? '2025-11-08' : roundId.includes('v86') ? '2026-06-24' : '2026-06-20',
     trackNames: historical ? 'Åby' : roundId.includes('v86') ? 'Bergsåker · Jägersro' : 'Solvalla · Åby',
     systemName: name, legs, rowCount, stakeSek, settlementState: state,
     payoutSek: state === 'settled' ? payout : null,
     netSek: state === 'settled' ? payout - stakeSek : null,
-    winnerNumbers: state === 'settled' ? winningNumbers : null,
+    winnerNumbers: state === 'settled' ? winningNumbers.slice(0, getGameTypeConfig(gameType).legCount) : null,
     source: 'synthetic',
     correctLegs: state === 'settled' ? legs.reduce((n, leg, i) => n + (leg.includes(winningNumbers[i]) ? 1 : 0), 0) : null,
     historical, registrationType: historical ? 'Historisk registrering' : 'Registrerad'
@@ -209,6 +215,8 @@ const baseDemoSystems = [
     picks([[1, 2, 3, 4, 5, 6, 7, 8, 9, 10], [1, 2, 3, 4, 5, 6, 7, 8, 9, 10], [1, 2, 3, 4, 5, 6, 7, 8, 9, 10], [1, 2, 3, 4, 5], [1, 2, 3, 4, 5], [1], [1], [1]]), { payout: 8750 }),
   demoSystem('demo-sys-v85-win', 'demo-v85-2026-06-20', 'V85', 'Lördagsraden', standardPicks, { payout: 1260 }),
   demoSystem('demo-sys-v85-loss', 'demo-v85-2026-06-20', 'V85', 'Extra gardering', noSpikePicks, { payout: 0 }),
+  demoSystem('demo-sys-v75-win', 'demo-v75-settled', 'V75', 'Sju avdelningar', standardPicks.slice(0, 7), { payout: 450 }),
+  demoSystem('demo-sys-v75-loss', 'demo-v75-settled', 'V75', 'Extra V75-system', noSpikePicks.slice(0, 7), { payout: 0 }),
   demoSystem('demo-sys-v86-zero', 'demo-v86-settled', 'V86', 'Avslutad onsdagsrad', noSpikePicks, { payout: 64 }),
   demoSystem('demo-sys-v86-pending', 'demo-v86-2026-06-24', 'V86', 'Onsdagsrad', manySpikePicks, { state: 'pending' }),
   demoSystem('demo-sys-historical', 'demo-v85-historical-2025-11-08', 'V85', 'Historisk registrering', manySpikePicks, { payout: 0, historical: true })
@@ -216,7 +224,7 @@ const baseDemoSystems = [
 
 export function createPhase1DemoSystems(rounds = PHASE1_DEMO_ROUNDS, asOfDate = stockholmToday()) {
   const v86 = rounds.find((roundItem) => roundItem.gameType === 'V86');
-  const historicalDate = addDays(asOfDate, -30);
+  const historicalDate = createPhase1DemoHistoricalRound(asOfDate).roundDate;
   return baseDemoSystems.map((system) => {
     if (system.historical) {
       return { ...system, roundId: `demo-v85-historical-${historicalDate}`, roundDate: historicalDate };
@@ -225,8 +233,12 @@ export function createPhase1DemoSystems(rounds = PHASE1_DEMO_ROUNDS, asOfDate = 
       return { ...system, roundDate: historicalDate, trackNames: 'Åby' };
     }
     if (system.id === 'demo-sys-v85-win' || system.id === 'demo-sys-v85-loss') {
-      const settledDate = addDays(asOfDate, -7);
+      const settledDate = [addDays(asOfDate, -7), '2026-11-21'].sort()[0];
       return { ...system, roundId: `demo-v85-settled-${settledDate}`, roundDate: settledDate, trackNames: 'Solvalla · Åby' };
+    }
+    if (system.gameType === 'V75') {
+      const settledDate = [addDays(asOfDate, -7), V75_RELAUNCH_DATE].sort().at(-1);
+      return { ...system, roundId: `demo-v75-settled-${settledDate}`, roundDate: settledDate, trackNames: 'Solvalla · Åby' };
     }
     if (system.id === 'demo-sys-v86-zero') {
       const settledDate = addDays(asOfDate, -14);
@@ -236,7 +248,7 @@ export function createPhase1DemoSystems(rounds = PHASE1_DEMO_ROUNDS, asOfDate = 
       return { ...system, roundId: v86?.id || system.roundId, roundDate: v86?.roundDate || system.roundDate, trackNames: v86?.trackNames || system.trackNames };
     }
     return system;
-  });
+  }).filter(system => system.gameType !== 'V75' || system.roundDate < asOfDate);
 }
 
 export const PHASE1_DEMO_SYSTEMS = Object.freeze(createPhase1DemoSystems());

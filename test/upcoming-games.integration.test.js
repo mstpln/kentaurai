@@ -15,7 +15,7 @@ function seedUpcoming(db) {
   db.prepare("INSERT INTO drivers (id,canonical_name) VALUES ('driver_1','Synthetic Driver')").run();
   db.prepare("INSERT INTO trainers (id,canonical_name) VALUES ('trainer_1','Synthetic Trainer')").run();
   db.prepare("INSERT INTO horses (id,canonical_name,sex) VALUES ('horse_1','Synthetic Horse','gelding')").run();
-  db.prepare("INSERT INTO game_rounds (id,game_type,round_date,primary_track_id,scheduled_start_at,bet_stop_at,status) VALUES ('round_up','V85','2099-09-20','track_a','2099-09-20T16:20:00Z','2099-09-20T16:10:00Z','upcoming')").run();
+  db.prepare("INSERT INTO game_rounds (id,game_type,round_date,primary_track_id,scheduled_start_at,bet_stop_at,status) VALUES ('round_up','V86','2099-09-20','track_a','2099-09-20T16:20:00Z','2099-09-20T16:10:00Z','upcoming')").run();
 
   for (let leg=1; leg<=8; leg+=1) {
     db.prepare("INSERT INTO races (id,track_id,race_date,race_number,scheduled_start_at,distance_m,start_method,first_prize_sek,status) VALUES (?,?,?,?,?,?,?,?,?)")
@@ -61,16 +61,99 @@ test('canonical distance grouping keeps nearby standard distances together', () 
 test('upcoming list exposes only factual round status, X-Labs coverage and fetch freshness', async () => {
   const { env, db } = createTestEnv();
   seedUpcoming(db);
-  const data = await listUpcomingGames(env, { asOfDate:'2099-09-01' });
+  const data = await listUpcomingGames(env, { gameType:'all', asOfDate:'2099-09-01' });
   assert.equal(data.items.length, 1);
   const round=data.items[0];
-  assert.equal(round.gameType, 'V85');
+  assert.equal(round.gameType, 'V86');
   assert.equal(round.trackNames, 'Synthetic Park');
   assert.equal(round.systemRegistered, true);
   assert.deepEqual(round.xlabsCoverage, { covered:1, activeEntries:8 });
   assert.equal(round.latestFetchedAt, '2099-09-19T09:05:00Z');
   assert.equal('strength' in round, false);
   assert.equal('probability' in round, false);
+});
+
+test('active selection accepts seven-leg V75 and excludes V85 while keeping historical detail readable', async () => {
+  const {env,db}=createTestEnv();
+  seedUpcoming(db);
+  db.prepare("UPDATE game_rounds SET game_type='V85' WHERE id='round_up'").run();
+  assert.equal((await listUpcomingGames(env,{asOfDate:'2099-09-01'})).items.length,0);
+  assert.equal((await getUpcomingGameLeg(env,'round_up',8)).leg.legNumber,8);
+  db.prepare("UPDATE game_rounds SET game_type='V75' WHERE id='round_up'").run();
+  assert.equal((await listUpcomingGames(env,{asOfDate:'2099-09-01'})).items.length,0,'eight legs are invalid for V75');
+  db.prepare("DELETE FROM game_legs WHERE game_round_id='round_up' AND leg_number=8").run();
+  const current=await listUpcomingGames(env,{gameType:'V75',asOfDate:'2099-09-01'});
+  assert.equal(current.items.length,1);
+  assert.equal(current.items[0].legCount,7);
+  assert.equal(current.items[0].xlabsCoverage.activeEntries,7);
+  db.prepare("UPDATE game_rounds SET round_date='2026-11-27' WHERE id='round_up'").run();
+  assert.equal((await listUpcomingGames(env,{asOfDate:'2026-01-01'})).items.length,0);
+  db.prepare("UPDATE game_rounds SET round_date='2026-11-28' WHERE id='round_up'").run();
+  assert.equal((await listUpcomingGames(env,{asOfDate:'2026-01-01'})).items.length,1);
+  await assert.rejects(()=>listUpcomingGames(env,{gameType:'V7'}),/unsupported game type/);
+});
+
+test('V75 upcoming eligibility and displayed start never substitute a later leg for an unknown first leg', async () => {
+  const {env,db}=createTestEnv();
+  seedUpcoming(db);
+  db.prepare("UPDATE game_rounds SET game_type='V75',scheduled_start_at=NULL,bet_stop_at=NULL WHERE id='round_up'").run();
+  db.prepare("DELETE FROM game_legs WHERE game_round_id='round_up' AND leg_number=8").run();
+  db.prepare("UPDATE races SET scheduled_start_at=NULL WHERE id='race_1'").run();
+  const sameDay={asOfDate:'2099-09-20',asOfNow:'2099-09-20T15:00:00Z'};
+  assert.equal((await listUpcomingGames(env,sameDay)).items.length,0,
+    'later legs cannot establish that a same-day round is still open');
+  const future=await listUpcomingGames(env,{asOfDate:'2099-09-19',asOfNow:'2099-09-19T15:00:00Z'});
+  assert.equal(future.items.length,1);
+  assert.equal(future.items[0].scheduledStartAt,null,'unknown first-leg time remains unknown on the future-round card');
+
+  db.prepare("UPDATE races SET scheduled_start_at='2099-09-20T14:00:00Z' WHERE id='race_1'").run();
+  assert.equal((await listUpcomingGames(env,sameDay)).items.length,0,'a known first-leg start closes the round');
+  const before=await listUpcomingGames(env,{...sameDay,asOfNow:'2099-09-20T13:00:00Z'});
+  assert.equal(before.items[0].scheduledStartAt,'2099-09-20T14:00:00Z');
+
+  db.prepare("UPDATE races SET scheduled_start_at=NULL WHERE id='race_1'").run();
+  db.prepare("UPDATE game_rounds SET bet_stop_at='2099-09-20T16:00:00Z' WHERE id='round_up'").run();
+  const trusted=await listUpcomingGames(env,sameDay);
+  assert.equal(trusted.items.length,1,'an explicit round bet stop remains a valid deadline');
+  assert.equal(trusted.items[0].scheduledStartAt,null,'bet stop is not presented as a scheduled start');
+  assert.equal((await listUpcomingGames(env,{...sameDay,asOfNow:'2099-09-20T16:00:00Z'})).items.length,0);
+
+  db.prepare("UPDATE game_rounds SET game_type='V86',bet_stop_at=NULL WHERE id='round_up'").run();
+  db.prepare("INSERT INTO game_legs(game_round_id,leg_number,race_id) VALUES('round_up',8,'race_8')").run();
+  const legacy=await listUpcomingGames(env,sameDay);
+  assert.equal(legacy.items.length,1,'the existing V86 fallback remains unchanged');
+  assert.equal(legacy.items[0].scheduledStartAt,'2099-09-20T17:00:00Z');
+});
+
+test('all V75 leg history uses the verified round cutoff and fails closed when only later-leg times are known', async () => {
+  const {env,db}=createTestEnv();
+  seedUpcoming(db);
+  db.prepare("UPDATE game_rounds SET game_type='V75',scheduled_start_at=NULL,bet_stop_at=NULL WHERE id='round_up'").run();
+  db.prepare("DELETE FROM game_legs WHERE game_round_id='round_up' AND leg_number=8").run();
+  db.prepare("UPDATE races SET scheduled_start_at='2099-09-20T14:00:00Z' WHERE id='race_1'").run();
+  db.prepare("INSERT INTO races(id,track_id,race_date,race_number,scheduled_start_at,start_method) VALUES('late_history','track_a','2099-09-20',20,'2099-09-20T14:30:00Z','auto')").run();
+  db.prepare("INSERT INTO race_entries(id,race_id,horse_id,start_number,scratched) VALUES('late_entry','late_history','horse_2',1,0)").run();
+  db.prepare("INSERT INTO race_results(race_entry_id,placing,gallop,result_status) VALUES('late_entry',1,0,'final')").run();
+  db.prepare("INSERT INTO source_records(id,source_type,external_id,fetched_at,quality_status) VALUES('late_xlabs','xlabs_race_json','late_history','2099-09-20T14:45:00Z','normalized')").run();
+  db.prepare("INSERT INTO xlabs_data(id,race_entry_id,first_200_time,last_400_time,quality_status,source_record_id) VALUES('late_measurement','late_entry','1.05,0','1.06,0','xlabs-telemetry-v1','late_xlabs')").run();
+  let leg=await getUpcomingGameLeg(env,'round_up',2);
+  assert.equal(leg.entries[0].fastestFirst200.value,null,'a later-leg card excludes history after the V75 round start');
+  let facts=await getUpcomingEntryFacts(env,'round_up',2,'entry_2',{asOfDate:'2099-09-20'});
+  assert.equal(facts.metrics.rolling12Months.starts,0);
+
+  db.prepare("UPDATE races SET scheduled_start_at=NULL WHERE id='race_1'").run();
+  await assert.rejects(()=>getUpcomingGameLeg(env,'round_up',2),/no verified first-leg cutoff/);
+  await assert.rejects(()=>getUpcomingEntryFacts(env,'round_up',2,'entry_2'),/no verified first-leg cutoff/);
+  db.prepare("UPDATE game_rounds SET scheduled_start_at='2099-09-20T14:00:00' WHERE id='round_up'").run();
+  await assert.rejects(()=>getUpcomingGameLeg(env,'round_up',2),/no verified first-leg cutoff/,
+    'offsetless raw strings are not accepted as canonical database times');
+
+  db.prepare("UPDATE game_rounds SET game_type='V86',scheduled_start_at=NULL WHERE id='round_up'").run();
+  db.prepare("INSERT INTO game_legs(game_round_id,leg_number,race_id) VALUES('round_up',8,'race_8')").run();
+  leg=await getUpcomingGameLeg(env,'round_up',2);
+  assert.equal(leg.entries[0].fastestFirst200.value,'1.05,0','the existing V86 per-leg history convention is preserved');
+  facts=await getUpcomingEntryFacts(env,'round_up',2,'entry_2',{asOfDate:'2099-09-20'});
+  assert.equal(facts.metrics.rolling12Months.starts,1);
 });
 
 test('upcoming leg uses fastest first 200 from matching start method and fastest last 400 overall', async () => {

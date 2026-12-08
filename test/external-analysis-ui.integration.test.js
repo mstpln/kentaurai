@@ -11,9 +11,9 @@ async function cookie(env) {
 
 function seedRound(db) {
   db.prepare("INSERT INTO tracks (id,canonical_name,country_code) VALUES ('ui-track','UI Track','SE')").run();
-  db.prepare("INSERT INTO game_rounds (id,game_type,round_date,scheduled_start_at,bet_stop_at,status) VALUES ('ui-round','V85','2099-10-01','2099-10-01T14:00:00Z','2099-10-01T13:55:00Z','upcoming')").run();
+  db.prepare("INSERT INTO game_rounds (id,game_type,round_date,scheduled_start_at,bet_stop_at,status) VALUES ('ui-round','V75','2099-10-01','2099-10-01T14:00:00Z','2099-10-01T13:55:00Z','upcoming')").run();
   db.prepare("INSERT INTO source_records (id,source_type,fetched_at,quality_status) VALUES ('ui-source','official_provider','2026-09-18T10:00:00Z','normalized_verified_subset')").run();
-  for (let leg=1; leg<=8; leg+=1) {
+  for (let leg=1; leg<=7; leg+=1) {
     const race='ui-race-'+leg;
     db.prepare("INSERT INTO races (id,track_id,race_date,race_number,scheduled_start_at,distance_m,start_method,status) VALUES (?, 'ui-track','2099-10-01',?,'2099-10-01T14:00:00Z',2140,'auto','upcoming')").run(race,leg);
     db.prepare("INSERT INTO game_legs (game_round_id,leg_number,race_id) VALUES ('ui-round',?,?)").run(leg,race);
@@ -69,7 +69,7 @@ test('authenticated external workflow serves round-scoped analysis and registrat
   assert.match(response.headers.get('content-disposition'),/kentaurai-market_ui-round\.json/);
   data = await response.json();
   assert.equal(data.round.id,'ui-round');
-  assert.equal(data.market.betting.length,16);
+  assert.equal(data.market.betting.length,14);
 
   response = await worker.fetch(new Request('https://example.test/app/api/settings/external-evidence-context?round_id=ui-round',{headers}),env,{});
   assert.equal(response.status,200);
@@ -94,12 +94,12 @@ test('authenticated external workflow serves round-scoped analysis and registrat
   assert.match(response.headers.get('content-disposition'),/kentaurai-system-import_ui-round\.json/);
   data = await response.json();
   assert.equal(data.round.id,'ui-round');
-  assert.equal(data.legs.length,8);
+  assert.equal(data.legs.length,7);
 
   response = await worker.fetch(new Request('https://example.test/app/api/settings/external-step1-prompt?provider=openai',{headers}),env,{});
   assert.equal(response.status,200);
   data = await response.json();
-  assert.equal(data.prompt_version,'external-analysis-prompt-v3');
+  assert.equal(data.prompt_version,'external-analysis-prompt-v4');
   assert.match(data.prompt,/Marknadsblind sportslig analys/);
   assert.match(data.prompt,/ANTI-FLATTENING-KONTROLL/);
   assert.match(data.prompt,/Trolig positionering när loppet satt sig/);

@@ -1,3 +1,6 @@
+import { firstLegStartSql, requireV75RoundCutoff } from './analysis-round-time.js';
+import { officialScheduledStartAt } from './official-time.js';
+
 function finiteOrNull(value) {
   if (value == null || value === '') return null;
   const number = Number(value);
@@ -64,7 +67,7 @@ function compareRace(row, observation, mismatches) {
     ['race_name', row.race_name || null, fields.raceName || null],
     ['distance_m', finiteOrNull(row.distance_m), finiteOrNull(fields.distanceM)],
     ['start_method', normalizeMethod(row.start_method), normalizeMethod(fields.startMethod)],
-    ['scheduled_start_at', instantOrNull(row.scheduled_start_at), instantOrNull(fields.scheduledStartAt)]
+    ['scheduled_start_at', instantOrNull(row.scheduled_start_at), instantOrNull(officialScheduledStartAt(fields.scheduledStartAt, row.game_type))]
   ];
   for (const [field, canonical, observed] of pairs) {
     if (observed == null && canonical == null) continue;
@@ -74,13 +77,14 @@ function compareRace(row, observation, mismatches) {
 
 async function targetRows(env, roundId) {
   const { results } = await env.DB.prepare(`
-    SELECT gl.leg_number,r.id AS race_id,r.race_date,r.race_name,r.distance_m,r.start_method,r.scheduled_start_at,
+    SELECT gr.game_type,gl.leg_number,r.id AS race_id,r.race_date,r.race_name,r.distance_m,r.start_method,r.scheduled_start_at,
       (SELECT external_id FROM track_external_ids x WHERE x.track_id=r.track_id AND x.source_type='official' ORDER BY external_id LIMIT 1) AS track_external_id,
       re.id AS race_entry_id,re.start_number,re.actual_lane,re.start_tier,re.handicap_m,re.actual_start_distance_m,re.scratched,
       (SELECT external_id FROM horse_external_ids x WHERE x.horse_id=re.horse_id AND x.source_type='official' ORDER BY external_id LIMIT 1) AS horse_external_id,
       (SELECT external_id FROM driver_external_ids x WHERE x.driver_id=re.driver_id AND x.source_type='official' ORDER BY external_id LIMIT 1) AS driver_external_id,
       (SELECT external_id FROM trainer_external_ids x WHERE x.trainer_id=re.trainer_id AND x.source_type='official' ORDER BY external_id LIMIT 1) AS trainer_external_id
     FROM game_legs gl
+    JOIN game_rounds gr ON gr.id=gl.game_round_id
     JOIN races r ON r.id=gl.race_id
     JOIN race_entries re ON re.race_id=r.id
     WHERE gl.game_round_id=?
@@ -91,12 +95,13 @@ async function targetRows(env, roundId) {
 
 async function effectiveAsOf(env, roundId, requestedAsOf) {
   const row = await env.DB.prepare(`
-    SELECT gr.bet_stop_at,gr.scheduled_start_at,
-      (SELECT MIN(r.scheduled_start_at) FROM game_legs gl JOIN races r ON r.id=gl.race_id WHERE gl.game_round_id=gr.id) AS first_leg_start
+    SELECT gr.game_type,gr.bet_stop_at,gr.scheduled_start_at,
+      ${firstLegStartSql()} AS first_leg_start
     FROM game_rounds gr WHERE gr.id=? LIMIT 1
   `).bind(String(roundId)).first();
-  if (!row) throw new Error('V85/V86 round was not found');
-  const cutoffValue = [row.bet_stop_at, row.scheduled_start_at, row.first_leg_start].find((value) => Number.isFinite(Date.parse(String(value ?? ''))));
+  if (!row) throw new Error('V75/V85/V86 round was not found');
+  const cutoffValue = row.game_type === 'V75' ? requireV75RoundCutoff(row).at
+    : [row.bet_stop_at, row.scheduled_start_at, row.first_leg_start].find((value) => Number.isFinite(Date.parse(String(value ?? ''))));
   if (!cutoffValue) throw new Error('round has no verified pre-market cutoff');
   const cutoffMs = Date.parse(cutoffValue);
   const requestedMs = requestedAsOf == null ? Date.now() : Date.parse(String(requestedAsOf));

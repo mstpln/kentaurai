@@ -1,3 +1,5 @@
+import { getGameLegCount, gameLegCountSql } from './game-types.js';
+import { v75RoundCutoffSql } from './analysis-round-time.js';
 import { createPreMarketAnalysisPackV3 } from './analysis-pack-v3.js';
 import { persistAnalysisFormSnapshots, persistHistoricalFormSnapshots } from './analysis-form-snapshot-v1.js';
 import { stableId } from './ids.js';
@@ -180,7 +182,7 @@ async function step1Lineage(env, roundId, system) {
   };
 }
 
-async function legacyFormLineage(env, roundId, system, preRaceCutoff) {
+async function legacyFormLineage(env, roundId, system, preRaceCutoff, legCount) {
   if (!system?.model_version_id || !system?.created_at || !preRaceCutoff) return null;
   const {results}=await env.DB.prepare(`
     SELECT gl.leg_number,
@@ -198,17 +200,17 @@ async function legacyFormLineage(env, roundId, system, preRaceCutoff) {
     WHERE gl.game_round_id=?
     ORDER BY gl.leg_number
   `).bind(system.model_version_id,system.created_at,preRaceCutoff,system.created_at,roundId).all();
-  if ((results || []).length!==8) return null;
+  if ((results || []).length!==legCount) return null;
   const cutoffMs=Date.parse(preRaceCutoff);
   if (!Number.isFinite(cutoffMs)) return null;
   const asOfByLeg=new Map();
   for(const row of results || []){
     const leg=Number(row.leg_number);
     const ms=Date.parse(String(row.data_snapshot_at || ''));
-    if(!Number.isInteger(leg) || leg<1 || leg>8 || !Number.isFinite(ms) || ms>cutoffMs) return null;
+    if(!Number.isInteger(leg) || leg<1 || leg>legCount || !Number.isFinite(ms) || ms>cutoffMs) return null;
     asOfByLeg.set(leg,new Date(ms).toISOString());
   }
-  if(asOfByLeg.size!==8) return null;
+  if(asOfByLeg.size!==legCount) return null;
   const snapshotRef=stableId(
     'historical-form',
     HORSE_FORM_INDEX_VERSION,
@@ -235,7 +237,7 @@ export async function auditStatisticsRound(env, roundId) {
 
   const round=await env.DB.prepare(`
     SELECT id,game_type,round_date,status,
-      (SELECT value FROM (
+      (CASE WHEN game_type='V75' THEN ${v75RoundCutoffSql('game_rounds')} ELSE (SELECT value FROM (
         SELECT game_rounds.bet_stop_at AS value
         UNION ALL SELECT game_rounds.scheduled_start_at
         UNION ALL SELECT (SELECT r.scheduled_start_at
@@ -243,15 +245,15 @@ export async function auditStatisticsRound(env, roundId) {
                           WHERE gl.game_round_id=game_rounds.id AND r.scheduled_start_at IS NOT NULL
                           ORDER BY julianday(r.scheduled_start_at) ASC
                           LIMIT 1)
-      ) WHERE value IS NOT NULL ORDER BY julianday(value) ASC LIMIT 1) AS pre_race_cutoff
+      ) WHERE value IS NOT NULL ORDER BY julianday(value) ASC LIMIT 1) END) AS pre_race_cutoff
     FROM game_rounds
-    WHERE id=? AND game_type IN ('V85','V86')
+    WHERE id=? AND game_type IN ('V75','V85','V86')
     LIMIT 1
   `).bind(id).first();
-  if (!round) throw new Error('V85/V86 round was not found');
+  if (!round) throw new Error('V75/V85/V86 round was not found');
 
   const legCount=await scalar(env,'SELECT COUNT(*) n FROM game_legs WHERE game_round_id=?',[id]);
-  if (legCount!==8) throw new Error('round does not have exactly eight legs');
+  if (legCount!==getGameLegCount(round.game_type)) throw new Error('round does not have exactly the required game legs');
 
   const system=await primarySystem(env,id);
   if (!system) throw new Error('round has no registered system');
@@ -272,10 +274,10 @@ export async function auditStatisticsRound(env, roundId) {
       kind:'step1_pack',
       audited:true,
       snapshotRef:lineage.packId,
-      asOfByLeg:new Map(Array.from({length:8},(_,index)=>[index+1,normalizedAsOf]))
+      asOfByLeg:new Map(Array.from({length:legCount},(_,index)=>[index+1,normalizedAsOf]))
     };
   } else if (!lineage || (lineage.source==='system_metrics' && !lineage.audited)) {
-    formLineage=await legacyFormLineage(env,id,system,round.pre_race_cutoff);
+    formLineage=await legacyFormLineage(env,id,system,round.pre_race_cutoff,legCount);
   } else if (!lineage.audited) {
     formLineageIssue='step1_lineage_provenance_unverified';
   } else {
@@ -431,11 +433,11 @@ export async function auditStatisticsRound(env, roundId) {
 
   const integrityReasons=[];
   if (ambiguousWinnerLegs>0) integrityReasons.push('ambiguous_factual_winners');
-  if (selectionLegs!==8 || spikeCount!==3 || spikeLegs!==3 || singletonSpikeLegs!==3 || invalidSelections>0) {
+  if (selectionLegs!==legCount || spikeCount!==3 || spikeLegs!==3 || singletonSpikeLegs!==3 || invalidSelections>0) {
     integrityReasons.push('malformed_registered_system');
   }
 
-  const resultStatus=ambiguousWinnerLegs>0 ? 'unavailable' : winnerLegs===8 ? 'complete' : 'pending';
+  const resultStatus=ambiguousWinnerLegs>0 ? 'unavailable' : winnerLegs===legCount ? 'complete' : 'pending';
   let finalMarketStatus='pending';
   if (finalResult && activeEntries===0) finalMarketStatus='unavailable';
   else if (finalResult && activeEntries>0 && closingMarketCount>=activeEntries) finalMarketStatus='complete';
@@ -513,7 +515,7 @@ function classifyFormReplayError(error) {
   const message=String(error?.message || error || '').toLowerCase();
   if (message.includes('no active horse entries')) return { terminal:true,errorClass:'form_replay_no_active_entries' };
   if (message.includes('step1_replay_fingerprint_mismatch')) return { terminal:true,errorClass:'step1_replay_fingerprint_mismatch' };
-  if (message.includes('does not have exactly eight legs')) return { terminal:true,errorClass:'form_replay_invalid_round_shape' };
+  if (/(?:does not have|must contain) exactly (?:eight|seven|[78]|the required game)(?: ordered)? legs/.test(message)) return { terminal:true,errorClass:'form_replay_invalid_round_shape' };
   if (/temporar|timeout|timed out|busy|locked|network|storage|d1_error|internal error/.test(message)) {
     return { terminal:false,errorClass:'form_replay_transient' };
   }
@@ -528,7 +530,7 @@ function classifyClosingMarketError(error) {
 
 function classifyAuditError(error) {
   const message=String(error?.message || error || '').toLowerCase();
-  if (/not found|no registered system|does not have exactly eight legs|not eligible/.test(message)) {
+  if (/not found|no registered system|does not have exactly (?:eight|the required game) legs|not eligible/.test(message)) {
     return { terminal:true,errorClass:'audit_ineligible_or_invalid' };
   }
   return { terminal:false,errorClass:'audit_retryable_error' };
@@ -577,9 +579,9 @@ export async function ensureStatisticsDataBackfillQueue(env, value = Date.now())
     SELECT gr.id,'pending','pending','pending','pending','pending',
            'unavailable','unavailable','unavailable',?,'waiting',?
     FROM game_rounds gr
-    WHERE gr.game_type IN ('V85','V86')
+    WHERE gr.game_type IN ('V75','V85','V86')
       AND EXISTS (SELECT 1 FROM systems s WHERE s.game_round_id=gr.id)
-      AND (SELECT COUNT(*) FROM game_legs gl WHERE gl.game_round_id=gr.id)=8
+      AND (SELECT COUNT(*) FROM game_legs gl WHERE gl.game_round_id=gr.id)=${gameLegCountSql()}
       AND datetime(COALESCE(gr.bet_stop_at,gr.scheduled_start_at,gr.round_date || 'T23:59:59Z')) < datetime(?)
   `).bind(at,at,at).run();
   return { version:STATISTICS_DATA_BACKFILL_VERSION,created:Number(result.meta?.changes || 0) };
@@ -596,7 +598,7 @@ async function nextQueuedRound(env, at) {
         SELECT 1
         FROM game_rounds gr
         WHERE gr.id=statistics_data_backfill_rounds.game_round_id
-          AND gr.game_type IN ('V85','V86')
+          AND gr.game_type IN ('V75','V85','V86')
           AND datetime(COALESCE(gr.bet_stop_at,gr.scheduled_start_at,gr.round_date || 'T23:59:59Z')) < datetime(?)
       )
     ORDER BY CASE work_state
@@ -804,7 +806,7 @@ export async function runNextStatisticsDataBackfill(env, options = {}) {
         FROM statistics_data_backfill_rounds s
         JOIN game_rounds gr ON gr.id=s.game_round_id
         WHERE s.game_round_id=?
-          AND gr.game_type IN ('V85','V86')
+          AND gr.game_type IN ('V75','V85','V86')
           AND datetime(COALESCE(gr.bet_stop_at,gr.scheduled_start_at,gr.round_date || 'T23:59:59Z')) < datetime(?)
         LIMIT 1
       `).bind(requested,at).first()

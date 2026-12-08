@@ -1,3 +1,4 @@
+import { getGameLegCount } from './game-types.js';
 import { stableId } from './ids.js';
 import { getCalendarYearHorseFormsBatch } from './entity-detail-calendar-statistics.js';
 import { HORSE_FORM_INDEX_VERSION } from './statistics/horse-form-index.js';
@@ -121,8 +122,11 @@ export async function persistHistoricalFormSnapshots(env, { roundId, snapshotRef
     ORDER BY gl.leg_number,re.start_number,re.id
   `).bind(id).all();
 
+  const round = await env.DB.prepare('SELECT game_type FROM game_rounds WHERE id=? LIMIT 1').bind(id).first();
+  const legCount = getGameLegCount(round?.game_type);
+  if (!legCount || asOfByLeg.size !== legCount) throw new Error('verified Form lineage must cover every game leg');
   const rows=[];
-  for(let legNumber=1;legNumber<=8;legNumber+=1){
+  for(let legNumber=1;legNumber<=legCount;legNumber+=1){
     const asOf=String(asOfByLeg.get(legNumber) || '').trim();
     if(!asOf || !Number.isFinite(Date.parse(asOf))) throw new Error(`verified Form as-of is missing for leg ${legNumber}`);
     const entries=(results || [])
@@ -148,11 +152,14 @@ export async function persistAnalysisFormSnapshots(env, pack) {
   const asOf = String(pack?.manifest?.as_of || '').trim();
   if (!roundId || !packId || !Number.isFinite(Date.parse(asOf))) throw new Error('analysis pack identity is incomplete');
 
+  const round = await env.DB.prepare('SELECT game_type FROM game_rounds WHERE id=? LIMIT 1').bind(roundId).first();
+  const legCount = getGameLegCount(round?.game_type);
+  if (!legCount) throw new Error('analysis pack has an unsupported round');
   const byLeg = new Map();
   for (const file of pack.files || []) {
     const payload = parsePayload(file);
     const legNumber = Number(payload?.leg_number);
-    if (!Number.isInteger(legNumber) || legNumber < 1 || legNumber > 8) continue;
+    if (!Number.isInteger(legNumber) || legNumber < 1 || legNumber > legCount) continue;
     if (!byLeg.has(legNumber)) byLeg.set(legNumber, payload);
     else {
       const current = byLeg.get(legNumber);
@@ -162,7 +169,7 @@ export async function persistAnalysisFormSnapshots(env, pack) {
 
   const activeByLeg = new Map();
   const allEntries = [];
-  for (let leg = 1; leg <= 8; leg += 1) {
+  for (let leg = 1; leg <= legCount; leg += 1) {
     const payload = byLeg.get(leg);
     if (!payload) continue;
     const entries = eligibleLegEntries(payload);
@@ -177,7 +184,7 @@ export async function persistAnalysisFormSnapshots(env, pack) {
   );
 
   const rows = [];
-  for (let leg = 1; leg <= 8; leg += 1) {
+  for (let leg = 1; leg <= legCount; leg += 1) {
     const entries = activeByLeg.get(leg) || [];
     const scored = entries.map((entry) => {
       const form = forms.get(String(entry.horse_id)) || null;

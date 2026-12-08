@@ -1,9 +1,9 @@
 import { archiveRawPayload } from '../raw.js';
 import { randomId, stableId } from '../ids.js';
 import { startImportRun, finishImportRun } from './common.js';
+import { referenceGameConfig, validateReferenceV75Price } from './reference-round-rules.js';
 
 const SUPPORTED_EXPORT = 'kentaurai-reference-v1';
-const SUPPORTED_GAMES = new Set(['V85', 'V86']);
 
 function requireObject(value, label) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error(`${label} must be an object`);
@@ -43,12 +43,12 @@ function hasMeaningful(value) {
 }
 function entryKey(leg, startNumber) { return `${Number(leg)}:${Number(startNumber)}`; }
 
-function validateSystem(system, label, raceEntriesByLeg) {
+function validateSystem(system, label, raceEntriesByLeg, config) {
   requireObject(system, label);
   const spikes = requireArray(system.spikes, `${label}.spikes`);
   if (spikes.length !== 3) throw new Error(`${label} must contain exactly three spikes`);
   const legs = requireArray(system.legs, `${label}.legs`);
-  if (legs.length !== 8) throw new Error(`${label}.legs must contain eight legs`);
+  if (legs.length !== config.legCount) throw new Error(`${label}.legs must contain ${config.legLabel} legs`);
   const spikeKeys = new Set();
   for (const [index, spike] of spikes.entries()) {
     requireObject(spike, `${label}.spikes[${index}]`);
@@ -65,25 +65,50 @@ function validateSystem(system, label, raceEntriesByLeg) {
       if (!raceEntriesByLeg.get(Number(leg.leg))?.has(Number(horse.start_number))) throw new Error(`${label} selection ${entryKey(leg.leg, horse.start_number)} does not exist`);
     }
   }
+  if (config.gameType === 'V75') {
+    const selections = new Map(legs.map(leg => [Number(leg.leg), leg.selected_horses]));
+    if (selections.size !== config.legCount) throw new Error(`${label} must contain every leg exactly once`);
+    let rows = 1;
+    for (let leg = 1; leg <= config.legCount; leg += 1) {
+      const selected = selections.get(leg);
+      if (!selected || new Set(selected.map(horse => Number(horse.start_number))).size !== selected.length) {
+        throw new Error(`${label} has missing or duplicate selections in leg ${leg}`);
+      }
+      rows *= selected.length;
+    }
+    if (!Number.isSafeInteger(Number(system.rows)) || Number(system.rows) !== rows) {
+      throw new Error(`${label}.rows must equal ${rows} from the selections`);
+    }
+    const spikeLegs = new Set(spikes.map(spike => Number(spike.leg)));
+    if (spikeLegs.size !== 3) throw new Error(`${label} spikes must be in three different legs`);
+    for (const spike of spikes) {
+      const selected = selections.get(Number(spike.leg));
+      if (selected.length !== 1 || Number(selected[0].start_number) !== Number(spike.start_number)) {
+        throw new Error(`${label} spike leg ${spike.leg} must contain exactly one selected horse`);
+      }
+    }
+  }
+  validateReferenceV75Price(system, label, config);
 }
 
 export function validateReferenceRound(payload) {
   requireObject(payload, 'payload');
   if (payload.export_version !== SUPPORTED_EXPORT) throw new Error(`unsupported export_version: ${payload.export_version}`);
   const round = requireObject(payload.round, 'round');
-  const gameType = requireText(round.game_type, 'round.game_type').toUpperCase();
-  if (!SUPPORTED_GAMES.has(gameType)) throw new Error('round.game_type must be V85 or V86');
+  requireText(round.game_type, 'round.game_type');
+  const config = referenceGameConfig(round);
   requireText(round.date, 'round.date'); requireText(round.track, 'round.track'); requireText(round.captured_at, 'round.captured_at');
   const races = requireArray(payload.races, 'races');
-  if (races.length !== 8) throw new Error('reference round must contain eight legs');
+  if (races.length !== config.legCount) throw new Error(`reference round must contain ${config.legLabel} legs`);
   const raceEntriesByLeg = new Map(); const seenLegs = new Set();
   for (const [raceIndex, wrapper] of races.entries()) {
     requireObject(wrapper, `races[${raceIndex}]`);
     const leg = Number(wrapper.leg);
-    if (!Number.isInteger(leg) || leg < 1 || leg > 8) throw new Error(`invalid leg: ${wrapper.leg}`);
+    if (!Number.isInteger(leg) || leg < 1 || leg > config.legCount) throw new Error(`invalid leg: ${wrapper.leg}`);
     if (seenLegs.has(leg)) throw new Error(`duplicate leg: ${leg}`); seenLegs.add(leg);
     const race = requireObject(wrapper.race, `races[${raceIndex}].race`);
     requireText(race.track, `races[${raceIndex}].race.track`); requireText(race.date, `races[${raceIndex}].race.date`);
+    if (config.gameType === 'V75' && race.date !== round.date) throw new Error('V75 reference race dates must match round.date');
     const entries = requireArray(wrapper.entries, `races[${raceIndex}].entries`); const numbers = new Set();
     for (const [entryIndex, entry] of entries.entries()) {
       requireObject(entry, `races[${raceIndex}].entries[${entryIndex}]`);
@@ -96,14 +121,18 @@ export function validateReferenceRound(payload) {
   }
   const analysis = requireObject(payload.analysis_snapshot, 'analysis_snapshot');
   const analysisLegs = requireArray(analysis.legs, 'analysis_snapshot.legs');
-  if (analysisLegs.length !== 8) throw new Error('analysis_snapshot must contain eight legs');
+  if (analysisLegs.length !== config.legCount) throw new Error(`analysis_snapshot must contain ${config.legLabel} legs`);
+  if (config.gameType === 'V75' && (new Set(analysisLegs.map(leg => Number(leg.leg))).size !== config.legCount
+    || analysisLegs.some(leg => !raceEntriesByLeg.has(Number(leg.leg))))) {
+    throw new Error('analysis_snapshot must contain every V75 leg exactly once');
+  }
   for (const leg of analysisLegs) {
     const probabilities = requireArray(leg.horses, `analysis leg ${leg.leg} horses`).map((horse) => finiteNumber(horse.own_win_probability)).filter((value) => value != null);
     const sum = probabilities.reduce((total, value) => total + value, 0);
     if (Math.abs(sum - 100) > 0.001) throw new Error(`analysis probabilities for leg ${leg.leg} sum to ${sum}, expected 100`);
   }
-  validateSystem(analysis.chosen_main_system, 'analysis_snapshot.chosen_main_system', raceEntriesByLeg);
-  for (const [index, system] of requireArray(analysis.alternative_systems || [], 'analysis_snapshot.alternative_systems').entries()) validateSystem(system, `analysis_snapshot.alternative_systems[${index}]`, raceEntriesByLeg);
+  validateSystem(analysis.chosen_main_system, 'analysis_snapshot.chosen_main_system', raceEntriesByLeg, config);
+  for (const [index, system] of requireArray(analysis.alternative_systems || [], 'analysis_snapshot.alternative_systems').entries()) validateSystem(system, `analysis_snapshot.alternative_systems[${index}]`, raceEntriesByLeg, config);
   requireArray(payload.sources || [], 'sources'); requireArray(payload.editorial_items || [], 'editorial_items');
   return payload;
 }
@@ -159,6 +188,7 @@ async function storeObservation(env, roundId, raceEntryId, type, observedAt, pay
 
 export async function importReferenceRound(env, payload) {
   validateReferenceRound(payload);
+  const config = referenceGameConfig(payload.round);
   const summary = summarizeReferenceRound(payload);
   const run = await startImportRun(env, 'reference_round', summary);
   const counts = { inserted: 0, updated: 0, skipped: 0, errors: 0 };
@@ -223,7 +253,7 @@ export async function importReferenceRound(env, payload) {
     }
     const systems = [{ type: 'main', data: analysis.chosen_main_system }, ...(analysis.alternative_systems || []).map((data, index) => ({ type: `alternative_${index + 1}`, data }))];
     for (const { type, data } of systems) {
-      const systemId = stableId('system', roundId, type, data.label || data.budget_sek, analysis.captured_at || capturedAt); const linePrice = data.rows ? finiteNumber(data.cost_sek ?? data.budget_sek) / Number(data.rows) : null;
+      const systemId = stableId('system', roundId, type, data.label || data.budget_sek, analysis.captured_at || capturedAt); const linePrice = config.gameType === 'V75' ? config.linePriceSek : data.rows ? finiteNumber(data.cost_sek ?? data.budget_sek) / Number(data.rows) : null;
       await env.DB.prepare(`INSERT OR IGNORE INTO systems (id, game_round_id, model_version_id, system_type, budget_sek, row_count, line_price_sek, spike_count, estimated_hit_probability, estimated_market_ownership, value_metric, risk_profile, created_at, metrics_json, notes) VALUES (?, ?, ?, ?, ?, ?, ?, 3, ?, ?, ?, ?, ?, ?, ?)`).bind(systemId, roundId, modelVersionId, type, data.budget_sek, data.rows, Number.isFinite(linePrice) ? linePrice : null, percentToProbability(data.hit_probability_pct), percentToProbability(data.collective_ownership_pct), finiteNumber(data.probability_over_ownership), type === 'main' ? 'balanced_reference' : 'alternative_reference', analysis.captured_at || capturedAt, JSON.stringify({ label: data.label || null, cost_sek: data.cost_sek ?? null, hit_probability_pct: data.hit_probability_pct ?? null, collective_ownership_pct: data.collective_ownership_pct ?? null, probability_over_ownership: data.probability_over_ownership ?? null, ev_index: data.ev_index ?? null, legs: data.legs || [] }), data.note || null).run();
       const spikeKeys = new Set((data.spikes || []).map((spike) => entryKey(spike.leg, spike.start_number)));
       for (const legData of data.legs || []) for (const selection of legData.selected_horses || []) {

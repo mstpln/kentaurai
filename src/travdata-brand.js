@@ -43,7 +43,7 @@ export function travdataManifest() {
     ...pwaManifest(),
     name: 'Travdata',
     short_name: 'Travdata',
-    description: 'Travstatistik, hästanteckningar och egna V85/V86-system.',
+    description: 'Travstatistik, hästanteckningar och egna V75/V86-system med sparad V85-historik.',
     icons: [
       { src: `/app/icon.png?brand=${ICON_VERSION}`, sizes: '512x512', type: 'image/png', purpose: 'any' },
       { src: `/app/icon-maskable.svg?brand=${ICON_VERSION}`, sizes: 'any', type: 'image/svg+xml', purpose: 'maskable' }

@@ -79,6 +79,18 @@ test('game history lists one row per saved system with result and spike metrics'
   assert.equal(data.items[0].resultComplete, true);
 });
 
+test('game history preserves the all filter used by the app without accepting unknown products', async () => {
+  const {env,db}=createTestEnv();
+  seedRound(db);
+  seedPartialRound(db);
+  const all=await listGameHistory(env,{gameType:'all'});
+  assert.equal(all.gameType,null);
+  assert.equal(all.total,2);
+  assert.deepEqual(new Set(all.items.map(item=>item.gameType)),new Set(['V85','V86']));
+  assert.deepEqual(await listGameHistory(env,{gameType:' ALL '}),all);
+  await assert.rejects(()=>listGameHistory(env,{gameType:'V7'}),/unsupported game type/);
+});
+
 test('game history keeps multiple systems from the same round as separate rows', async () => {
   const { env, db } = createTestEnv();
   seedRound(db);

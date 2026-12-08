@@ -1,12 +1,12 @@
 import { stableId } from '../ids.js';
 import { startImportRun, finishImportRun } from './common.js';
+import { referenceGameConfig, validateReferenceV75Price } from './reference-round-rules.js';
 import {
   importReferenceRound as importReferenceRoundBase,
   summarizeReferenceRound as summarizeReferenceRoundBase
 } from './reference-round.js';
 
 const SUPPORTED_EXPORT = 'kentaurai-reference-v1';
-const SUPPORTED_GAMES = new Set(['V85', 'V86']);
 
 function object(value, label) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
@@ -37,11 +37,11 @@ function key(leg, startNumber) {
   return `${Number(leg)}:${Number(startNumber)}`;
 }
 
-function validateSystem(system, label, entriesByLeg) {
+function validateSystem(system, label, entriesByLeg, config) {
   object(system, label);
   const legs = array(system.legs, `${label}.legs`);
   const spikes = array(system.spikes, `${label}.spikes`);
-  if (legs.length !== 8) throw new Error(`${label}.legs must contain eight legs`);
+  if (legs.length !== config.legCount) throw new Error(`${label}.legs must contain ${config.legLabel} legs`);
   if (spikes.length !== 3) throw new Error(`${label} must contain exactly three spikes`);
 
   const selectionsByLeg = new Map();
@@ -51,7 +51,7 @@ function validateSystem(system, label, entriesByLeg) {
   for (const [index, legData] of legs.entries()) {
     object(legData, `${label}.legs[${index}]`);
     const leg = Number(legData.leg);
-    if (!Number.isInteger(leg) || leg < 1 || leg > 8) {
+    if (!Number.isInteger(leg) || leg < 1 || leg > config.legCount) {
       throw new Error(`${label} has invalid leg ${legData.leg}`);
     }
     if (seenLegs.has(leg)) throw new Error(`${label} contains duplicate leg ${leg}`);
@@ -76,7 +76,7 @@ function validateSystem(system, label, entriesByLeg) {
     expectedRows *= selectedNumbers.size;
   }
 
-  for (let leg = 1; leg <= 8; leg += 1) {
+  for (let leg = 1; leg <= config.legCount; leg += 1) {
     if (!seenLegs.has(leg)) throw new Error(`${label} is missing leg ${leg}`);
   }
 
@@ -85,7 +85,7 @@ function validateSystem(system, label, entriesByLeg) {
     object(spike, `${label}.spikes[${index}]`);
     const leg = Number(spike.leg);
     const startNumber = Number(spike.start_number);
-    if (!Number.isInteger(leg) || leg < 1 || leg > 8 || !entriesByLeg.get(leg)?.has(startNumber)) {
+    if (!Number.isInteger(leg) || leg < 1 || leg > config.legCount || !entriesByLeg.get(leg)?.has(startNumber)) {
       throw new Error(`${label} spike ${key(spike.leg, spike.start_number)} does not exist in the round`);
     }
     if (spikeLegs.has(leg)) throw new Error(`${label} spikes must be in three different legs`);
@@ -105,6 +105,7 @@ function validateSystem(system, label, entriesByLeg) {
   if (rows !== expectedRows) {
     throw new Error(`${label}.rows is ${rows}, expected ${expectedRows} from the selections`);
   }
+  validateReferenceV75Price(system, label, config);
 }
 
 export function validateReferenceRound(payload) {
@@ -114,14 +115,14 @@ export function validateReferenceRound(payload) {
   }
 
   const round = object(payload.round, 'round');
-  const gameType = text(round.game_type, 'round.game_type').toUpperCase();
-  if (!SUPPORTED_GAMES.has(gameType)) throw new Error('round.game_type must be V85 or V86');
+  text(round.game_type, 'round.game_type');
+  const config = referenceGameConfig(round);
   text(round.date, 'round.date');
   text(round.track, 'round.track');
   text(round.captured_at, 'round.captured_at');
 
   const races = array(payload.races, 'races');
-  if (races.length !== 8) throw new Error('reference round must contain eight legs');
+  if (races.length !== config.legCount) throw new Error(`reference round must contain ${config.legLabel} legs`);
 
   const entriesByLeg = new Map();
   const scratchedByKey = new Map();
@@ -130,13 +131,14 @@ export function validateReferenceRound(payload) {
   for (const [raceIndex, wrapper] of races.entries()) {
     object(wrapper, `races[${raceIndex}]`);
     const leg = Number(wrapper.leg);
-    if (!Number.isInteger(leg) || leg < 1 || leg > 8) throw new Error(`invalid leg: ${wrapper.leg}`);
+    if (!Number.isInteger(leg) || leg < 1 || leg > config.legCount) throw new Error(`invalid leg: ${wrapper.leg}`);
     if (raceLegs.has(leg)) throw new Error(`duplicate leg: ${leg}`);
     raceLegs.add(leg);
 
     const race = object(wrapper.race, `races[${raceIndex}].race`);
     text(race.track, `races[${raceIndex}].race.track`);
     text(race.date, `races[${raceIndex}].race.date`);
+    if (config.gameType === 'V75' && race.date !== round.date) throw new Error('V75 reference race dates must match round.date');
 
     const numbers = new Set();
     for (const [entryIndex, entry] of array(wrapper.entries, `races[${raceIndex}].entries`).entries()) {
@@ -151,13 +153,13 @@ export function validateReferenceRound(payload) {
     entriesByLeg.set(leg, numbers);
   }
 
-  for (let leg = 1; leg <= 8; leg += 1) {
+  for (let leg = 1; leg <= config.legCount; leg += 1) {
     if (!raceLegs.has(leg)) throw new Error(`reference round is missing leg ${leg}`);
   }
 
   const analysis = object(payload.analysis_snapshot, 'analysis_snapshot');
   const analysisLegs = array(analysis.legs, 'analysis_snapshot.legs');
-  if (analysisLegs.length !== 8) throw new Error('analysis_snapshot must contain eight legs');
+  if (analysisLegs.length !== config.legCount) throw new Error(`analysis_snapshot must contain ${config.legLabel} legs`);
   const seenAnalysisLegs = new Set();
 
   for (const legAnalysis of analysisLegs) {
@@ -196,9 +198,9 @@ export function validateReferenceRound(payload) {
     }
   }
 
-  validateSystem(analysis.chosen_main_system, 'analysis_snapshot.chosen_main_system', entriesByLeg);
+  validateSystem(analysis.chosen_main_system, 'analysis_snapshot.chosen_main_system', entriesByLeg, config);
   for (const [index, system] of array(analysis.alternative_systems || [], 'analysis_snapshot.alternative_systems').entries()) {
-    validateSystem(system, `analysis_snapshot.alternative_systems[${index}]`, entriesByLeg);
+    validateSystem(system, `analysis_snapshot.alternative_systems[${index}]`, entriesByLeg, config);
   }
 
   array(payload.sources || [], 'sources');

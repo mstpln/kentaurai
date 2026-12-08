@@ -1081,22 +1081,28 @@ async function optimizerSystemDiagnostic(env, optimizerRow, winnersByLeg, roundI
 
 function summarizeSystems(systemDiagnostics) {
   const items = Array.isArray(systemDiagnostics) ? systemDiagnostics : [];
-  if (!items.length) return {
-    system_count: 0,
-    mean_estimated_p8: null,
-    observed_p8_rate: null,
-    mean_covered_legs: null,
-    spike_miss_rate: null,
-    mean_row_count: null
-  };
-  return {
+  const eightLegItems = items.filter((item) => item.estimated_p8 != null && item.observed_p8 != null);
+  const common = {
     system_count: items.length,
-    mean_estimated_p8: round(items.reduce((sum, item) => sum + item.estimated_p8, 0) / items.length),
-    observed_p8_rate: round(items.reduce((sum, item) => sum + item.observed_p8, 0) / items.length),
-    mean_covered_legs: round(items.reduce((sum, item) => sum + item.covered_legs, 0) / items.length),
-    spike_miss_rate: round(items.reduce((sum, item) => sum + item.spike_misses, 0) / (items.length * 3)),
-    mean_row_count: round(items.reduce((sum, item) => sum + item.row_count, 0) / items.length)
+    // Historical p8 fields retain their eight-leg meaning when V75 is included.
+    mean_estimated_p8: eightLegItems.length ? round(eightLegItems.reduce((sum, item) => sum + item.estimated_p8, 0) / eightLegItems.length) : null,
+    observed_p8_rate: eightLegItems.length ? round(eightLegItems.reduce((sum, item) => sum + item.observed_p8, 0) / eightLegItems.length) : null,
+    mean_covered_legs: items.length ? round(items.reduce((sum, item) => sum + item.covered_legs, 0) / items.length) : null,
+    spike_miss_rate: items.length ? round(items.reduce((sum, item) => sum + item.spike_misses, 0) / (items.length * 3)) : null,
+    mean_row_count: items.length ? round(items.reduce((sum, item) => sum + item.row_count, 0) / items.length) : null
   };
+  if (items.some((item) => item.leg_count === 7)) {
+    common.mean_estimated_full_hit_probability = round(items.reduce((sum, item) => sum + (item.estimated_full_hit_probability ?? item.estimated_p8), 0) / items.length);
+    common.observed_full_hit_rate = round(items.reduce((sum, item) => sum + (item.observed_full_hit ?? item.observed_p8), 0) / items.length);
+    common.by_leg_count = Object.fromEntries([7, 8].map((count) => {
+      const matching = items.filter((item) => (item.leg_count ?? 8) === count);
+      return [count, {
+        system_count: matching.length,
+        observed_full_hit_rate: matching.length ? round(matching.reduce((sum, item) => sum + (item.observed_full_hit ?? item.observed_p8), 0) / matching.length) : null
+      }];
+    }));
+  }
+  return common;
 }
 
 async function loadDecisionTargets(env, config) {

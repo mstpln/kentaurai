@@ -12,9 +12,9 @@ function start(raceId, number, horseId = 1000 + number) {
 function game() {
   const date = '2099-05-02';
   return {
-    id: 'V85_2099-05-02_7_1',
+    id: 'V86_2099-05-02_7_1',
     status: 'upcoming',
-    pools: { V85: { betType: 'V85', turnover: 0 } },
+    pools: { V86: { betType: 'V86', turnover: 0 } },
     races: Array.from({ length: 8 }, (_, index) => {
       const raceId = `${date}_7_${index + 1}`;
       return {
@@ -31,9 +31,9 @@ function seedSource(db, objects, { sourceId = 'src_exhausted_gap', quality = 'ca
   objects.set(key, { body: JSON.stringify(game()), options: {} });
   db.prepare(`INSERT INTO source_records
     (id, source_type, external_id, source_url, fetched_at, raw_object_key, content_hash, quality_status, metadata_json)
-    VALUES (?, 'official_provider', 'game:V85_2099-05-02_7_1', 'https://example.invalid',
+    VALUES (?, 'official_provider', 'game:V86_2099-05-02_7_1', 'https://example.invalid',
       '2099-05-01T05:15:00Z', ?, 'exhausted-gap-hash', ?, ?)`)
-    .run(sourceId, key, quality, JSON.stringify(metadata || { kind: 'game', identity: 'V85_2099-05-02_7_1' }));
+    .run(sourceId, key, quality, JSON.stringify(metadata || { kind: 'game', identity: 'V86_2099-05-02_7_1' }));
   return sourceId;
 }
 
@@ -46,7 +46,7 @@ function seedFailedAutoRun(db, index, sourceId, message) {
       `2099-05-01T05:1${index}:00Z`,
       `2099-05-01T05:1${index}:01Z`,
       JSON.stringify({ message }),
-      JSON.stringify({ sourceRecordId: sourceId, externalId: 'game:V85_2099-05-02_7_1', cursor: 0 })
+      JSON.stringify({ sourceRecordId: sourceId, externalId: 'game:V86_2099-05-02_7_1', cursor: 0 })
     );
 }
 
@@ -72,7 +72,7 @@ test('an existing captured missing-horse source gap is selected directly for rec
   const sourceId = seedSource(db, objects, {
     sourceId: 'src_source_gap',
     quality: 'captured_source_gap',
-    metadata: { kind: 'game', identity: 'V85_2099-05-02_7_1', normalizationStatus: 'source_gap', sourceGap: { code: 'missing_horse_identity', raceIndex: 0, startIndex: 1 } }
+    metadata: { kind: 'game', identity: 'V86_2099-05-02_7_1', normalizationStatus: 'source_gap', sourceGap: { code: 'missing_horse_identity', raceIndex: 0, startIndex: 1 } }
   });
   assert.equal((await selectPendingOfficialGameSource(env)).id, sourceId);
   assert.equal((await normalizeToCompletion(env)).status, 'completed_source');
@@ -93,9 +93,9 @@ test('an old pending game source is outside automatic normalization scope', asyn
   const { env, db } = createTestEnv();
   db.prepare(`INSERT INTO source_records
     (id, source_type, external_id, source_url, fetched_at, raw_object_key, content_hash, quality_status, metadata_json)
-    VALUES ('src_old_pending', 'official_provider', 'game:V85_2000-01-01_7_1', 'https://example.invalid',
+    VALUES ('src_old_pending', 'official_provider', 'game:V86_2000-01-01_7_1', 'https://example.invalid',
       '2000-01-01T05:15:00Z', 'raw/official_provider/old.json', 'old-hash', 'captured_unmapped', ?)`)
-    .run(JSON.stringify({ kind: 'game', identity: 'V85_2000-01-01_7_1' }));
+    .run(JSON.stringify({ kind: 'game', identity: 'V86_2000-01-01_7_1' }));
 
   assert.equal(await selectPendingOfficialGameSource(env), null);
 });
@@ -116,7 +116,7 @@ test('live pending selection uses the dedicated cost indexes', () => {
           AND json_extract(sr.metadata_json, '$.sourceGap.code') = 'missing_horse_identity'
         )
       )
-      AND substr(sr.external_id,1,9) IN ('game:V85_','game:V86_')
+      AND substr(sr.external_id,1,9) IN ('game:V75_','game:V86_')
       AND substr(sr.external_id,10,10) >= date('now','-3 day')
       AND (
         sr.quality_status = 'captured_source_gap'

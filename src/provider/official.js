@@ -2,6 +2,7 @@ import { archiveRawPayload } from '../raw.js';
 import { discoverProviderShape } from '../import/atg.js';
 import { finishImportRun, startImportRun } from '../import/common.js';
 import { sourceFetchError, sourceHttpError, sourceInvalidResponseError } from './source-error.js';
+import { isSupportedGameDate, isSupportedGameType, V75_RELAUNCH_DATE } from '../game-types.js';
 
 const DEFAULT_BASE_URL = 'https://www.atg.se/services/racinginfo/v1/api';
 const MAX_RESPONSE_BYTES = 8 * 1024 * 1024;
@@ -42,8 +43,15 @@ export function validateGameId(value) {
   if (id.length === 0 || id.length > MAX_GAME_ID_LENGTH) {
     throw new Error('game id has an unsupported format');
   }
-  if (!/^(V85|V86)_[A-Za-z0-9_-]+$/.test(id)) {
+  const match = /^([A-Z0-9]+)_([A-Za-z0-9_-]+)$/.exec(id);
+  if (!match || !isSupportedGameType(match[1])) {
     throw new Error('game id has an unsupported format');
+  }
+  if (match[1] === 'V75') {
+    const datedId = /^V75_(\d{4}-\d{2}-\d{2})_[A-Za-z0-9_-]+$/.exec(id);
+    if (!datedId) throw new Error('V75 game id must include a valid round date');
+    const date = validateIsoDate(datedId[1]);
+    if (!isSupportedGameDate('V75', date)) throw new Error(`V75 game imports require a round date on or after ${V75_RELAUNCH_DATE}`);
   }
   return id;
 }

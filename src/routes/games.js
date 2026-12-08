@@ -1,9 +1,7 @@
+import { normalizeGameType, getGameLegCount, gameLegCountSql } from '../game-types.js';
+import { v75RoundCutoffSql } from '../analysis-round-time.js';
 import { getWinnerContextsForRound } from './game-statistics.js';
 
-function normalizeGameType(value) {
-  const type = String(value || '').toUpperCase();
-  return type === 'V85' || type === 'V86' ? type : null;
-}
 
 function clampLimit(value, fallback = 30, max = 100) {
   const parsed = Number(value);
@@ -184,6 +182,7 @@ function mapSystemHistoryRow(row) {
     id: row.round_id,
     roundId: row.round_id,
     gameType: row.game_type,
+    legCount: getGameLegCount(row.game_type),
     roundDate: row.round_date,
     roundStatus: row.round_status,
     trackNames: row.track_names || null,
@@ -202,7 +201,7 @@ function mapSystemHistoryRow(row) {
     wrongLegs: settledLegs ? settledLegs - correctLegs : null,
     correctSpikes: settledLegs ? correctSpikes : null,
     spikeHitRate: settledLegs && spikeCount ? correctSpikes / spikeCount : null,
-    resultComplete: settledLegs === 8,
+    resultComplete: settledLegs === getGameLegCount(row.game_type),
     reviewedErrors: Number(row.reviewed_errors ?? 0),
     learningCount: Number(row.learning_count ?? 0)
   };
@@ -216,6 +215,7 @@ function mapRoundRow(row) {
   return {
     id: row.id,
     gameType: row.game_type,
+    legCount: getGameLegCount(row.game_type),
     roundDate: row.round_date,
     roundStatus: row.round_status,
     trackNames: row.track_names || null,
@@ -230,19 +230,20 @@ function mapRoundRow(row) {
     wrongLegs: settledLegs ? settledLegs - correctLegs : null,
     correctSpikes: settledLegs ? correctSpikes : null,
     spikeHitRate: settledLegs && spikeCount ? correctSpikes / spikeCount : null,
-    resultComplete: settledLegs === 8,
+    resultComplete: settledLegs === getGameLegCount(row.game_type),
     reviewedErrors: Number(row.reviewed_errors ?? 0),
     learningCount: Number(row.learning_count ?? 0)
   };
 }
 
-function systemMetricsFromRow(row) {
+function systemMetricsFromRow(row, gameType) {
   const settledLegs = Number(row.settled_legs ?? 0);
   const correctLegs = Number(row.correct_legs ?? 0);
   const spikeCount = Number(row.spike_count ?? 0);
   const correctSpikes = Number(row.correct_spikes ?? 0);
   return {
     id: row.id,
+    legCount: getGameLegCount(gameType),
     systemType: row.system_type,
     budgetSek: Number(row.budget_sek ?? 0),
     rowCount: Number(row.row_count ?? 0),
@@ -255,7 +256,7 @@ function systemMetricsFromRow(row) {
     correctLegs: settledLegs ? correctLegs : null,
     wrongLegs: settledLegs ? settledLegs - correctLegs : null,
     correctSpikes: settledLegs ? correctSpikes : null,
-    resultComplete: settledLegs === 8
+    resultComplete: settledLegs === getGameLegCount(gameType)
   };
 }
 
@@ -309,14 +310,15 @@ function classifyWinnerTrip(observations) {
 }
 
 function sortClause(sort) {
-  if (sort === 'correct_desc') return 'CASE WHEN settled_legs = 8 THEN 0 ELSE 1 END, correct_legs DESC, round_date DESC, system_position ASC, system_id ASC';
-  if (sort === 'correct_asc') return 'CASE WHEN settled_legs = 8 THEN 0 ELSE 1 END, correct_legs ASC, round_date DESC, system_position ASC, system_id ASC';
-  if (sort === 'spikes_desc') return 'CASE WHEN settled_legs = 8 THEN 0 ELSE 1 END, correct_spikes DESC, correct_legs DESC, round_date DESC, system_position ASC, system_id ASC';
+  if (sort === 'correct_desc') return `CASE WHEN settled_legs = ${gameLegCountSql('game_type')} THEN 0 ELSE 1 END, correct_legs DESC, round_date DESC, system_position ASC, system_id ASC`;
+  if (sort === 'correct_asc') return `CASE WHEN settled_legs = ${gameLegCountSql('game_type')} THEN 0 ELSE 1 END, correct_legs ASC, round_date DESC, system_position ASC, system_id ASC`;
+  if (sort === 'spikes_desc') return `CASE WHEN settled_legs = ${gameLegCountSql('game_type')} THEN 0 ELSE 1 END, correct_spikes DESC, correct_legs DESC, round_date DESC, system_position ASC, system_id ASC`;
   return 'round_date DESC, system_position ASC, system_id ASC';
 }
 
 export async function listGameHistory(env, options = {}) {
   const gameType = normalizeGameType(options.gameType);
+  if (String(options.gameType || '').trim() && String(options.gameType).trim().toLowerCase() !== 'all' && !gameType) throw new Error('unsupported game type');
   const sort = normalizeSort(options.sort);
   const limit = clampLimit(options.limit);
   const offset = clampOffset(options.offset);
@@ -414,7 +416,7 @@ function summarize(items) {
   return {
     rounds: items.length,
     completedRounds: completed.length,
-    fullHits: completed.filter((item) => item.correctLegs === 8).length,
+    fullHits: completed.filter((item) => item.correctLegs === getGameLegCount(item.gameType)).length,
     averageCorrect: completed.length ? totalCorrect / completed.length : null,
     spikeHitRate: totalSpikes ? correctSpikes / totalSpikes : null,
     correctDistribution: distribution
@@ -466,6 +468,7 @@ export async function getGameHistorySummary(env) {
 
   return {
     all: summarize(rounds),
+    v75: summarize(rounds.filter((round) => round.gameType === 'V75')),
     v85: summarize(rounds.filter((round) => round.gameType === 'V85')),
     v86: summarize(rounds.filter((round) => round.gameType === 'V86')),
     savedSystems: rounds.reduce((sum, round) => sum + round.systemCount, 0),
@@ -546,7 +549,7 @@ export async function getGameHistoryDetail(env, roundId) {
       s.created_at DESC,
       s.id ASC
   `).bind(id).all();
-  const systems = systemRows.map(systemMetricsFromRow);
+  const systems = systemRows.map((row) => systemMetricsFromRow(row, round.game_type));
 
   const { results: legRows } = await env.DB.prepare(`
     SELECT
@@ -614,7 +617,7 @@ export async function getGameHistoryDetail(env, roundId) {
         AND ara2.data_snapshot_at IS NOT NULL
         AND julianday(ara2.data_snapshot_at)<=julianday(s.created_at)
         AND julianday(ara2.created_at)<=julianday(s.created_at)
-        AND julianday(ara2.data_snapshot_at)<=julianday((
+        AND julianday(ara2.data_snapshot_at)<=julianday((CASE WHEN gr2.game_type='V75' THEN ${v75RoundCutoffSql('gr2')} ELSE (
           SELECT value FROM (
             SELECT gr2.bet_stop_at AS value
             UNION ALL SELECT gr2.scheduled_start_at
@@ -627,7 +630,7 @@ export async function getGameHistoryDetail(env, roundId) {
               LIMIT 1
             )
           ) WHERE value IS NOT NULL ORDER BY julianday(value) ASC LIMIT 1
-        ))
+        ) END))
       ORDER BY ara2.data_snapshot_at DESC, ara2.created_at DESC, ara2.id ASC
       LIMIT 1
     )

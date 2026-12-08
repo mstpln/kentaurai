@@ -89,3 +89,29 @@ export function buildReferenceRound() {
     }
   };
 }
+
+export function buildV75ReferenceRound() {
+  const payload = buildReferenceRound();
+  payload.round = { ...payload.round, game_type: 'V75', date: '2026-12-05', round_id: 'synthetic-v75-reference', captured_at: '2026-12-05T12:00:00+01:00' };
+  payload.races = payload.races.slice(0, 7);
+  payload.analysis_snapshot.legs = payload.analysis_snapshot.legs.slice(0, 7);
+  payload.analysis_snapshot.captured_at = payload.round.captured_at;
+  const system = payload.analysis_snapshot.chosen_main_system;
+  system.legs = system.legs.slice(0, 7);
+  for (const wrapper of payload.races) {
+    wrapper.race.date = payload.round.date;
+    wrapper.race.scheduled_start = `${payload.round.date}T${String(10 + wrapper.leg)}:00:00+01:00`;
+    if (wrapper.leg <= 3) continue;
+    wrapper.race.field_size = 2;
+    wrapper.race.starters_declared = 2;
+    wrapper.entries.push({ ...structuredClone(wrapper.entries[0]), start_number: 2, horse: { name: `Second Horse ${wrapper.leg}`, external_id: 4000 + wrapper.leg } });
+    const analysis = payload.analysis_snapshot.legs[wrapper.leg - 1];
+    analysis.horses[0].own_win_probability = 60;
+    analysis.horses.push({ ...structuredClone(analysis.horses[0]), horse_name: `Second Horse ${wrapper.leg}`, start_number: 2, own_win_probability: 40, rank: 2, abcd: 'B' });
+    system.legs[wrapper.leg - 1].selected_horses.push({ start_number: 2, horse_name: `Second Horse ${wrapper.leg}` });
+  }
+  system.rows = 16;
+  system.cost_sek = 9.60;
+  system.budget_sek = 10;
+  return payload;
+}

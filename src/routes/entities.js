@@ -138,6 +138,10 @@ async function getStats(env, relationColumn, id) {
       SUM(CASE WHEN re.scratched = 0 AND rr.race_entry_id IS NOT NULL THEN COALESCE(rr.prize_sek, 0) ELSE 0 END) AS prize_sek,
       SUM(CASE WHEN re.scratched = 0 AND EXISTS (
         SELECT 1 FROM game_legs gl JOIN game_rounds gr ON gr.id = gl.game_round_id
+        WHERE gl.race_id = re.race_id AND gr.game_type = 'V75'
+      ) THEN 1 ELSE 0 END) AS v75_starts,
+      SUM(CASE WHEN re.scratched = 0 AND EXISTS (
+        SELECT 1 FROM game_legs gl JOIN game_rounds gr ON gr.id = gl.game_round_id
         WHERE gl.race_id = re.race_id AND gr.game_type = 'V85'
       ) THEN 1 ELSE 0 END) AS v85_starts,
       SUM(CASE WHEN re.scratched = 0 AND EXISTS (
@@ -163,6 +167,7 @@ async function getStats(env, relationColumn, id) {
     gallops: Number(row?.gallops ?? 0),
     disqualifications: Number(row?.disqualifications ?? 0),
     prizeSek: Number(row?.prize_sek ?? 0),
+    v75Starts: Number(row?.v75_starts ?? 0),
     v85Starts: Number(row?.v85_starts ?? 0),
     v86Starts: Number(row?.v86_starts ?? 0),
     winRate: resultStarts ? wins / resultStarts : null,

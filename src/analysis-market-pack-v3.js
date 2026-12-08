@@ -1,3 +1,5 @@
+import { firstLegStartSql, requireV75RoundCutoff } from './analysis-round-time.js';
+import { isSupportedGameType } from './game-types.js';
 import { stableFeatureJson } from './analysis-v3-foundations.js';
 import { createPreMarketAnalysisPackV3 } from './analysis-pack-v3.js';
 import { assertAnalysisPackReplaySafe } from './analysis-pack-v3-asof-guard.js';
@@ -44,7 +46,7 @@ function finiteOrNull(value) {
 function normalizeSystemPolicyV3(value) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('verified system_policy is required');
   const gameType = String(value.game_type || '').trim().toUpperCase();
-  if (!['V85', 'V86'].includes(gameType)) throw new Error('system_policy.game_type must be V85 or V86');
+  if (!isSupportedGameType(gameType)) throw new Error('system_policy.game_type must be V75, V85 or V86');
   const linePrice = Number(value.line_price_sek);
   const targetMin = Number(value.target_budget_min_sek);
   const maxBudget = Number(value.max_budget_sek);
@@ -244,20 +246,23 @@ export async function loadMarketDeadlineV3(env, roundId, asOf = null) {
   const round = requiredText(roundId, 'round_id');
   const row = await env.DB.prepare(`
     SELECT gr.id,gr.game_type,gr.bet_stop_at,gr.scheduled_start_at,
-      (SELECT MIN(r.scheduled_start_at)
-       FROM game_legs gl JOIN races r ON r.id=gl.race_id
-       WHERE gl.game_round_id=gr.id) AS first_leg_start
+      ${firstLegStartSql()} AS first_leg_start
     FROM game_rounds gr
-    WHERE gr.id=? AND gr.game_type IN ('V85','V86')
+    WHERE gr.id=? AND gr.game_type IN ('V75','V85','V86')
     LIMIT 1
   `).bind(round).first();
-  if (!row) throw new Error('V85/V86 round was not found');
+  if (!row) throw new Error('V75/V85/V86 round was not found');
 
   const requestedAsOf = exactIso(asOf ?? new Date().toISOString(), 'as_of');
   let deadlineAt;
   let deadlineSource;
   let deadlineQuality;
-  if (validIso(row.bet_stop_at)) {
+  if (row.game_type === 'V75') {
+    const selected = requireV75RoundCutoff(row);
+    deadlineAt = selected.at;
+    deadlineSource = selected.field === 'scheduled_start_at' ? 'round_scheduled_start_at' : selected.field;
+    deadlineQuality = selected.field === 'bet_stop_at' ? 'verified' : 'conservative_proxy';
+  } else if (validIso(row.bet_stop_at)) {
     deadlineAt = exactIso(row.bet_stop_at, 'bet_stop_at');
     deadlineSource = 'bet_stop_at';
     deadlineQuality = 'verified';

@@ -1,3 +1,5 @@
+import { normalizeGameType, getGameTypeConfig, isSupportedGameDate } from './game-types.js';
+
 export const GAME_FINAL_RESULT_VERSION = 'game-final-result-v1';
 
 function finiteNumber(value) {
@@ -15,7 +17,7 @@ function moneyFromHundredths(value) {
 function gameTypeFromId(value) {
   const id = String(value || '').trim();
   const type = id.split('_', 1)[0].toUpperCase();
-  return type === 'V85' || type === 'V86' ? type : null;
+  return normalizeGameType(type);
 }
 
 function payoutRows(pool) {
@@ -40,18 +42,37 @@ function payoutRows(pool) {
     .sort((a, b) => b.level - a.level);
 }
 
+export function hasCompleteFinalGamePayouts(result) {
+  const config = getGameTypeConfig(result?.gameType);
+  if (!config) return false;
+  return config.payoutTiers.every((level) => {
+    const row = Array.isArray(result.payouts)
+      ? result.payouts.find((item) => item.level === level)
+      : result.payouts?.[String(level)];
+    return row && ((typeof row.payoutSek === 'number' && Number.isFinite(row.payoutSek) && row.payoutSek >= 0)
+      || row.jackpot === true);
+  });
+}
+
 export function parseFinalGameResultPayload(payload) {
   if (!payload || typeof payload !== 'object' || Array.isArray(payload)) throw new Error('official final game payload must be an object');
   const gameRoundId = String(payload.id || '').trim();
   const gameType = gameTypeFromId(gameRoundId);
-  if (!gameRoundId || !gameType) throw new Error('official final game payload must identify a V85/V86 game');
+  if (!gameRoundId || !gameType) throw new Error('official final game payload must identify a V75/V85/V86 game');
+  if (!isSupportedGameDate(gameType, gameRoundId.split('_')[1])) throw new Error('unsupported game rule date');
   const status = String(payload.status || '').trim().toLowerCase();
   if (status !== 'results') return { ready:false, gameRoundId, gameType, status:status || null };
 
   const pool = payload.pools?.[gameType];
   if (!pool || typeof pool !== 'object' || Array.isArray(pool)) throw new Error(`official final game payload is missing pools.${gameType}`);
   const payouts = payoutRows(pool);
-  if (!payouts.length) throw new Error('official final game payload is missing result payouts');
+  if (!payouts.length && gameType !== 'V75') throw new Error('official final game payload is missing result payouts');
+  if (payouts.some((row) => !getGameTypeConfig(gameType).payoutTiers.includes(row.level))) {
+    throw new Error('official final game payload has an unsupported payout tier');
+  }
+  if (gameType === 'V75' && !hasCompleteFinalGamePayouts({ gameType, payouts })) {
+    return { ready:false, gameRoundId, gameType, status, reason:'payouts_incomplete', payouts };
+  }
 
   const highestLevel = payouts.reduce((max, row) => Math.max(max, row.level), 0);
   const highest = payouts.find((row) => row.level === highestLevel) || null;

@@ -15,6 +15,12 @@ import {
   recordExternalAnalysisExport
 } from '../src/external-analysis-flow-v1.js';
 import { createPreMarketAnalysisPackV3 } from '../src/analysis-pack-v3.js';
+import { assertAnalysisPackReplaySafe } from '../src/analysis-pack-v3-asof-guard.js';
+import { buildExternalEvidenceContext } from '../src/external-evidence-flow-v1.js';
+import { persistAnalysisFormSnapshots } from '../src/analysis-form-snapshot-v1.js';
+import { auditStatisticsRound } from '../src/statistics-data-backfill-v1.js';
+import { getGameHistoryDetail, getGameHistorySummary } from '../src/routes/games.js';
+import { getGameStatistics } from '../src/routes/game-statistics.js';
 import { runNextPostRaceReviewV2 } from '../src/post-race-review-v2.js';
 import { loadExternalDecisionReplayEvidenceV1 } from '../src/external-analysis-evidence-v1.js';
 import { runDecisionReplayV1 } from '../src/replay-calibration-v1.js';
@@ -22,13 +28,14 @@ import { createTestEnv } from './helpers/d1.js';
 
 const ROUND_ID = 'external-round';
 
-function seedRound(db) {
+function seedRound(db, gameType = 'V85') {
+  const legCount = gameType === 'V75' ? 7 : 8;
   db.prepare("INSERT INTO tracks (id,canonical_name,country_code) VALUES ('external-track','Synthetic Track','SE')").run();
   db.prepare("INSERT INTO track_external_ids (track_id,source_type,external_id) VALUES ('external-track','official','901')").run();
-  db.prepare("INSERT INTO game_rounds (id,game_type,round_date,scheduled_start_at,bet_stop_at,status) VALUES (?, 'V85','2099-09-20','2099-09-20T14:00:00Z','2099-09-20T13:55:00Z','upcoming')").run(ROUND_ID);
+  db.prepare("INSERT INTO game_rounds (id,game_type,round_date,scheduled_start_at,bet_stop_at,status) VALUES (?, ?,'2099-09-20','2099-09-20T14:00:00Z','2099-09-20T13:55:00Z','upcoming')").run(ROUND_ID, gameType);
   db.prepare("INSERT INTO source_records (id,source_type,fetched_at,quality_status) VALUES ('external-market-source','official_provider','2099-09-20T10:00:00Z','normalized_verified_subset')").run();
 
-  for (let leg = 1; leg <= 8; leg += 1) {
+  for (let leg = 1; leg <= legCount; leg += 1) {
     const raceId = 'external-race-' + leg;
     db.prepare("INSERT INTO races (id,track_id,race_date,race_number,scheduled_start_at,distance_m,start_method,status) VALUES (?, 'external-track','2099-09-20',?,'2099-09-20T14:00:00Z',2140,'auto','upcoming')").run(raceId, leg);
     db.prepare("INSERT INTO game_legs (game_round_id,leg_number,race_id) VALUES (?,?,?)").run(ROUND_ID, leg, raceId);
@@ -66,9 +73,9 @@ function seedRound(db) {
   }
 }
 
-function validPayload() {
+function validPayload(legCount = 8) {
   const legs = [];
-  for (let leg = 1; leg <= 8; leg += 1) {
+  for (let leg = 1; leg <= legCount; leg += 1) {
     legs.push({
       leg_number: leg,
       race_id: 'external-race-' + leg,
@@ -83,7 +90,7 @@ function validPayload() {
     });
   }
   const selections = [];
-  for (let leg = 1; leg <= 8; leg += 1) {
+  for (let leg = 1; leg <= legCount; leg += 1) {
     const count = leg <= 3 ? 1 : 2;
     for (let starter = 1; starter <= count; starter += 1) {
       selections.push({
@@ -212,7 +219,8 @@ test('external workflow exposes independent Step 1, Step 2 and registration cont
   const { env, db } = createTestEnv();
   seedRound(db);
 
-  const rounds = await listExternalAnalysisRounds(env, 'analysis');
+  assert.deepEqual(await listExternalAnalysisRounds(env, 'analysis'), []);
+  const rounds = await listExternalAnalysisRounds(env, 'registration');
   assert.equal(rounds[0].id, ROUND_ID);
 
   const market = await buildMarketInput(env, ROUND_ID, '2099-09-20T10:00:00Z');
@@ -229,6 +237,9 @@ test('external workflow exposes independent Step 1, Step 2 and registration cont
 
   const step1Prompt = getExternalAnalysisStep1Prompt('openai');
   assert.match(step1Prompt, /Marknadsblind sportslig analys/);
+  assert.match(step1Prompt, /V75 har 7, V85\/V86 har 8/);
+  assert.doesNotMatch(step1Prompt, /samtliga 8 avdelningar/);
+  assert.doesNotMatch(getRegistrationPrompt('openai'), /legs ska innehålla exakt 8/);
   assert.match(step1Prompt, /Bygg inget spelsystem/);
   assert.match(step1Prompt, /track_analysis/);
   assert.match(step1Prompt, /race_priors/);
@@ -391,9 +402,9 @@ test('recorded-system import uses first-leg start as deadline fallback', async (
 });
 
 
-function settleRound(db) {
+function settleRound(db, legCount = 8) {
   db.prepare("INSERT INTO source_records (id,source_type,fetched_at,quality_status) VALUES ('external-result-source','official_provider','2099-09-20T16:00:00Z','normalized_verified_subset')").run();
-  for (let leg = 1; leg <= 8; leg += 1) {
+  for (let leg = 1; leg <= legCount; leg += 1) {
     for (let starter = 1; starter <= 2; starter += 1) {
       db.prepare("INSERT INTO race_results (race_entry_id,placing,result_status,source_record_id,updated_at) VALUES (?,?,?,?,?)")
         .run('external-entry-' + leg + '-' + starter, starter, 'official', 'external-result-source', '2099-09-20T16:00:00Z');
@@ -432,6 +443,150 @@ test('external registered system is the F1/F2 evidence lineage instead of stale 
     lineage.version_metadata?.lineage_type === 'external_declared_unsealed'
     && lineage.version_metadata?.external_run_id === imported.externalRunId
   ));
+});
+
+test('V75 analysis fails closed when first-leg time is unknown even though later legs have valid starts', async () => {
+  const { env, db } = createTestEnv();
+  seedRound(db, 'V75');
+  db.prepare("UPDATE game_rounds SET scheduled_start_at=NULL,bet_stop_at=NULL WHERE id=?").run(ROUND_ID);
+  db.prepare("UPDATE races SET scheduled_start_at=NULL WHERE id='external-race-1'").run();
+  const unknownCutoff = /no verified first-leg cutoff/;
+  await assert.rejects(() => createPreMarketAnalysisPackV3(env, ROUND_ID, { asOf:'2099-09-20T15:00:00Z' }), unknownCutoff);
+  await assert.rejects(() => assertAnalysisPackReplaySafe(env, ROUND_ID, '2099-09-20T15:00:00Z'), unknownCutoff);
+  await assert.rejects(() => buildMarketInput(env, ROUND_ID, '2099-09-20T15:00:00Z'), unknownCutoff);
+  await assert.rejects(() => buildRegistrationContext(env, ROUND_ID), unknownCutoff);
+  await assert.rejects(() => buildExternalEvidenceContext(env, ROUND_ID), unknownCutoff);
+  assert.deepEqual(await listExternalAnalysisRounds(env, 'analysis'), []);
+  assert.equal((await buildExternalEvidenceContext(env, ROUND_ID, { purpose:'import' })).round.game_type, 'V75', 'mapping imports can repair incomplete factual context');
+
+  db.prepare("UPDATE game_rounds SET bet_stop_at='2099-09-20T13:55:00+00:00' WHERE id=?").run(ROUND_ID);
+  const market = await buildMarketInput(env, ROUND_ID, '2099-09-20T15:00:00Z');
+  assert.equal(market.market_cutoff, '2099-09-20T13:55:00.000Z', 'an independently known betting stop supplies a safe deadline');
+  assert.equal((await listExternalAnalysisRounds(env, 'analysis')).length, 1);
+});
+
+test('V75 raw Stockholm observations replay against canonical first-leg time and late market stays excluded', async () => {
+  const { env, db } = createTestEnv();
+  seedRound(db, 'V75');
+  db.prepare("UPDATE game_rounds SET scheduled_start_at=NULL,bet_stop_at='2099-09-20T14:45:00Z' WHERE id=?").run(ROUND_ID);
+  const rows = db.prepare("SELECT id,fields_json FROM normalized_observations WHERE entity_type='race'").all();
+  for (const row of rows) {
+    const fields = JSON.parse(row.fields_json);
+    fields.scheduledStartAt = '2099-09-20T16:00:00';
+    db.prepare('UPDATE normalized_observations SET fields_json=? WHERE id=?').run(JSON.stringify(fields), row.id);
+  }
+  db.prepare("INSERT INTO source_records (id,source_type,fetched_at,quality_status) VALUES ('late-market-source','official_provider','2099-09-20T14:30:00Z','normalized_verified_subset')").run();
+  db.prepare("INSERT INTO betting_snapshots (id,game_round_id,leg_number,race_entry_id,captured_at,bet_percent,market_rank,source_record_id) VALUES ('late-market',?,1,'external-entry-1-1','2099-09-20T14:30:00Z',99,1,'late-market-source')").run(ROUND_ID);
+  db.prepare("INSERT INTO betting_snapshots (id,game_round_id,leg_number,race_entry_id,captured_at,bet_percent,market_rank,source_record_id) VALUES ('backdated-late-market',?,1,'external-entry-1-1','2099-09-20T13:30:00Z',98,1,'late-market-source')").run(ROUND_ID);
+
+  await assertAnalysisPackReplaySafe(env, ROUND_ID, '2099-09-20T15:00:00Z');
+  const pack = await createPreMarketAnalysisPackV3(env, ROUND_ID, { asOf:'2099-09-20T15:00:00Z' });
+  assert.equal(pack.manifest.as_of, '2099-09-20T14:00:00.000Z');
+  const firstLeg = pack.files.find(file => file.payload?.leg_number === 1 && file.payload?.race);
+  assert.equal(firstLeg.payload.race.scheduled_start_at, '2099-09-20T14:00:00.000Z');
+  const market = await buildMarketInput(env, ROUND_ID, '2099-09-20T15:00:00Z');
+  assert.equal(market.market_cutoff, '2099-09-20T14:00:00.000Z', 'first-leg start also caps a later stated betting stop');
+  assert.equal(market.market.deadlineSource, 'first_leg_start');
+  assert.equal(market.market.betting.find(row => row.raceEntryId === 'external-entry-1-1').betPercent, 60);
+  assert.ok(market.market_history.betting.every(row => row.market_ownership_percent < 98));
+  assert.equal(JSON.parse(db.prepare("SELECT fields_json FROM normalized_observations WHERE id='external-race-obs-1'").get().fields_json).scheduledStartAt, '2099-09-20T16:00:00', 'raw provider observation stays immutable');
+});
+
+test('V75 external workflow calculates seven-leg cost and full-hit results through registration, history and replay', async () => {
+  const {env,db}=createTestEnv();
+  seedRound(db,'V75');
+  const rounds=await listExternalAnalysisRounds(env,'analysis');
+  assert.equal(rounds[0].gameType,'V75');
+  assert.equal(rounds[0].legCount,7);
+  const market=await buildMarketInput(env,ROUND_ID,'2099-09-20T11:00:00Z');
+  assert.equal(market.entry_map.length,7);
+  assert.equal(market.market.betting.length,14);
+  assert.equal(market.system_policy.line_price_sek,0.6);
+  assert.equal(market.system_policy.exact_spike_count,3);
+  const context=await buildRegistrationContext(env,ROUND_ID);
+  assert.equal(context.legs.length,7);
+
+  const payload=await withProvenance(env,validPayload(7));
+  const imported=await importRecordedSystem(env,payload,{now:'2099-09-20T11:30:00Z'});
+  assert.equal(imported.systems[0].row_count,16);
+  assert.equal(imported.systems[0].cost_sek,9.6);
+  assert.equal(imported.systems[0].spike_count,3);
+  assert.equal((await importRecordedSystem(env,structuredClone(payload))).reused,true);
+  const pack=await createPreMarketAnalysisPackV3(env,ROUND_ID,{asOf:payload.step1.as_of});
+  const form=await persistAnalysisFormSnapshots(env,pack);
+  assert.equal(form.entryCount,14);
+  settleRound(db,7);
+
+  const review=await runNextPostRaceReviewV2(env,{roundId:ROUND_ID});
+  assert.equal(review.externalRunId,imported.externalRunId);
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM post_race_reviews_external_v1 WHERE external_run_id=?').get(imported.externalRunId).n,7);
+  const detail=await getGameHistoryDetail(env,ROUND_ID);
+  assert.equal(detail.systems[0].resultComplete,true);
+  assert.equal(detail.systems[0].correctLegs,7);
+  assert.equal(detail.systems[0].legCount,7);
+  const summary=await getGameHistorySummary(env);
+  assert.equal(summary.v75.fullHits,1);
+  assert.equal(summary.v75.completedRounds,1);
+  assert.equal(summary.v85.rounds,0);
+  const stats=await getGameStatistics(env,{gameType:'V75'});
+  assert.equal(stats.spikes.total,3);
+  assert.equal(stats.kentaurai.byRank.find(row=>row.label==='1').winners,7);
+  const audit=await auditStatisticsRound(env,ROUND_ID);
+  assert.equal(audit.status.results,'complete');
+  assert.equal(audit.status.spikes,'complete');
+  assert.equal(audit.status.form,'complete');
+
+  const replayOptions={from:'2099-09-20T00:00:00Z',to:'2099-09-21T00:00:00Z',max_targets:10};
+  const evidence=await loadExternalDecisionReplayEvidenceV1(env,replayOptions);
+  assert.equal(evidence.targets.length,7);
+  const diagnostic=evidence.systemDiagnostics[0];
+  assert.equal(diagnostic.observed_full_hit,1);
+  assert.equal(diagnostic.estimated_full_hit_probability,0.216);
+  assert.equal(diagnostic.leg_count,7);
+  assert.equal('observed_p8' in diagnostic,false);
+  const replay=await runDecisionReplayV1(env,{...replayOptions,regression_only_round_ids:[ROUND_ID]});
+  assert.equal(replay.target_count,7);
+  const systemSummary=replay.regression_only_summary.systems;
+  assert.equal(systemSummary.observed_full_hit_rate,1);
+  assert.equal(systemSummary.by_leg_count['7'].system_count,1);
+  assert.equal(systemSummary.observed_p8_rate,null);
+
+  db.prepare("INSERT INTO game_round_final_results (game_round_id,game_type,source_record_id,captured_at,status,payouts_json,highest_payout_level,highest_payout_sek) VALUES (?,'V75','external-result-source','2099-09-20T16:00:00Z','results','{}',7,1250)").run(ROUND_ID);
+  const payout=await getGameStatistics(env,{gameType:'V75'});
+  assert.equal(payout.payoutPerformance[0].correct7,1);
+  assert.equal(payout.payoutPerformance[0].correct8,0);
+  db.prepare('UPDATE game_round_final_results SET highest_payout_sek=NULL WHERE game_round_id=?').run(ROUND_ID);
+  assert.equal((await getGameStatistics(env,{gameType:'V75'})).payoutPerformance[0].rounds,0,'unknown payout is not zero SEK');
+  db.prepare('UPDATE game_round_final_results SET highest_payout_sek=1250 WHERE game_round_id=?').run(ROUND_ID);
+  db.prepare("DELETE FROM race_results WHERE race_entry_id='external-entry-7-1'").run();
+  assert.equal((await getGameStatistics(env,{gameType:'V75'})).payoutPerformance[0].rounds,0,'partially settled V75 is not a six-right result');
+});
+
+test('V75 external registration rejects extra or missing legs and still requires exactly three spikes', async () => {
+  const {env,db}=createTestEnv();
+  seedRound(db,'V75');
+  const payload=await withProvenance(env,validPayload(7));
+  for (const legs of [payload.legs.slice(0,6),[...payload.legs,{...payload.legs[6],leg_number:8}]]) {
+    await assert.rejects(()=>importRecordedSystem(env,{...payload,legs}),/legs must contain/);
+  }
+  for (const selections of [
+    payload.systems[0].selections.filter(row=>row.leg_number!==7),
+    [...payload.systems[0].selections,{leg_number:8,race_entry_id:'external-entry-7-1'}],
+    payload.systems[0].selections.filter(row=>!(row.leg_number===4&&row.race_entry_id.endsWith('-2')))
+  ]) {
+    const invalid=structuredClone(payload);
+    invalid.systems[0].selections=selections;
+    await assert.rejects(()=>importRecordedSystem(env,invalid),/required legs|leg_number|exactly three/);
+  }
+  for (const unsupported of [{bet_mode:'v7'},{stake_fraction:0.5},{boost:true},{reduced_stake:true}]) {
+    const invalid=structuredClone(payload);
+    Object.assign(invalid.systems[0],unsupported);
+    await assert.rejects(()=>importRecordedSystem(env,invalid),/unsupported_system_/);
+  }
+  assert.match(getRegistrationPrompt('openai'),/reducerad insats och Boost stöds inte/);
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM systems').get().n,0);
+  db.prepare("UPDATE game_rounds SET round_date='2026-11-27' WHERE id=?").run(ROUND_ID);
+  await assert.rejects(()=>buildRegistrationContext(env,ROUND_ID),/unsupported game rule date/);
 });
 
 

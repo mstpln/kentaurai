@@ -38,7 +38,7 @@ ${error ? `<div class="notice error">Importen misslyckades: ${esc(error)}</div>`
 <input class="file" type="file" name="reference_round" accept="application/json,.json" required>
 <div class="actions"><button class="button" type="submit">Importera till KentaurAI</button></div>
 </form>
-<p class="small">Importen validerar format, åtta avdelningar, sannolikheter, systemrader och exakt tre spikar innan data sparas. Max filstorlek: 1 MB.</p>
+<p class="small">Importen validerar format, sju avdelningar för V75 eller åtta för V85/V86, sannolikheter, systemrader och exakt tre spikar innan data sparas. V75 stöds från 2026-11-28 med full radinsats 0,60 kr. Max filstorlek: 1 MB.</p>
 </section>
 </main>
 </body>

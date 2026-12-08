@@ -1,6 +1,10 @@
 # KentaurAI - agent rules
 
-This repository implements the V85/V86 KentaurAI build plan.
+This repository implements the KentaurAI build plan. Active products are V75
+(seven legs, 0.60 SEK per full-stake row, from 2026-11-28) and V86 (eight
+legs, 0.25 SEK). Historical V85 remains supported with eight legs and its
+original 0.50 SEK price. Use `src/game-types.js` for product rules; never
+globally replace eight-leg historical contracts or reprice stored systems.
 
 ## Non-negotiable product rules
 - Raw verified source facts are immutable from the AI layer.
@@ -10,6 +14,7 @@ This repository implements the V85/V86 KentaurAI build plan.
 - Step 1 is not imported or server-sealed in the normal live workflow. Its probabilities/ranking/ABCD are the blind baseline and must not be rewritten because of market data. Only new sports evidence introduced in Step 3 may justify a separately explained day adjustment.
 - The external AI may choose final system selections and explain them. KentaurAI code owns strict validation and arithmetic: canonical IDs, exactly three singleton spike legs, row count, line-price cost and stored market/probability metrics.
 - Every newly registered V85/V86 system must contain exactly three one-horse spike legs in three different legs. Multi-selection legs are never spikes.
+- New V75 external-analysis registrations use the same exactly-three-spike rule. Keep product support separate from any change to the existing manual-builder selection policy.
 - The normal main-system target remains 150-250 SEK with the game-specific line price; the exact-three-spike rule is mandatory.
 - Historical v1/v2 and sealed-v3 analysis artifacts remain readable for compatibility. In the default mode, all old sealed-v3/optimizer mutation paths are retired; do not create parallel new analysis lineages outside the external workflow.
 - ANALYSIS_WORKFLOW_MODE=v3 is the production default. legacy_v2 is an explicit controlled rollback mode only; changing it requires the normal reviewed production release process.
@@ -22,6 +27,7 @@ This repository implements the V85/V86 KentaurAI build plan.
 - External analysis is explicitly `declared_unsealed`, never represented as a server-proven sealed blind analysis. Registration binds to reproducible Step 1 and Step 2 fingerprints, records server-side import timing, and marks post-deadline registrations `manual_review_required`.
 - External registered systems have their own versioned lineage used by Spel, F1 replay and F2 diagnostics. Do not fabricate old Step 1 lock/decision/optimizer lineage for them.
 - Historical imports must be idempotent.
+- V75 support is ordinary full-stake mathematical systems from the relaunch date. V7, reduced-stake modes and Boost require separate verified contracts. Historical recovery must retain actual capture times and explicitly report unavailable pre-race evidence.
 - Learning happens from repeated evidence, not one surprising result.
 - Optional C4 named trip labels remain disabled unless their separate validation gate passes. Continuous X-Labs evidence may be used without promoted named labels.
 

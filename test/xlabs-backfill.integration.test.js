@@ -119,7 +119,7 @@ function telemetryPayload(raceNumber = 5) {
   }));
 }
 
-test('daily X-Labs scheduling creates a stable V85/V86-only job for yesterday', async () => {
+test('daily X-Labs scheduling preserves the stable legacy scope and job ID for yesterday', async () => {
   const { env } = createTestEnv();
   const first = await ensureDailyXlabsJob(env, '2099-01-03T04:30:00.000Z');
   const second = await ensureDailyXlabsJob(env, '2099-01-03T04:30:30.000Z');

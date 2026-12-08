@@ -23,6 +23,24 @@ test('manual systems calculate eight-leg product and game-specific prices', () =
   assert.ok(Number.isSafeInteger(calculateSystem(legs(15), 'V85').rows));
 });
 
+test('V75 arithmetic uses exactly seven legs and 60 ore without changing eight-leg history', () => {
+  const picks = [[1], [1], [1], [1,2,3,4], [1,2,3,4], [1,2,3,4,5], [1,2,3,4,5]];
+  const result = calculateSystem(picks, 'V75');
+  assert.equal(result.legCount, 7);
+  assert.equal(result.complete, true);
+  assert.equal(result.rows, 400);
+  assert.equal(result.spikes, 3);
+  assert.equal(result.linePrice, 0.6);
+  assert.equal(result.cost, 240);
+  assert.equal(calculateSystem(Array.from({ length: 7 }, () => [1]), 'V75').cost, 0.6);
+  for (const [invalid, type] of [[legs(1), 'V75'], [picks, 'V86'], [picks, 'V85'], [picks, 'unknown']]) {
+    const calculation = calculateSystem(invalid, type);
+    assert.equal(calculation.complete, false);
+    assert.equal(calculation.rows, 0);
+    assert.equal(calculation.cost, null);
+  }
+});
+
 test('incomplete systems never become one row; arbitrary spike counts are supported', () => {
   assert.equal(calculateSystem([]).rows, 0);
   const incomplete = legs(2);
@@ -128,6 +146,17 @@ test('local systems accept multiple registrations for one round but reject malfo
     [[16], ...legs(1).slice(1)], [[0], ...legs(1).slice(1)], [[1, 1], ...legs(1).slice(1)]]) {
     assert.equal(saveLocalSystem(emptyPhase1Store(), system({ legs: invalid })).ok, false);
   }
+});
+
+test('local V75 registrations preserve mixed-format history and calculate their own cost', () => {
+  const legacy = saveLocalSystem(emptyPhase1Store(), system()).value;
+  const v75 = saveLocalSystem(legacy, system({ gameType: 'V75', legs: legs(2).slice(0, 7), stakeSek: 999, rowCount: 999 }));
+  assert.equal(v75.ok, true);
+  assert.equal(v75.item.rowCount, 128);
+  assert.equal(v75.item.stakeSek, 76.8);
+  assert.deepEqual(v75.value.systems[1], legacy.systems[0]);
+  assert.equal(saveLocalSystem(legacy, system({ gameType: 'V75' })).ok, false);
+  assert.equal(saveLocalSystem(legacy, system({ gameType: 'V86', legs: legs(1).slice(0,7) })).ok, false);
 });
 
 test('versioned local persistence survives reload without swallowing storage errors', () => {

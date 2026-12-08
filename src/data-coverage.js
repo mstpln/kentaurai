@@ -50,7 +50,7 @@ async function raceMetrics(env) {
 async function roundMetrics(env) {
   return aggregateFieldMetrics(env, 'game_rounds', [
     'primary_track_id','scheduled_start_at','bet_stop_at','jackpot_sek','turnover_sek','payout_json','status'
-  ], "game_type IN ('V85','V86')");
+  ], "game_type IN ('V75','V85','V86')");
 }
 
 async function horseMetrics(env) {
@@ -216,7 +216,7 @@ async function marketMetrics(env) {
   const eligibleGameEntries = await count(env, `
     SELECT COUNT(DISTINCT re.id) AS n
     FROM game_rounds gr JOIN game_legs gl ON gl.game_round_id=gr.id JOIN race_entries re ON re.race_id=gl.race_id
-    WHERE gr.game_type IN ('V85','V86') AND COALESCE(re.scratched,0)=0
+    WHERE gr.game_type IN ('V75','V85','V86') AND COALESCE(re.scratched,0)=0
   `);
   const bettingRow = await env.DB.prepare(`
     SELECT COUNT(*) AS rows, COUNT(DISTINCT bs.race_entry_id) AS covered_entries
@@ -224,14 +224,14 @@ async function marketMetrics(env) {
     JOIN game_rounds gr ON gr.id=bs.game_round_id
     JOIN race_entries re ON re.id=bs.race_entry_id
     JOIN game_legs gl ON gl.game_round_id=bs.game_round_id AND gl.leg_number=bs.leg_number AND gl.race_id=re.race_id
-    WHERE gr.game_type IN ('V85','V86') AND COALESCE(re.scratched,0)=0
+    WHERE gr.game_type IN ('V75','V85','V86') AND COALESCE(re.scratched,0)=0
   `).first();
   const oddsRow = await env.DB.prepare(`
     SELECT COUNT(*) AS rows, COUNT(DISTINCT os.race_entry_id) AS covered_entries
     FROM odds_snapshots os JOIN race_entries re ON re.id=os.race_entry_id
     WHERE COALESCE(re.scratched,0)=0 AND EXISTS (
       SELECT 1 FROM game_legs gl JOIN game_rounds gr ON gr.id=gl.game_round_id
-      WHERE gl.race_id=re.race_id AND gr.game_type IN ('V85','V86')
+      WHERE gl.race_id=re.race_id AND gr.game_type IN ('V75','V85','V86')
     )
   `).first();
   return {
@@ -299,7 +299,9 @@ export async function buildDataCoverageReport(env, generatedAt = new Date().toIS
       (SELECT COUNT(*) FROM drivers) AS drivers,
       (SELECT COUNT(*) FROM trainers) AS trainers,
       (SELECT COUNT(*) FROM tracks) AS tracks,
-      (SELECT COUNT(*) FROM game_rounds WHERE game_type IN ('V85','V86')) AS v85_v86_rounds
+      (SELECT COUNT(*) FROM game_rounds WHERE game_type IN ('V85','V86')) AS v85_v86_rounds,
+      (SELECT COUNT(*) FROM game_rounds WHERE game_type='V75') AS v75_rounds,
+      (SELECT COUNT(*) FROM game_rounds WHERE game_type IN ('V75','V85','V86')) AS supported_game_rounds
   `).first();
   const [races,rounds,horses,drivers,trainers,entries,results,equipment,xlabs,positions,startPoints,tracks,raceConditions,observations,market,classifications,analysisFeatures,backfills] = await Promise.all([
     raceMetrics(env),roundMetrics(env),horseMetrics(env),driverMetrics(env),trainerMetrics(env),entryMetrics(env),resultMetrics(env),
