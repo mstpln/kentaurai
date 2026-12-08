@@ -160,7 +160,8 @@ export function createTestEnv() {
     '../../migrations/0070_travdata_personal_v1.sql',
     '../../migrations/0071_legacy_cleanup_private_backup.sql',
     '../../migrations/0072_v75_game_support.sql',
-    '../../migrations/0073_v75_backfill_jobs.sql'
+    '../../migrations/0073_v75_backfill_jobs.sql',
+    '../../migrations/0074_v75_backfill_reporting.sql'
   ]) {
     db.exec(readFileSync(new URL(migration, import.meta.url), 'utf8'));
   }

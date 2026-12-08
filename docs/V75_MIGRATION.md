@@ -68,14 +68,18 @@ Incoming round-level jackpot amounts do not establish nonpayment.
 
 ## Private recovery API
 
-All three routes require the existing `ADMIN_TOKEN`. They are not browser
-session operations, and no token is stored in the Spel UI.
+The operator routes accept the existing `ADMIN_TOKEN`. The manual GitHub
+workflow can instead use a short-lived capability restricted to the exact
+V75 date range and deployed SHA. They are not browser session operations,
+and no token is stored in the Spel UI.
 
 | Method and route | Purpose |
 | --- | --- |
 | `POST /v1/v75/backfill/start` | Start or retrieve an idempotent date-range job |
 | `POST /v1/v75/backfill/step` | Advance one bounded, leased unit of work |
 | `GET /v1/v75/backfill/status?job_id=...` | Inspect persisted progress |
+| `GET /v1/v75/backfill/report?job_id=...` | Read aggregate original/current coverage |
+| `GET /v1/v75/backfill/auth-check` | Verify the temporary range and release scope |
 
 Start body:
 
@@ -139,6 +143,65 @@ Exit code 0 means completed; 2 means persisted but unfinished; 1 means a
 request or validation stopped. Inspect status and rerun the same range to
 continue. Do not equate command exit, source capture or job creation with
 complete recovered coverage.
+
+## Manual GitHub workflow
+
+After this change is reviewed, merged and deployed through the existing
+release workflow, open **Actions → Recover V75 history → Run workflow** and
+select **main**. The first date defaults to `2026-11-28`; leaving the last
+date blank resolves it once to today's Stockholm date. Leave the internal
+continuation counter at `0`. Leave **Resume failed job** off unless an
+operator has inspected and resolved the failure that stopped that job.
+
+This uses the repository's existing `secrets.CLOUDFLARE_API_TOKEN` and
+`vars.CLOUDFLARE_ACCOUNT_ID`. It does not retrieve the permanent admin secret,
+change it, or require it to be configured in GitHub. There is no push, cron
+or pull-request trigger for recovery. A merged workflow and deployed schema
+do not themselves start a backfill.
+
+Each run verifies the exact latest successful release and live Worker SHA,
+runs full QA, and holds the shared production-operation concurrency lock.
+It generates a masked 30-minute capability for only this range and the five
+V75 recovery route/method pairs. The Worker enforces the expiry, SHA and
+range before recovery or usage-budget work can begin. Other admin routes
+still require their existing credentials.
+
+Installing a Worker secret changes its active version. Before both credential
+installation and revocation, the workflow therefore verifies the deployed
+SHA and requires one active version at 100%, equal to the latest uploaded
+version. The ordinary Cloudflare secret PUT also refuses an undeployed latest
+version server-side. The helper does not deploy an uploaded version, roll
+back code, create a missing Worker or retry an uncertain secret write.
+Revocation replaces the dedicated capability with an empty JSON object,
+then verifies that the former token is rejected twice and checks health.
+An inert binding remains; the token is gone. If cleanup is interrupted or
+blocked, its fixed expiry still closes access. These checks do not change
+the permanent admin credential, app login, live schedule or usage limits.
+
+Each interval makes at most 360 recovery steps and runs for at most ten
+minutes. Healthy progress can queue up to eight additional intervals, using
+the same resolved dates and the same stored job. Continuation never enables
+failed-job resume. Waiting, busy, provider failures, unverifiable responses,
+usage limits and ambiguous POST outcomes stop continuation for inspection
+or a later manual run. An explicit HTTP 401 may be retried because it was
+rejected before dispatch. A successful Actions run is not proof of recovery;
+its summary must explicitly say **Complete**.
+
+Migration `0074_v75_backfill_reporting.sql` stores private manifests and the
+coverage immediately before each round's first normalization. The summary
+distinguishes existing races from missing V75 links and counts declared
+entries, active-entry results, closing streck observations and all three
+payout tiers. X-Labs entry/race coverage is scoped to the expected active
+V75 entries, not the broader daily X-Labs job counters. Raw facts, identities
+and credential values are neither printed nor uploaded as Actions artifacts.
+
+Baselines persist across retries. Net additions are changes since those
+baselines and may include normal concurrent collection; they are not claimed
+as writes made exclusively by this job. Discovery and counts remain partial
+until the requested range finishes. A job that predates reporting has unknown
+original missing counts; the workflow never creates a retrospective baseline.
+Absent measurements are reported as absent in D1, not automatically as
+provider-confirmed unavailability. Unknown pre-race evidence remains unknown.
 
 ## Release and verification
 

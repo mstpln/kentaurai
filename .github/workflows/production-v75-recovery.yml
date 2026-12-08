@@ -1,0 +1,181 @@
+name: Recover V75 history
+run-name: V75 historical recovery — continuation ${{ inputs.attempt }} — by ${{ github.actor }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      start_date:
+        description: "First date to recover (YYYY-MM-DD, from 2026-11-28)"
+        required: true
+        type: string
+        default: "2026-11-28"
+      end_date:
+        description: "Last date to recover (YYYY-MM-DD); blank means today in Stockholm"
+        required: false
+        type: string
+      resume_failed:
+        description: "Resume a failed job after its cause has been inspected"
+        required: true
+        type: boolean
+        default: false
+      attempt:
+        description: "Internal continuation counter; leave at 0"
+        required: true
+        type: string
+        default: "0"
+
+permissions:
+  contents: read
+  actions: write
+
+jobs:
+  recover:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    concurrency:
+      group: kentaurai-production-operation
+      cancel-in-progress: false
+    steps:
+      - name: Checkout the selected main commit
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: 22
+
+      - name: Validate dates and continuation before any production access
+        id: inputs
+        env:
+          V75_START_DATE: ${{ inputs.start_date }}
+          V75_END_DATE: ${{ inputs.end_date }}
+          V75_RESUME_FAILED: ${{ inputs.resume_failed }}
+          V75_ATTEMPT: ${{ inputs.attempt }}
+        run: node scripts/v75-recovery-workflow-config.mjs inputs
+
+      - name: Require the latest successful release at this exact main SHA
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF" = refs/heads/main
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          releases_file="$RUNNER_TEMP/v75-recovery-release.json"
+          curl --fail --silent --show-error --max-time 30 \
+            -H "Authorization: Bearer $GH_TOKEN" \
+            -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/$GITHUB_REPOSITORY/actions/workflows/production-release-v060.yml/runs?branch=main&status=success&per_page=1" \
+            > "$releases_file"
+          test "$(jq -r '.workflow_runs[0].head_sha // empty' "$releases_file")" = "$GITHUB_SHA"
+
+      - name: Full QA before touching Cloudflare
+        run: npm run qa
+
+      - name: Verify the deployed Worker and active version
+        id: worker
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+        run: node scripts/v75-recovery-worker-check.mjs verify
+
+      - name: Generate a range-bound 30-minute recovery capability
+        id: credential
+        env:
+          V75_START_DATE: ${{ steps.inputs.outputs.start_date }}
+          V75_END_DATE: ${{ steps.inputs.outputs.end_date }}
+        run: node scripts/v75-recovery-workflow-config.mjs credential
+
+      - name: Install only the temporary V75 recovery capability
+        id: install
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          WORKER_URL: ${{ steps.worker.outputs.worker_url }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          trap 'rm -f "$RUNNER_TEMP/v75-recovery-capability.json"' EXIT
+          node scripts/v75-recovery-worker-check.mjs install
+
+      - name: Recover official V75 facts and linked X-Labs measurements
+        id: recover
+        env:
+          WORKER_URL: ${{ steps.worker.outputs.worker_url }}
+          V75_RECOVERY_TOKEN: ${{ steps.credential.outputs.token }}
+          V75_START_DATE: ${{ steps.inputs.outputs.start_date }}
+          V75_END_DATE: ${{ steps.inputs.outputs.end_date }}
+          V75_RESUME_FAILED: ${{ steps.inputs.outputs.resume_failed }}
+        run: node scripts/run-production-v75-recovery.mjs
+
+      - name: Revoke the temporary capability on every exit path
+        id: revoke
+        if: ${{ always() && steps.install.outcome != 'skipped' && steps.worker.outcome == 'success' }}
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          WORKER_URL: ${{ steps.worker.outputs.worker_url }}
+        run: node scripts/v75-recovery-worker-check.mjs revoke
+
+      - name: Verify the former token is no longer authorized
+        id: revoked_auth
+        if: ${{ always() && steps.revoke.outcome == 'success' && steps.credential.outcome == 'success' }}
+        env:
+          WORKER_URL: ${{ steps.worker.outputs.worker_url }}
+          V75_RECOVERY_TOKEN: ${{ steps.credential.outputs.token }}
+        run: node scripts/run-production-v75-recovery.mjs verify-revoked
+
+      - name: Verify production health after credential revocation
+        if: ${{ always() && steps.install.outcome != 'skipped' && steps.worker.outcome == 'success' }}
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          WORKER_URL: ${{ steps.worker.outputs.worker_url }}
+        run: node scripts/v75-recovery-worker-check.mjs verify
+
+      - name: Continue healthy unfinished work within the fixed run limit
+        if: ${{ success() && steps.recover.outputs.continue == 'true' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          V75_START_DATE: ${{ steps.inputs.outputs.start_date }}
+          V75_END_DATE: ${{ steps.inputs.outputs.end_date }}
+          V75_ATTEMPT: ${{ steps.inputs.outputs.attempt }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          next="$(node --input-type=module -e 'import { MAX_V75_CONTINUATIONS } from "./scripts/v75-recovery-workflow-config.mjs"; const n=Number(process.env.V75_ATTEMPT)+1; if(!Number.isSafeInteger(n)||n>MAX_V75_CONTINUATIONS)process.exit(1); console.log(n);')" || {
+            echo "::error::V75 automatic continuation limit reached. Inspect the summary before a new manual run."
+            exit 1
+          }
+          gh workflow run production-v75-recovery.yml --ref main \
+            -f start_date="$V75_START_DATE" -f end_date="$V75_END_DATE" \
+            -f resume_failed=false -f attempt="$next"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "The next bounded recovery run was queued. This is not a completion claim." >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Explain recovery status and remove temporary local material
+        if: ${{ always() }}
+        env:
+          INSTALL_OUTCOME: ${{ steps.install.outcome }}
+          REVOKE_OUTCOME: ${{ steps.revoke.outcome }}
+          REVOKED_AUTH_OUTCOME: ${{ steps.revoked_auth.outcome }}
+        shell: bash
+        run: |
+          rm -f "$RUNNER_TEMP/v75-recovery-capability.json"
+          {
+            echo ""
+            echo "Only a summary explicitly marked Complete confirms verified official coverage."
+            echo "Waiting, busy, provider failures and usage limits keep the saved checkpoint for a later run."
+            echo "A failed job is resumed only after inspection by selecting Resume failed job."
+            if [ "$INSTALL_OUTCOME" = skipped ]; then
+              echo "No temporary recovery credential was installed."
+            elif [ "$REVOKE_OUTCOME" = success ] && [ "$REVOKED_AUTH_OUTCOME" = success ]; then
+              echo "The temporary recovery credential was revoked and its rejection verified."
+            else
+              echo "Credential revocation was not verified. Any installed capability expires 30 minutes after creation; investigate the failed cleanup step."
+            fi
+            echo "No provider payload, database export or private source identifier is uploaded as a GitHub artifact."
+          } >> "$GITHUB_STEP_SUMMARY"

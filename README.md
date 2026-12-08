@@ -17,6 +17,13 @@ for the private API, bounded operator command, data limitations and release
 checks. Production activation and recovery still require the normal approved
 release; a feature build does not mean production gaps have been filled.
 
+After the reviewed release, **Actions → Recover V75 history → Run workflow**
+starts or continues the selected historical date range. It uses the existing
+Cloudflare Actions configuration, creates its own temporary V75-only access,
+and reports expected, existing, current and remaining coverage. No permanent
+admin credential needs to be copied into GitHub. Interrupted healthy work can
+continue in bounded runs; provider waits and usage limits remain explicit.
+
 ## Current build
 Version 0.6.0 contains the verified official/X-Labs data foundation, resumable history pipelines, the external V75/V86 analysis workflow with historical V85 compatibility, the historical sealed-v3 stack, replay/calibration, post-race learning diagnostics, private workflow/coverage observability and the read-only PWA. Real provider payloads and private reference/editorial/contact data remain outside the public repository; GitHub contains code, migrations, tests, documentation and synthetic fixtures only.
 
@@ -129,6 +136,8 @@ Real source data belongs only in the private Cloudflare D1/R2 deployment or is s
 - `POST /v1/v75/backfill/start` - Bearer ADMIN_TOKEN; create/retrieve a missed-round date-range recovery job
 - `POST /v1/v75/backfill/step` - Bearer ADMIN_TOKEN; advance one bounded recovery step
 - `GET /v1/v75/backfill/status?job_id=...` - Bearer ADMIN_TOKEN; inspect recovery progress
+- `GET /v1/v75/backfill/report?job_id=...` - Bearer ADMIN_TOKEN; aggregate recovery coverage
+- `GET /v1/v75/backfill/auth-check` - verify admin or temporary range-scoped V75 authorization
 - `POST /v1/xlabs/capture` - Bearer ADMIN_TOKEN; raw date-page capture for provenance/diagnostics
 - `POST /v1/xlabs/capture-script` - Bearer ADMIN_TOKEN; captures an allowlisted referenced X-Labs script to private R2
 - `POST /v1/xlabs/capture-race-json` - Bearer ADMIN_TOKEN; captures one browser-verified telemetry object

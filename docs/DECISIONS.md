@@ -1,3 +1,28 @@
+## V75 manual recovery operations (2026-12-08)
+
+1. Provide the established manually dispatched GitHub workflow. Reuse
+   configured Cloudflare Actions access; never retrieve or replace the
+   permanent admin credential to make recovery run.
+2. Temporary recovery authorization is limited to five V75 route/method
+   pairs, exact dates, deployed SHA and a short fixed expiry. Existing
+   admin authorization and usage controls remain unchanged.
+3. Secret mutation can activate a Worker version. Check live release identity,
+   single-version 100% deployment and active/latest equality before each
+   guarded ordinary secret PUT. No version promotion, rollback or Worker
+   creation is an acceptable fallback. Revoke with an inert empty capability
+   and verify the old token is rejected; enforce expiry independently.
+4. Persist original coverage before the first normalization of each round.
+   Count actual canonical races separately from V75 links, and deduplicate
+   shared identities. Processed rounds and reused sources are not new-row
+   counts. Net gains may include concurrent normal collection.
+5. Output aggregate counts only. Uninventoried dates, old jobs lacking a
+   baseline, absent telemetry and unrecorded pre-race evidence remain
+   explicitly incomplete or unknown.
+6. V75 completion requires normalized official provenance for every active
+   result and non-scratched winner, matched to the exact race or round.
+   Reopen stale settlement work when reference/unverified results remain.
+   Preserve historical V85/V86 settlement contracts.
+
 ## V75 relaunch and active tracking (2026-12-08)
 
 1. Centralize product rules: active V75 is seven legs at 0.60 SEK from

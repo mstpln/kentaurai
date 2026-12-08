@@ -7,6 +7,7 @@ import { captureGame, captureRace } from './provider/official.js';
 import { getFinalGameResult, hasCompleteFinalGamePayouts, parseFinalGameResultPayload, persistFinalGameResult } from './game-final-result-v1.js';
 import { swedenDateKey } from './statistics/core.js';
 import { sourceFailureRetryDelayMs } from './provider/source-error.js';
+import { verifiedOfficialRaceResultSql } from './official-result-provenance.js';
 
 export const POST_RACE_SETTLEMENT_VERSION = 'post-race-settlement-v1';
 export const POST_RACE_SETTLEMENT_DELAY_MINUTES = 45;
@@ -73,10 +74,14 @@ async function eligibleRounds(env, nowIso, roundId = null) {
             AND (SELECT COUNT(*)
                  FROM race_entries re
                  JOIN race_results rr ON rr.race_entry_id=re.id AND rr.placing=1
-                 WHERE re.race_id=gl.race_id)=1
+                 WHERE re.race_id=gl.race_id
+                   AND (gr.game_type<>'V75' OR (COALESCE(re.scratched,0)=0
+                     AND ${verifiedOfficialRaceResultSql({resultAlias:'rr',raceIdSql:'gl.race_id',roundIdSql:'gr.id'})})))=1
             AND NOT EXISTS (SELECT 1 FROM race_entries active_entry
               WHERE active_entry.race_id=gl.race_id AND COALESCE(active_entry.scratched,0)=0
-                AND NOT EXISTS (SELECT 1 FROM race_results active_result WHERE active_result.race_entry_id=active_entry.id))
+                AND NOT EXISTS (SELECT 1 FROM race_results active_result
+                  WHERE active_result.race_entry_id=active_entry.id
+                    AND (gr.game_type<>'V75' OR ${verifiedOfficialRaceResultSql({resultAlias:'active_result',raceIdSql:'gl.race_id',roundIdSql:'gr.id'})})))
         )<${gameLegCountSql()}
         OR NOT EXISTS (SELECT 1 FROM game_round_final_results gfr WHERE gfr.game_round_id=gr.id)
         OR (gr.game_type='V75' AND EXISTS (
@@ -137,10 +142,14 @@ async function roundState(env, roundId) {
       (SELECT COUNT(*)
        FROM race_entries re
        JOIN race_results rr ON rr.race_entry_id=re.id AND rr.placing=1
-       WHERE re.race_id=gl.race_id) AS winner_count,
+       WHERE re.race_id=gl.race_id
+         AND (gr.game_type<>'V75' OR (COALESCE(re.scratched,0)=0
+           AND ${verifiedOfficialRaceResultSql({resultAlias:'rr',raceIdSql:'gl.race_id',roundIdSql:'gr.id'})}))) AS winner_count,
       (SELECT COUNT(*) FROM race_entries active_entry
        WHERE active_entry.race_id=gl.race_id AND COALESCE(active_entry.scratched,0)=0
-         AND NOT EXISTS (SELECT 1 FROM race_results active_result WHERE active_result.race_entry_id=active_entry.id)) AS missing_result_count
+         AND NOT EXISTS (SELECT 1 FROM race_results active_result
+           WHERE active_result.race_entry_id=active_entry.id
+             AND (gr.game_type<>'V75' OR ${verifiedOfficialRaceResultSql({resultAlias:'active_result',raceIdSql:'gl.race_id',roundIdSql:'gr.id'})}))) AS missing_result_count
     FROM game_legs gl
     JOIN game_rounds gr ON gr.id=gl.game_round_id
     JOIN races r ON r.id=gl.race_id

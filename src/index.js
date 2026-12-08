@@ -6,6 +6,8 @@ import { multipartBackupCapability, multipartDiagnosticCapability, inspectMultip
 import { importReferenceRound } from './import/reference-round-safe.js';
 import { normalizeCapturedOfficialGameSequential } from './import/official-live-sequential.js';
 import { startV75Backfill, stepV75Backfill, getV75Backfill } from './import/v75-backfill.js';
+import { getV75BackfillReport } from './import/v75-backfill-report.js';
+import { authorizeV75BackfillRequest, v75BackfillAuthSummary, v75BackfillWorkflowState } from './v75-backfill-auth.js';
 import { captureUpcomingOfficialGames, normalizeNextPendingOfficialGame } from './import/official-live-scheduled.js';
 import { syncOnePendingHorseStartPointSource } from './import/official-start-points.js';
 import { syncOnePendingOfficialSnapshotSource } from './import/official-snapshots.js';
@@ -269,7 +271,11 @@ async function handleFetch(request, env) {
   if (request.method === 'GET' && path === '/health') return json({ ok: true, service: 'kentaurai-api', version: '0.5.0', xlabsScriptSelector: XLABS_SCRIPT_SELECTOR_VERSION });
   if (path === '/') return redirectResponse('/app');
   if (path.startsWith('/app')) return handleApp(request, env, url);
-  if (path.startsWith('/v1/')) {
+  let v75Authorization = null;
+  if (path.startsWith('/v1/v75/backfill/')) {
+    v75Authorization = await authorizeV75BackfillRequest(request, env);
+    if (v75Authorization instanceof Response) return v75Authorization;
+  } else if (path.startsWith('/v1/')) {
     // Backup credentials are scoped exclusively to backup endpoints:
     // they MUST NOT authorize historical restore, cleanup or admin routes.
     const denied = path.startsWith('/v1/storage-cleanup/legacy-backup-diagnostic/')
@@ -380,16 +386,31 @@ async function handleFetch(request, env) {
     return data ? json(data) : json({ error: 'not_found' }, 404);
   }
   if (request.method === 'POST' && path === '/v1/provider/capture') return json(await handleProviderCapture(env, await readJson(request)), 201);
-  if (request.method === 'POST' && path === '/v1/v75/backfill/start') {
-    const body = await readJson(request);
-    return json(await startV75Backfill(env, body.start_date, body.end_date, { resume: body.resume === true }), 201);
-  }
-  if (request.method === 'POST' && path === '/v1/v75/backfill/step') {
-    const body = await readJson(request);
-    return json(await stepV75Backfill(env, body.job_id));
-  }
-  if (request.method === 'GET' && path === '/v1/v75/backfill/status') {
-    return json(await getV75Backfill(env, url.searchParams.get('job_id')));
+  if (path.startsWith('/v1/v75/backfill/')) {
+    try {
+      const visibleState = state => v75Authorization.kind === 'temporary' ? v75BackfillWorkflowState(state) : state;
+      if (request.method === 'GET' && path === '/v1/v75/backfill/auth-check') {
+        return json(v75BackfillAuthSummary(v75Authorization));
+      }
+      if (request.method === 'POST' && path === '/v1/v75/backfill/start') {
+        const body = v75Authorization.body || await readJson(request);
+        return json(visibleState(await startV75Backfill(env, body.start_date, body.end_date, { resume: body.resume === true })), 201);
+      }
+      if (request.method === 'POST' && path === '/v1/v75/backfill/step') {
+        const body = v75Authorization.body || await readJson(request);
+        return json(visibleState(await stepV75Backfill(env, body.job_id)));
+      }
+      if (request.method === 'GET' && path === '/v1/v75/backfill/status') {
+        return json(visibleState(await getV75Backfill(env, v75Authorization.jobId || url.searchParams.get('job_id'))));
+      }
+      if (request.method === 'GET' && path === '/v1/v75/backfill/report') {
+        return json(await getV75BackfillReport(env, v75Authorization.jobId || url.searchParams.get('job_id')));
+      }
+      return json({ error: 'not_found' }, 404);
+    } catch {
+      return json({ error: path === '/v1/v75/backfill/report'
+        ? 'v75_backfill_report_unavailable' : 'v75_backfill_request_failed' }, 409);
+    }
   }
   if (request.method === 'POST' && path === '/v1/live/capture') {
     const body = await readJson(request);
