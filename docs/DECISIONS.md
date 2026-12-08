@@ -1,3 +1,24 @@
+## V75 recovery pause diagnostics (2026-12-08)
+
+1. A waiting checkpoint is unfinished work, even when GitHub reports a
+   successful workflow. Inspect its saved evidence before retrying an
+   unexplained snapshot error; preserve the existing integrity checks.
+2. Read-only diagnosis is bound to the exact recovery date range and its
+   current snapshot source. Use fixed, parameterized SELECT statements and
+   bounded requests, response sizes and D1 read costs. Do not scan unrelated
+   history or accept caller-supplied SQL.
+3. Classify private errors inside D1. Only a closed set of error categories,
+   known status values and counters may leave the database. Raw error text,
+   private identifiers, racing facts and credentials must never reach the
+   public log or summary. An unrecognized error remains unknown.
+4. Diagnosis uses existing Cloudflare Actions access without creating or
+   changing Worker credentials. Require the healthy latest successful
+   release, not equality between the diagnostic commit and deployed code.
+   An inactive upload is not promoted or deployed for a read-only check.
+5. Diagnostic success does not resume a job or prove complete recovered
+   coverage. A parser reproduction or estimated request count is evidence
+   for investigation, not proof of the production failure's cause.
+
 ## V75 manual recovery operations (2026-12-08)
 
 1. Provide the established manually dispatched GitHub workflow. Reuse

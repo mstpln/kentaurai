@@ -203,6 +203,35 @@ original missing counts; the workflow never creates a retrospective baseline.
 Absent measurements are reported as absent in D1, not automatically as
 provider-confirmed unavailability. Unknown pre-race evidence remains unknown.
 
+### Read-only diagnosis of a paused recovery
+
+Use **Actions → Diagnose V75 recovery pause (read-only)** with the exact
+start/end dates of the saved recovery job. A blank end date resolves to
+today in Stockholm; for an older paused range, enter that range's original
+end date. A missing matching job is reported as missing, not created or
+replaced. The workflow also runs after a reviewed merge that changes its
+workflow file; ordinary code and release pushes do not trigger it. This
+automatic incident check is fixed to `2026-11-28` through `2026-12-08`, the
+original paused range, even if the merge occurs on a later date. Manual
+dispatch supports other explicitly selected ranges.
+
+Full QA and a live health check against the latest successful release run
+before private diagnosis. The shared production-operation lock prevents
+overlap with release or recovery workflows. No Worker version is promoted,
+no temporary credential is installed, and no data or recovery state changes.
+
+The diagnostic reads only the selected checkpoint and its current snapshot
+status using bounded, parameterized SELECT statements. Errors are converted
+to fixed categories inside D1. The log and summary contain only sanitized
+status, retry timing and snapshot counters, with no raw errors, source IDs,
+provider payloads or credentials. An absent journal or unrecognized error
+remains unknown. Snapshot journal counts describe that import's recorded
+progress; they are not the full-range recovery coverage report.
+
+Use this evidence to determine the next fix or inspected retry. A successful
+diagnostic does not mean recovery is complete and does not authorize or
+automatically start another import.
+
 ## Release and verification
 
 1. Require green QA and review of the exact PR head. Obtain approval to

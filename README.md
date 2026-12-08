@@ -24,6 +24,12 @@ and reports expected, existing, current and remaining coverage. No permanent
 admin credential needs to be copied into GitHub. Interrupted healthy work can
 continue in bounded runs; provider waits and usage limits remain explicit.
 
+If recovery pauses, **Diagnose V75 recovery pause (read-only)** inspects the
+same date range's saved checkpoint and current snapshot journal. It reports
+fixed error categories and counters in the Actions log and summary. It does
+not resume the import. A green recovery run can mean a safe pause; historical
+coverage is complete only when the recovery report explicitly says **Complete**.
+
 ## Current build
 Version 0.6.0 contains the verified official/X-Labs data foundation, resumable history pipelines, the external V75/V86 analysis workflow with historical V85 compatibility, the historical sealed-v3 stack, replay/calibration, post-race learning diagnostics, private workflow/coverage observability and the read-only PWA. Real provider payloads and private reference/editorial/contact data remain outside the public repository; GitHub contains code, migrations, tests, documentation and synthetic fixtures only.
 
