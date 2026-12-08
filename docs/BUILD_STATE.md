@@ -1,3 +1,37 @@
+## 2026-12-08 V75 recovery pause diagnosis (review candidate)
+
+- PR #348 was merged and released at
+  `1d771c3cd6cc917fd632b965b0b294450cb483e9`; release QA passed all 1,600 tests
+  and migration 0074 was applied.
+- The manually activated [recovery run](https://github.com/mstpln/kentaurai/actions/runs/48076649481)
+  failed during temporary credential setup on its first attempt, before the
+  recovery step. Cleanup and the live health check passed.
+- A controlled second attempt passed setup and normalization, then returned
+  a waiting checkpoint from the snapshots phase. It did not complete the
+  requested history. Credential revocation, rejection of the old token and
+  production health all passed. A green Actions conclusion means the pause
+  was handled, not that historical recovery finished.
+- Private local captures pass snapshot parsing, persistence and same-source
+  idempotency checks. The production exception has not been identified;
+  neither a seven-leg defect nor a query-limit cause is established.
+- This candidate adds a bounded, read-only diagnosis for the exact saved
+  recovery range and its current snapshot source. SQL classifies stored
+  errors before they leave D1; only closed error categories, progress and
+  snapshot counters reach GitHub. Missing evidence remains unknown.
+- The diagnostic uses existing Cloudflare Actions configuration, verifies
+  the healthy released Worker, runs full QA and shares the production lock.
+  It does not install a capability, change the Worker, run recovery, read R2
+  payloads or write data. A reviewed merge changing its workflow triggers
+  only this read-only check, pinned to the original paused range; manual
+  dispatch is also available.
+- Full Node 22 QA passes 1,619 tests. The 19 new focused checks cover real
+  SQLite query execution/plans, exact range scoping, null/capped counts,
+  private-text suppression, release identity, redirects and request bounds.
+  Workflow YAML and shell syntax checks pass; independent review found no
+  blocking issue before PR creation.
+- No production diagnostic has run from this candidate. Historical gaps
+  remain unresolved until the pause is explained and recovery completes.
+
 ## 2026-12-08 manual V75 historical recovery workflow (review candidate)
 
 - Adds Actions **Recover V75 history**, manually dispatched on released main
