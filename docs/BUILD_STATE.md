@@ -1,4 +1,40 @@
-## 2026-12-08 V75 recovery pause diagnosis (review candidate)
+## 2026-12-08 resumable snapshot recovery correction (review candidate)
+
+- PR #349 was merged and deployed through release
+  `cde9de98c7a7e2b91e50a2e50f00736ea80d2665`. Its production release passed
+  1,619 tests, schema checks and live health/private-access verification.
+- The bounded read-only diagnostic classified the saved failure as
+  `snapshot_write_unverified`. The failed source journal recorded no
+  accepted snapshots while one direct profile existed. Historical recovery
+  remains paused; no complete recovered coverage is claimed.
+- A synthetic reproduction in Cloudflare's local D1 runtime showed that an
+  active revision fence makes one inserted snapshot report two changes,
+  including its bookkeeping trigger. The old zero-or-one write guard then
+  fails with the same partial-write signature. The production diagnostic
+  did not expose raw write metadata or the active fence's identity.
+- Snapshot and observation writes now verify the exact persisted row for
+  every metadata outcome other than the existing one-change fast path.
+  Provenance checks, conflict rejection and revision fences remain intact.
+- Snapshot recovery processes at most eight facts per leased request, with
+  cursor and counts persisted together. Migration 0075 adds those fields
+  without rewriting the existing job, normalization cursor, sources or facts.
+  Partial pages remain uncommitted to complete-source readers and replay
+  safely after interruption. Scheduled promotion skips sources held by
+  running or failed V75 recovery jobs.
+- The recovery log and summary both expose the same closed aggregate report.
+  An unfinished pause now fails its step; verified healthy continuation
+  remains successful. Cleanup and bounded temporary access are unchanged.
+- Full Node 22 QA passes 1,638 tests, including migration preservation,
+  triggered write metadata, partial pages, lost checkpoints, interleaved
+  historical imports and the actual command's paused/completed exit status.
+  The local Cloudflare D1 runtime confirms successful direct and borrowed
+  writes with trigger-inclusive metadata, plus bounded paged completion.
+  Isolated local migrations through 0075, Worker bundling and release
+  workflow YAML/shell validation pass.
+- This correction is a new review candidate. It has not been merged,
+  deployed or used to resume production recovery.
+
+## 2026-12-08 V75 recovery pause diagnosis (PR #349; released)
 
 - PR #348 was merged and released at
   `1d771c3cd6cc917fd632b965b0b294450cb483e9`; release QA passed all 1,600 tests
@@ -11,9 +47,10 @@
   requested history. Credential revocation, rejection of the old token and
   production health all passed. A green Actions conclusion means the pause
   was handled, not that historical recovery finished.
-- Private local captures pass snapshot parsing, persistence and same-source
-  idempotency checks. The production exception has not been identified;
-  neither a seven-leg defect nor a query-limit cause is established.
+- Before the diagnostic, private local captures passed snapshot parsing,
+  persistence and same-source idempotency checks. Those SQLite adapter
+  checks did not reproduce D1 trigger-inclusive write metadata. Neither a
+  seven-leg defect nor a query-limit failure was established.
 - This candidate adds a bounded, read-only diagnosis for the exact saved
   recovery range and its current snapshot source. SQL classifies stored
   errors before they leave D1; only closed error categories, progress and
@@ -29,8 +66,10 @@
   private-text suppression, release identity, redirects and request bounds.
   Workflow YAML and shell syntax checks pass; independent review found no
   blocking issue before PR creation.
-- No production diagnostic has run from this candidate. Historical gaps
-  remain unresolved until the pause is explained and recovery completes.
+- The approved [read-only diagnostic](https://github.com/mstpln/kentaurai/actions/runs/48083429137)
+  subsequently completed with one bounded query, 22 rows read and no writes.
+  It classified the saved snapshot failure as `snapshot_write_unverified`.
+  The snapshot phase remains paused; diagnosis did not resume recovery.
 
 ## 2026-12-08 manual V75 historical recovery workflow (review candidate)
 

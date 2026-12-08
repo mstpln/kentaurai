@@ -119,7 +119,7 @@ export function v75BackfillWorkflowState(state) {
     if (typeof state[key] !== 'string') throw new Error('V75 recovery workflow state is unavailable');
     visible[key] = state[key];
   }
-  for (const key of ['next_game_index', 'normalize_cursor', 'processed_dates', 'processed_rounds',
+  for (const key of ['next_game_index', 'normalize_cursor', 'snapshot_cursor', 'processed_dates', 'processed_rounds',
     'reused_rounds', 'consecutive_errors']) {
     if (!Number.isSafeInteger(state[key]) || state[key] < 0) {
       throw new Error('V75 recovery workflow state is unavailable');

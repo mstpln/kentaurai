@@ -44,6 +44,12 @@ function checkState(value, range, jobId = null) {
   count(value.processed_dates);
   count(value.processed_rounds);
   count(value.consecutive_errors);
+  // Older progress responses have no snapshot cursor. New responses expose
+  // only the numeric checkpoint, never the private per-family state JSON.
+  if (Object.hasOwn(value, 'snapshot_cursor')) {
+    count(value.snapshot_cursor);
+    if (value.snapshot_cursor > 1_000_000) throw new Error('v75_recovery_response_invalid');
+  }
   if (value.processed_dates > 366 || value.processed_rounds > 500) throw new Error('v75_recovery_response_invalid');
   instant(value.next_check_at ?? null);
   return value;
@@ -154,15 +160,15 @@ export async function runProductionV75Recovery({ workerUrl, token, deploymentSha
     jobId = state.id;
     while (state.status === 'running' && steps < maxSteps && now() - started < maxDurationMs) {
       if (state.next_check_at && Date.parse(state.next_check_at) > now()) break;
-      const previous = [state.phase, state.next_date, state.next_game_index, state.normalize_cursor,
+      const previous = [state.phase, state.next_date, state.next_game_index, state.normalize_cursor, state.snapshot_cursor ?? 0,
         state.processed_dates, state.processed_rounds].join('|');
       state = checkState(await call('step', 'POST', { job_id: jobId }), range, jobId);
       steps++;
-      const current = [state.phase, state.next_date, state.next_game_index, state.normalize_cursor,
+      const current = [state.phase, state.next_date, state.next_game_index, state.normalize_cursor, state.snapshot_cursor ?? 0,
         state.processed_dates, state.processed_rounds].join('|');
       madeProgress ||= previous !== current;
       emit({ status: state.status, phase: state.phase, processedDates: state.processed_dates,
-        processedRounds: state.processed_rounds, steps });
+        processedRounds: state.processed_rounds, processedSnapshotFacts: state.snapshot_cursor ?? 0, steps });
     }
   } catch (error) {
     failure = safeFailure(error);
@@ -224,12 +230,19 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
         deploymentSha: process.env.GITHUB_SHA, startDate: process.env.V75_START_DATE,
         endDate: process.env.V75_END_DATE, resumeFailed: process.env.V75_RESUME_FAILED === 'true',
         emit: value => console.log(JSON.stringify(value)),
-        summarize: value => { if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, value); }
+        summarize: value => {
+          // The same closed aggregate report is available to operators and
+          // log readers; private state and server error bodies stay omitted.
+          console.log(value);
+          if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, value);
+        }
       });
       if (!process.env.GITHUB_OUTPUT) throw new Error('v75_recovery_output_unavailable');
       appendFileSync(process.env.GITHUB_OUTPUT, 'continue=' + result.shouldContinue + '\ncomplete=' + result.complete + '\n');
-      if (result.failed) process.exitCode = 1;
-      else if (!result.complete && !result.shouldContinue) console.warn('::warning::V75 recovery is paused. See the run summary; a green workflow does not mean all history is complete.');
+      if (result.failed || (!result.complete && !result.shouldContinue)) {
+        console.error('::error::V75 recovery is unfinished. Inspect the aggregate report and saved checkpoint before continuing.');
+        process.exitCode = 1;
+      }
     }
   } catch {
     console.error('V75 recovery stopped. No private error body or credential was printed. Inspect the saved job before retrying.');

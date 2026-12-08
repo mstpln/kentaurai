@@ -73,3 +73,39 @@ test('game rules keep active tracking separate from historical support and rejec
   assert.equal(getGameLegCount('V99'), null);
   assert.throws(() => gameLegCountSql('gr.game_type; DROP TABLE game_rounds'), /column identifier/);
 });
+
+test('snapshot checkpoint migration preserves a paused job and its already persisted facts', () => {
+  const db = oldDatabase();
+  for (const name of ['0072_v75_game_support.sql', '0073_v75_backfill_jobs.sql', '0074_v75_backfill_reporting.sql']) {
+    db.exec(readFileSync(new URL(name, migrationDir), 'utf8'));
+  }
+  db.exec(`INSERT INTO source_records(id,source_type,external_id,fetched_at,raw_object_key,quality_status)
+    VALUES('synthetic-paused-source','official_provider','game:synthetic-v75','2026-12-08T10:00:00Z',
+      'synthetic-private-raw-key','normalized_verified_subset');
+    INSERT INTO horses(id,canonical_name) VALUES('synthetic-paused-horse','Synthetic paused horse');
+    INSERT INTO horse_profile_snapshots(id,horse_id,observed_at,age_years,source_record_id)
+      VALUES('synthetic-paused-profile','synthetic-paused-horse','2026-12-08T10:00:00Z',5,'synthetic-paused-source');
+    INSERT INTO official_snapshot_source_sync(source_record_id,status,horse_profile_count,error_message)
+      VALUES('synthetic-paused-source','failed',0,'official snapshot insert outcome is unknown');
+    INSERT INTO v75_backfill_jobs(id,start_date,end_date,next_date,phase,status,game_source_record_id,
+      normalize_cursor,last_error,next_check_at,consecutive_errors,processed_dates,reporting_version)
+      VALUES('synthetic-paused-job','2026-11-28','2026-12-08','2026-12-05','snapshots','running',
+        'synthetic-paused-source',95,'official snapshot insert outcome is unknown','2026-12-08T10:05:00Z',1,3,
+        'v75-backfill-report-v1');`);
+  const beforeJob = db.prepare('SELECT * FROM v75_backfill_jobs').get();
+  const tables = ['source_records', 'horses', 'horse_profile_snapshots', 'official_snapshot_source_sync'];
+  const facts = tables.map(table => db.prepare(`SELECT * FROM ${table}`).all());
+  db.exec(readFileSync(new URL('0075_v75_snapshot_checkpoints.sql', migrationDir), 'utf8'));
+  const { snapshot_cursor, snapshot_counts_json, ...afterJob } = db.prepare('SELECT * FROM v75_backfill_jobs').get();
+  assert.deepEqual(afterJob, { ...beforeJob });
+  assert.equal(snapshot_cursor, 0);
+  assert.deepEqual(JSON.parse(snapshot_counts_json), {
+    horseProfiles: 0, horseStats: 0, horseRecords: 0, personStats: 0, skippedUnmapped: 0
+  });
+  assert.deepEqual(tables.map(table => db.prepare(`SELECT * FROM ${table}`).all()), facts);
+  assert.throws(() => db.prepare('UPDATE v75_backfill_jobs SET snapshot_cursor=-1').run(), /CHECK/);
+  assert.throws(() => db.prepare('UPDATE v75_backfill_jobs SET snapshot_cursor=0.5').run(), /CHECK/);
+  assert.throws(() => db.prepare("UPDATE v75_backfill_jobs SET snapshot_counts_json='invalid'").run(), /CHECK/);
+  assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(), []);
+  db.close();
+});

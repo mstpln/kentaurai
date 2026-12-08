@@ -1,6 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { resolveV75WorkflowInputs, makeV75RecoveryCapability, MAX_V75_CONTINUATIONS } from '../scripts/v75-recovery-workflow-config.mjs';
 import { verifyV75ProductionWorker, putV75RecoveryCapability } from '../scripts/v75-recovery-worker-check.mjs';
 import { runProductionV75Recovery, sanitizeV75RecoveryReport, verifyV75TokenRevoked } from '../scripts/run-production-v75-recovery.mjs';
@@ -12,7 +15,7 @@ const RANGE = { startDate: '2026-11-28', endDate: '2026-12-08' };
 const json = (body, status = 200) => new Response(JSON.stringify(body), { status });
 const state = changes => ({ id: 'synthetic-job', status: 'running', phase: 'calendar',
   start_date: RANGE.startDate, end_date: RANGE.endDate, next_date: RANGE.endDate,
-  next_game_index: 0, normalize_cursor: 0, processed_dates: 0, processed_rounds: 0,
+  next_game_index: 0, normalize_cursor: 0, snapshot_cursor: 0, processed_dates: 0, processed_rounds: 0,
   consecutive_errors: 0, next_check_at: null, last_error: 'PRIVATE_NOT_FOR_LOGS', ...changes });
 const expected = { rounds: 1, races: 7, legLinks: 7, entries: 14, activeResults: 14, closingMarket: 14, payouts: 3 };
 const zero = Object.fromEntries(Object.keys(expected).map(key => [key, 0]));
@@ -187,6 +190,80 @@ test('an uncertain POST is observed read-only and never replayed or auto-continu
   assert.equal(result.shouldContinue, false);
   assert.match(summaries[0], /request outcome uncertain/);
   assert.doesNotMatch(summaries[0], /PRIVATE_NOT_FOR_LOGS|bbbbbbbb/);
+});
+
+test('accepted snapshot pages count as forward progress without exposing their private counts', async () => {
+  const progress = [], calls = [];
+  const result = await runProductionV75Recovery({ ...runInput, maxSteps: 1,
+    fetchImpl: runnerMock(calls, {
+      initial: state({ phase: 'snapshots', normalize_cursor: 95 }),
+      steps: [state({ phase: 'snapshots', normalize_cursor: 95, snapshot_cursor: 8,
+        snapshot_counts_json: 'PRIVATE_NOT_FOR_LOGS' })],
+      coverage: report({ discoveryComplete: false })
+    }), emit: value => progress.push(value) });
+  assert.equal(result.shouldContinue, true);
+  assert.equal(result.complete, false);
+  assert.equal(progress[0].processedSnapshotFacts, 8);
+  assert.equal(calls.filter(call => call.action === 'step').length, 1);
+  assert.doesNotMatch(JSON.stringify({ result, progress }), /PRIVATE_NOT_FOR_LOGS|snapshot_counts_json/);
+});
+
+test('invalid snapshot progress stops continuation and cannot enter public logs', async () => {
+  for (const cursor of [null, -1, 0.5, 1_000_001, 'PRIVATE_NOT_FOR_LOGS', { raw: 'PRIVATE_NOT_FOR_LOGS' }]) {
+    const progress = [];
+    const result = await runProductionV75Recovery({ ...runInput, maxSteps: 1,
+      fetchImpl: runnerMock([], { initial: state({ phase: 'snapshots' }),
+        steps: [state({ phase: 'snapshots', snapshot_cursor: cursor })],
+        coverage: report({ discoveryComplete: false }) }), emit: value => progress.push(value) });
+    assert.equal(result.failed, true);
+    assert.equal(result.shouldContinue, false);
+    assert.deepEqual(progress, []);
+    assert.doesNotMatch(JSON.stringify(result), /PRIVATE_NOT_FOR_LOGS/);
+  }
+});
+
+test('the Actions command fails a paused recovery and publishes only the safe aggregate report', () => {
+  const directory = mkdtempSync(join(tmpdir(), 'synthetic-v75-cli-'));
+  try {
+    for (const completed of [false, true]) {
+      const current = completed
+        ? state({ status: 'completed', phase: 'advance', processed_dates: 11, processed_rounds: 1 })
+        : state({ status: 'waiting', phase: 'snapshots', snapshot_cursor: 8 });
+      const coverage = report({ discoveryComplete: completed });
+      const preload = join(directory, 'fetch.mjs');
+      const output = join(directory, `output-${completed}.txt`);
+      const summary = join(directory, `summary-${completed}.md`);
+      writeFileSync(preload, `const current = ${JSON.stringify(current)};
+        const coverage = ${JSON.stringify(coverage)};
+        globalThis.fetch = async (url) => {
+          const action = new URL(url).pathname.split('/').at(-1);
+          let body;
+          if (action === 'auth-check') body = { ok: true, scope: 'v75_backfill',
+            startDate: '${RANGE.startDate}', endDate: '${RANGE.endDate}', deploymentSha: '${SHA}' };
+          else if (action === 'start') body = current;
+          else if (action === 'report') body = coverage;
+          else throw new Error('unexpected synthetic request');
+          return new Response(JSON.stringify(body), { headers: { 'content-type': 'application/json' } });
+        };`);
+      const command = spawnSync(process.execPath,
+        ['--import', preload, new URL('../scripts/run-production-v75-recovery.mjs', import.meta.url).pathname],
+        { encoding: 'utf8', timeout: 10_000, env: { ...process.env,
+          WORKER_URL: ORIGIN, V75_RECOVERY_TOKEN: TOKEN, GITHUB_SHA: SHA,
+          V75_START_DATE: RANGE.startDate, V75_END_DATE: RANGE.endDate,
+          V75_RESUME_FAILED: 'false', GITHUB_OUTPUT: output, GITHUB_STEP_SUMMARY: summary } });
+      assert.equal(command.error, undefined);
+      assert.equal(command.status, completed ? 0 : 1, command.stderr);
+      const writtenSummary = readFileSync(summary, 'utf8');
+      assert.ok(command.stdout.includes(writtenSummary));
+      assert.match(writtenSummary, completed ? /Outcome: \*\*Complete\*\*/ : /Outcome: \*\*Paused/);
+      assert.match(writtenSummary, /\| V75 rounds \|/);
+      assert.equal(readFileSync(output, 'utf8'), `continue=false\ncomplete=${completed}\n`);
+      assert.doesNotMatch(command.stdout + command.stderr + writtenSummary,
+        /PRIVATE_NOT_FOR_LOGS|synthetic-job|bbbbbbbb/);
+    }
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
 });
 
 test('completed job is not reported complete while official facts are missing or reporting is unknown', async () => {

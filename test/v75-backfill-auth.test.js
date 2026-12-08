@@ -173,7 +173,7 @@ test('temporary start, step and status return only progress while admin retains 
     last_error='SYNTHETIC_PRIVATE_PROVIDER_ERROR',lease_token='synthetic-private-lease',lease_until=?
     WHERE id=?`).run(new Date(NOW + 60_000).toISOString(), job.id);
   const allowed = ['id', 'version', 'status', 'phase', 'start_date', 'end_date', 'next_date',
-    'next_game_index', 'normalize_cursor', 'processed_dates', 'processed_rounds', 'reused_rounds',
+    'next_game_index', 'normalize_cursor', 'snapshot_cursor', 'processed_dates', 'processed_rounds', 'reused_rounds',
     'consecutive_errors', 'next_check_at', 'done'].sort();
   for (const [path, method, body, expectedStatus] of [
     ['start', 'POST', { start_date: START, end_date: END }, 201],
@@ -206,7 +206,7 @@ test('temporary start, step and status return only progress while admin retains 
 
 test('workflow state rejects nested values even under an allowed field name', () => {
   const safe = { id: 'synthetic-job', version: 'v75-backfill-v1', status: 'running', phase: 'calendar',
-    start_date: START, end_date: END, next_date: END, next_game_index: 0, normalize_cursor: 0,
+    start_date: START, end_date: END, next_date: END, next_game_index: 0, normalize_cursor: 0, snapshot_cursor: 0,
     processed_dates: 0, processed_rounds: 0, reused_rounds: 0, consecutive_errors: 0,
     next_check_at: null, done: false };
   for (const key of Object.keys(safe)) {

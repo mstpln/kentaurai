@@ -7,7 +7,7 @@ import { activeGameIdsFromCalendar } from './official-live-scheduled.js';
 import { normalizeCapturedOfficialGameSequential } from './official-live-sequential.js';
 import { repairCapturedOfficialClosingMarket, validateOfficialGamePayload } from './official-live.js';
 import { syncHorseStartPointsFromSource } from './official-start-points.js';
-import { syncOfficialSnapshotsFromSource } from './official-snapshots.js';
+import { syncOfficialSnapshotPage } from './official-snapshots.js';
 import { getFinalGameResult, parseFinalGameResultPayload, persistFinalGameResult } from '../game-final-result-v1.js';
 import { runNextPostRaceSettlement } from '../post-race-settlement-v1.js';
 import { ensureXlabsDailyDateJob, getXlabsBackfill, runXlabsBackfillBatch } from './xlabs-backfill.js';
@@ -17,8 +17,25 @@ import { verifiedOfficialRaceResultSql } from '../official-result-provenance.js'
 export const V75_BACKFILL_VERSION = 'v75-backfill-v1';
 export const V75_BACKFILL_MAX_DAYS = 366;
 export const V75_BACKFILL_NORMALIZE_STEPS = 8;
+export const V75_BACKFILL_SNAPSHOT_FACTS_PER_STEP = 8;
 const LEASE_MS = 4 * 60_000;
 const RETRY_MS = 5 * 60_000;
+const SNAPSHOT_COUNT_FIELDS = ['horseProfiles', 'horseStats', 'horseRecords', 'personStats', 'skippedUnmapped'];
+const EMPTY_SNAPSHOT_COUNTS = JSON.stringify(Object.fromEntries(SNAPSHOT_COUNT_FIELDS.map(field => [field, 0])));
+
+function snapshotCounts(value) {
+  const counts = typeof value === 'string' ? JSON.parse(value) : value;
+  if (!counts || typeof counts !== 'object' || Array.isArray(counts)
+    || Object.keys(counts).length !== SNAPSHOT_COUNT_FIELDS.length
+    || SNAPSHOT_COUNT_FIELDS.some(field => !Number.isSafeInteger(counts[field]) || counts[field] < 0)) {
+    throw new Error('V75 snapshot checkpoint counts are invalid');
+  }
+  return Object.fromEntries(SNAPSHOT_COUNT_FIELDS.map(field => [field, counts[field]]));
+}
+
+function resetSnapshots() {
+  return { snapshot_cursor: 0, snapshot_counts_json: EMPTY_SNAPSHOT_COUNTS };
+}
 
 function instant(value = Date.now()) {
   const date = new Date(value);
@@ -202,7 +219,8 @@ function finalFactsReady(payload) {
 
 async function refreshFinalFacts(env, job, token, now, reason) {
   await updateCheckpoint(env, job, token, {
-    phase: 'game', refresh_game: 1, game_source_record_id: null, normalize_cursor: 0
+    phase: 'game', refresh_game: 1, game_source_record_id: null, normalize_cursor: 0,
+    ...resetSnapshots()
   });
   return waitFor(env, job, token, now, reason);
 }
@@ -243,7 +261,7 @@ async function stepPhase(env, job, token, now, options) {
     await captureV75BackfillBaseline(env, { jobId:job.id,sourceRecordId:captured.source.id,payload:captured.payload,now });
     await updateCheckpoint(env, job, token, {
       game_source_record_id: captured.source.id, normalize_cursor: 0, phase: 'normalize', refresh_game: 0,
-      game_source_reused: captured.reused ? 1 : 0
+      game_source_reused: captured.reused ? 1 : 0, ...resetSnapshots()
     });
     return { status: 'running', reused: captured.reused };
   }
@@ -269,9 +287,26 @@ async function stepPhase(env, job, token, now, options) {
     return { status: 'running' };
   }
   if (job.phase === 'snapshots') {
-    await syncOfficialSnapshotsFromSource(env, job.game_source_record_id);
-    await updateCheckpoint(env, job, token, { phase: 'finalize' });
-    return { status: 'running' };
+    const counts = snapshotCounts(job.snapshot_counts_json);
+    const progress = await syncOfficialSnapshotPage(env, job.game_source_record_id, {
+      cursor: job.snapshot_cursor, counts, maxFacts: V75_BACKFILL_SNAPSHOT_FACTS_PER_STEP
+    });
+    const nextCounts = snapshotCounts(progress.counts);
+    if (typeof progress.done !== 'boolean' || !Number.isSafeInteger(progress.nextCursor)
+      || progress.nextCursor < job.snapshot_cursor
+      || (!progress.done && progress.nextCursor === job.snapshot_cursor)
+      || (progress.nextCursor - job.snapshot_cursor > V75_BACKFILL_SNAPSHOT_FACTS_PER_STEP
+        && !(progress.done && progress.reused === true))
+      || SNAPSHOT_COUNT_FIELDS.some(field => nextCounts[field] < counts[field])) {
+      throw new Error('V75 snapshot page did not advance safely');
+    }
+    // Persist the page only after every fact in it was verified. If a request
+    // stops after partial writes, its old cursor replays those immutable facts.
+    await updateCheckpoint(env, job, token, {
+      snapshot_cursor: progress.nextCursor, snapshot_counts_json: JSON.stringify(nextCounts),
+      phase: progress.done ? 'finalize' : 'snapshots'
+    });
+    return { status: 'running', snapshotsComplete: progress.done };
   }
   if (job.phase === 'finalize') {
     const { source, payload } = await readSource(env, job.game_source_record_id);
@@ -305,7 +340,7 @@ async function stepPhase(env, job, token, now, options) {
     await updateCheckpoint(env, job, token, {
       next_game_index: nextIndex, processed_rounds: job.processed_rounds + 1,
       reused_rounds: job.reused_rounds + job.game_source_reused, game_source_reused: 0,
-      game_source_record_id: null, normalize_cursor: 0,
+      game_source_record_id: null, normalize_cursor: 0, ...resetSnapshots(),
       phase: nextIndex < JSON.parse(job.game_ids_json).length ? 'game' : 'xlabs'
     });
     return { status: 'running', recoveredRound: true, coverage };
@@ -349,7 +384,7 @@ async function stepPhase(env, job, token, now, options) {
       next_date: next, phase: 'calendar', status: done ? 'completed' : 'running',
       processed_dates: job.processed_dates + 1, calendar_source_record_id: null,
       game_ids_json: '[]', next_game_index: 0, game_source_record_id: null,
-      normalize_cursor: 0, refresh_game: 0, game_source_reused: 0, xlabs_job_id: null, completed_at: done ? now : null
+      normalize_cursor: 0, ...resetSnapshots(), refresh_game: 0, game_source_reused: 0, xlabs_job_id: null, completed_at: done ? now : null
     });
     return { status: done ? 'completed' : 'running' };
   }

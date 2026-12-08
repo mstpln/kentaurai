@@ -88,6 +88,106 @@ async function finish(env, id, fetchImpl, now = NOW) {
   assert.fail(`recovery did not complete: ${state?.phase}`);
 }
 
+const zeroSnapshotCounts = () => ({ horseProfiles: 0, horseStats: 0, horseRecords: 0, personStats: 0, skippedUnmapped: 0 });
+
+async function reachSnapshots(env) {
+  const job = await startV75Backfill(env, DATE, DATE, { now: NOW });
+  const fetchImpl = fetcher([], { unavailableXlabs: true });
+  for (let count = 0; count < 20; count++) {
+    const state = await stepV75Backfill(env, job.id, { now: NOW, fetchImpl });
+    assert.equal(state.status, 'running');
+    if (state.phase === 'snapshots') return { job, state, fetchImpl };
+  }
+  assert.fail('synthetic recovery did not reach snapshots');
+}
+
+test('V75 snapshot recovery accepts bounded pages before finalization and clears page state after the round', async () => {
+  const { env, db, d1Metrics } = createTestEnv();
+  const { job, state, fetchImpl } = await reachSnapshots(env);
+  const sourceId = state.game_source_record_id;
+  assert.equal(state.snapshot_cursor, 0);
+  assert.deepEqual(JSON.parse(state.snapshot_counts_json), zeroSnapshotCounts());
+  const before = d1Metrics.statements;
+  const first = await stepV75Backfill(env, job.id, { now: NOW, fetchImpl });
+  assert.equal(first.phase, 'snapshots');
+  assert.equal(first.snapshot_cursor, 8);
+  assert.equal(first.snapshotsComplete, false);
+  assert.ok(d1Metrics.statements - before < 100, 'one snapshot request must stay bounded');
+  assert.deepEqual(JSON.parse(first.snapshot_counts_json), { ...zeroSnapshotCounts(), horseProfiles: 8 });
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM horse_profile_snapshots WHERE source_record_id=?').get(sourceId).n, 8);
+  assert.notEqual(db.prepare('SELECT status FROM official_snapshot_source_sync WHERE source_record_id=?').get(sourceId)?.status, 'complete');
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM game_round_final_results').get().n, 0);
+
+  const second = await stepV75Backfill(env, job.id, { now: NOW, fetchImpl });
+  assert.equal(second.phase, 'finalize');
+  assert.equal(second.snapshot_cursor, 14);
+  assert.equal(second.snapshotsComplete, true);
+  assert.deepEqual(JSON.parse(second.snapshot_counts_json), { ...zeroSnapshotCounts(), horseProfiles: 14 });
+  assert.equal(db.prepare('SELECT status FROM official_snapshot_source_sync WHERE source_record_id=?').get(sourceId).status, 'complete');
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM official_snapshot_observations WHERE source_record_id=?').get(sourceId).n, 14);
+  const completed = await finish(env, job.id, fetchImpl);
+  assert.equal(completed.processed_rounds, 1);
+  assert.equal(completed.snapshot_cursor, 0);
+  assert.deepEqual(JSON.parse(completed.snapshot_counts_json), zeroSnapshotCounts());
+});
+
+for (const interruption of ['partial_fact_write', 'page_checkpoint', 'final_page_checkpoint']) {
+  test(`V75 snapshot recovery safely replays after ${interruption} without advancing its accepted cursor`, async () => {
+    const { env, db } = createTestEnv();
+    const { job, state, fetchImpl } = await reachSnapshots(env);
+    const sourceId = state.game_source_record_id;
+    const accepted = interruption === 'final_page_checkpoint'
+      ? await stepV75Backfill(env, job.id, { now: NOW, fetchImpl }) : state;
+    const originalPrepare = env.DB.prepare.bind(env.DB);
+    let injected = false, profileWrites = 0;
+    env.DB.prepare = sql => {
+      const statement = originalPrepare(sql);
+      if (!injected && ((interruption === 'partial_fact_write' && /INSERT OR IGNORE INTO horse_profile_snapshots/.test(sql))
+        || (interruption !== 'partial_fact_write' && /UPDATE v75_backfill_jobs SET\s+snapshot_cursor=\?/.test(sql)))) {
+        const run = statement.run.bind(statement);
+        statement.run = async () => {
+          if (interruption !== 'partial_fact_write') {
+            injected = true;
+            throw new Error('synthetic interrupted checkpoint');
+          }
+          const result = await run();
+          if (++profileWrites === 3) {
+            injected = true;
+            throw new Error('synthetic interruption after a persisted fact');
+          }
+          return result;
+        };
+      }
+      return statement;
+    };
+    const waiting = await stepV75Backfill(env, job.id, { now: NOW, fetchImpl });
+    env.DB.prepare = originalPrepare;
+    assert.equal(injected, true);
+    assert.equal(waiting.status, 'waiting');
+    assert.equal(waiting.phase, 'snapshots');
+    assert.equal(waiting.snapshot_cursor, accepted.snapshot_cursor);
+    assert.deepEqual(JSON.parse(waiting.snapshot_counts_json), JSON.parse(accepted.snapshot_counts_json));
+    assert.equal(waiting.normalize_cursor, state.normalize_cursor);
+    assert.equal(waiting.game_source_record_id, sourceId);
+    assert.equal(waiting.processed_rounds, 0);
+    assert.equal(db.prepare('SELECT COUNT(*) n FROM horse_profile_snapshots WHERE source_record_id=?').get(sourceId).n,
+      interruption === 'partial_fact_write' ? 3 : interruption === 'page_checkpoint' ? 8 : 14);
+    assert.equal(db.prepare('SELECT COUNT(*) n FROM game_round_final_results').get().n, 0);
+    const resumed = await stepV75Backfill(env, job.id, { now: '2099-01-03T12:10:00Z', fetchImpl });
+    assert.equal(resumed.status, 'running');
+    assert.equal(resumed.snapshot_cursor, 8);
+    assert.equal(resumed.phase, interruption === 'final_page_checkpoint' ? 'finalize' : 'snapshots');
+    assert.deepEqual(JSON.parse(resumed.snapshot_counts_json), {
+      ...zeroSnapshotCounts(), horseProfiles: interruption === 'final_page_checkpoint' ? 14 : 8
+    });
+    const completed = await finish(env, job.id, fetchImpl, '2099-01-03T12:10:00Z');
+    assert.equal(completed.processed_rounds, 1);
+    assert.equal(db.prepare('SELECT COUNT(*) n FROM horse_profile_snapshots WHERE source_record_id=?').get(sourceId).n, 14);
+    assert.equal(db.prepare('SELECT COUNT(*) n FROM official_snapshot_observations WHERE source_record_id=?').get(sourceId).n, 14);
+    assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(), []);
+  });
+}
+
 test('V75 recovery imports foreign seven-leg rounds, full results, closing market, payouts and available X-Labs', async () => {
   const { env, db } = createTestEnv();
   const requested = [];
