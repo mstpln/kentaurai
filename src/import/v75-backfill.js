@@ -11,6 +11,8 @@ import { syncOfficialSnapshotsFromSource } from './official-snapshots.js';
 import { getFinalGameResult, parseFinalGameResultPayload, persistFinalGameResult } from '../game-final-result-v1.js';
 import { runNextPostRaceSettlement } from '../post-race-settlement-v1.js';
 import { ensureXlabsDailyDateJob, getXlabsBackfill, runXlabsBackfillBatch } from './xlabs-backfill.js';
+import { V75_BACKFILL_REPORT_VERSION, captureV75BackfillBaseline, acceptV75BackfillBaseline } from './v75-backfill-report.js';
+import { verifiedOfficialRaceResultSql } from '../official-result-provenance.js';
 
 export const V75_BACKFILL_VERSION = 'v75-backfill-v1';
 export const V75_BACKFILL_MAX_DAYS = 366;
@@ -61,8 +63,8 @@ export async function startV75Backfill(env, startDate, endDate, options = {}) {
   const id = stableId('backfill', V75_BACKFILL_VERSION, range.start, range.end);
   const other = await env.DB.prepare("SELECT id FROM v75_backfill_jobs WHERE status='running' AND id<>? LIMIT 1").bind(id).first();
   if (other) throw new Error('another V75 recovery range is running; finish or resume its checkpoints first');
-  await env.DB.prepare(`INSERT INTO v75_backfill_jobs(id,start_date,end_date,next_date)
-    VALUES(?,?,?,?) ON CONFLICT(id) DO NOTHING`).bind(id, range.start, range.end, range.end).run();
+  await env.DB.prepare(`INSERT INTO v75_backfill_jobs(id,start_date,end_date,next_date,reporting_version)
+    VALUES(?,?,?,?,?) ON CONFLICT(id) DO NOTHING`).bind(id, range.start, range.end, range.end,V75_BACKFILL_REPORT_VERSION).run();
   if (options.resume === true) {
     const stored = await loadJob(env, id);
     if (stored.status === 'failed' && stored.xlabs_job_id && (!stored.lease_until || stored.lease_until < now)) {
@@ -115,8 +117,12 @@ export async function v75RoundRecoveryCoverage(env, gameId, sourceId) {
   const { results: legs } = await env.DB.prepare(`SELECT gl.leg_number,
       COUNT(re.id) AS entry_count,
       SUM(CASE WHEN COALESCE(re.scratched,0)=0 THEN 1 ELSE 0 END) AS active_count,
-      SUM(CASE WHEN COALESCE(re.scratched,0)=0 AND rr.race_entry_id IS NOT NULL THEN 1 ELSE 0 END) AS result_count,
-      SUM(CASE WHEN rr.placing=1 THEN 1 ELSE 0 END) AS winner_count,
+      SUM(CASE WHEN COALESCE(re.scratched,0)=0 AND rr.race_entry_id IS NOT NULL
+        AND ${verifiedOfficialRaceResultSql({ resultAlias:'rr',raceIdSql:'gl.race_id',roundIdSql:'gl.game_round_id' })}
+        THEN 1 ELSE 0 END) AS result_count,
+      SUM(CASE WHEN COALESCE(re.scratched,0)=0 AND rr.placing=1
+        AND ${verifiedOfficialRaceResultSql({ resultAlias:'rr',raceIdSql:'gl.race_id',roundIdSql:'gl.game_round_id' })}
+        THEN 1 ELSE 0 END) AS winner_count,
       SUM(CASE WHEN COALESCE(re.scratched,0)=0 AND EXISTS(
         SELECT 1 FROM betting_snapshots bs WHERE bs.game_round_id=gl.game_round_id
           AND bs.race_entry_id=re.id AND bs.leg_number=gl.leg_number
@@ -234,6 +240,7 @@ async function stepPhase(env, job, token, now, options) {
     }
     if (verified.status !== 'results') return refreshFinalFacts(env, job, token, now, 'official_game_not_final');
     if (!finalFactsReady(captured.payload)) return refreshFinalFacts(env, job, token, now, 'official_final_details_pending');
+    await captureV75BackfillBaseline(env, { jobId:job.id,sourceRecordId:captured.source.id,payload:captured.payload,now });
     await updateCheckpoint(env, job, token, {
       game_source_record_id: captured.source.id, normalize_cursor: 0, phase: 'normalize', refresh_game: 0,
       game_source_reused: captured.reused ? 1 : 0
@@ -293,6 +300,7 @@ async function stepPhase(env, job, token, now, options) {
     await env.DB.prepare(`INSERT INTO v75_backfill_rounds(game_round_id,job_id,source_record_id,recovered_at,missing_pre_race_history)
       VALUES(?,?,?,?,?) ON CONFLICT(game_round_id) DO NOTHING`)
       .bind(gameId, job.id, job.game_source_record_id, now, preRace ? 0 : 1).run();
+    await acceptV75BackfillBaseline(env,job.id,gameId,now);
     const nextIndex = job.next_game_index + 1;
     await updateCheckpoint(env, job, token, {
       next_game_index: nextIndex, processed_rounds: job.processed_rounds + 1,

@@ -1,3 +1,32 @@
+## 2026-12-08 manual V75 historical recovery workflow (review candidate)
+
+- Adds Actions **Recover V75 history**, manually dispatched on released main
+  with start/end dates and durable continuation. No recovery runs on merge,
+  push, deployment or schedule.
+- Uses the existing Cloudflare Actions configuration to mint temporary,
+  expiring V75-only access; no permanent admin credential is retrieved or
+  changed. Every temporary request is bound to the exact date range and
+  deployed SHA. Existing manual usage guards remain in force.
+- Both capability installation and revocation require verified live release
+  identity and a single active latest Worker version. Revocation invalidates
+  the dedicated capability and verifies that the former token is rejected.
+- Migration 0074 adds private immutable per-round baselines and manifests.
+  Aggregate reporting distinguishes existing race rows from missing game
+  links, reports net added/remaining facts, and scopes X-Labs counts to V75.
+  Older jobs without original baselines report unknown, not invented counts.
+- Synthetic tests cover capability boundaries, actual Worker routes,
+  canonical coverage identities, retries, incomplete reporting, continuation,
+  Cloudflare version drift, credential revocation and sanitized output.
+- V75 recovery and settlement now require normalized official result
+  provenance for the exact race or game. Unverified reference rows trigger
+  official recovery instead of falsely completing the job. Existing entries
+  whose horse identity is enriched are not counted as newly added entries.
+- Full Node 22 QA passes 1,600 tests. Worker bundling and isolated local
+  migrations through 0074 pass. Temporary API responses contain only
+  operational progress; real source identities and error text stay private.
+- This candidate has not been merged, deployed or run against production.
+  User manually activates the workflow after the approved release.
+
 ## 2026-12-08 V75 active tracking build (feature branch; production pending)
 
 - Baseline inspected: main `710afd7070375a532e6eac56ac87957e558dee5e`.

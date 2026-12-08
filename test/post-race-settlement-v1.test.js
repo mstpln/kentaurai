@@ -121,6 +121,15 @@ function seedUnsettledRound(db,{countryCode='NO',liveEntryIds=false,gameType='V8
 
 function response(payload){return new Response(JSON.stringify(payload),{headers:{'content-type':'application/json'}});}
 
+function seedVerifiedWinners(db,roundId) {
+  const sourceId='synthetic-existing-official-results';
+  db.prepare(`INSERT INTO source_records (id,source_type,external_id,fetched_at,quality_status)
+    VALUES (?,'official_provider',?,'${DATE}T22:00:00Z','normalized_verified_subset')`).run(sourceId,`game:${roundId}`);
+  db.prepare(`INSERT INTO race_results (race_entry_id,placing,result_status,source_record_id)
+    SELECT re.id,1,'official',? FROM race_entries re JOIN game_legs gl ON gl.race_id=re.race_id
+    WHERE gl.game_round_id=?`).run(sourceId,roundId);
+}
+
 test('named V75 recovery settles an unsaved seven-leg round and reuses final results idempotently', async()=>{
   const {env,db}=createTestEnv();
   const {roundId}=seedUnsettledRound(db,{gameType:'V75',saved:false,liveEntryIds:true});
@@ -210,7 +219,7 @@ test('V75 settlement eligibility respects the relaunch date and exact leg count'
 test('recovery recaptures missing active-entry results even after every winner is known', async()=>{
   const {env,db}=createTestEnv();
   const {roundId}=seedUnsettledRound(db,{gameType:'V75',saved:false,liveEntryIds:true});
-  db.prepare("INSERT INTO race_results (race_entry_id,placing,result_status) SELECT id,1,'official' FROM race_entries").run();
+  seedVerifiedWinners(db,roundId);
   const raceId=`${DATE}_96_1`;
   const loser=structuredClone(racePayload(1).starts[0]);
   loser.id=raceId+'_2'; loser.number=2; loser.postPosition=2;
@@ -247,7 +256,7 @@ test('recovery recaptures missing active-entry results even after every winner i
 test('V75 settlement waits for all payout tiers and refreshes an incomplete stored final row', async()=>{
   const {env,db}=createTestEnv();
   const {roundId}=seedUnsettledRound(db,{gameType:'V75',saved:false,liveEntryIds:true});
-  db.prepare("INSERT INTO race_results (race_entry_id,placing,result_status) SELECT id,1,'official' FROM race_entries").run();
+  seedVerifiedWinners(db,roundId);
   const first=await runNextPostRaceSettlement(env,{roundId,now:'2099-05-11T00:00:00Z',fetchImpl:async()=>response(gamePayload('V75'))});
   assert.equal(first.status,'completed');
   const incomplete=gamePayload('V75');
