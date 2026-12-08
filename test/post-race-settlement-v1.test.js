@@ -59,21 +59,22 @@ function racePayload(raceNumber,{final=true,countryCode='NO'}={}) {
 }
 
 
-function gamePayload(){
-  const races=Array.from({length:8},(_,i)=>{
+function gamePayload(gameType='V85'){
+  const roundId=`${gameType}_${DATE}_96_1`;
+  const races=Array.from({length:gameType==='V75'?7:8},(_,i)=>{
     const race=racePayload(i+1);
-    race.starts[0].pools={V85:{betDistribution:10000}};
+    race.starts[0].pools={[gameType]:{betDistribution:10000}};
     return race;
   });
   return {
-    id:ROUND_ID,
+    id:roundId,
     status:'results',
     pools:{
-      V85:{
-        id:ROUND_ID,status:'results',timestamp:'2099-05-10 22:00:00',
-        turnover:125000000,betType:'V85',systemCount:25000,
+      [gameType]:{
+        id:roundId,status:'results',timestamp:'2099-05-10 22:00:00',
+        turnover:125000000,betType:gameType,systemCount:25000,
         result:{payouts:{
-          8:{systems:5,payout:2500000},
+          ...(gameType==='V75'?{}:{8:{systems:5,payout:2500000}}),
           7:{systems:75,payout:125000},
           6:{systems:900,payout:12500},
           5:{systems:4200,payout:2500}
@@ -85,18 +86,19 @@ function gamePayload(){
   };
 }
 
-function seedUnsettledRound(db,{countryCode='NO',liveEntryIds=false}={}) {
+function seedUnsettledRound(db,{countryCode='NO',liveEntryIds=false,gameType='V85',saved=true}={}) {
+  const roundId=`${gameType}_${DATE}_96_1`;
   db.prepare("INSERT INTO tracks (id,canonical_name,country_code) VALUES ('track_settlement','Synthetic Foreign Park',?)").run(countryCode);
   db.prepare(`INSERT INTO game_rounds
     (id,game_type,round_date,scheduled_start_at,status)
-    VALUES (?,'V85',?,'${DATE}T11:00:00Z','bettable')`).run(ROUND_ID,DATE);
+    VALUES (?,?,?,'${DATE}T11:00:00Z','bettable')`).run(roundId,gameType,DATE);
 
   const systemId='system_settlement';
-  db.prepare(`INSERT INTO systems
+  if(saved) db.prepare(`INSERT INTO systems
     (id,game_round_id,system_type,budget_sek,row_count,spike_count,created_at)
-    VALUES (?,?,'main',200,1,3,'${DATE}T09:00:00Z')`).run(systemId,ROUND_ID);
+    VALUES (?,?,'main',200,1,3,'${DATE}T09:00:00Z')`).run(systemId,roundId);
 
-  for(let leg=1;leg<=8;leg++){
+  for(let leg=1;leg<=(gameType==='V75'?7:8);leg++){
     const raceId=`${DATE}_96_${leg}`;
     const horseId=stableId('horse','official',String(7000+leg));
     const sourceStartId=`${raceId}_1`;
@@ -105,19 +107,161 @@ function seedUnsettledRound(db,{countryCode='NO',liveEntryIds=false}={}) {
       (id,track_id,race_date,race_number,scheduled_start_at,distance_m,start_method,status,source_quality)
       VALUES (?,'track_settlement',?,?,?,2140,'auto','scheduled','normalized_verified_subset')`)
       .run(raceId,DATE,leg,`${DATE}T1${leg}:00:00Z`);
-    db.prepare(`INSERT INTO game_legs (game_round_id,leg_number,race_id) VALUES (?,?,?)`).run(ROUND_ID,leg,raceId);
+    db.prepare(`INSERT INTO game_legs (game_round_id,leg_number,race_id) VALUES (?,?,?)`).run(roundId,leg,raceId);
     db.prepare(`INSERT INTO horses (id,canonical_name) VALUES (?,?)`).run(horseId,`Synthetic Winner ${leg}`);
     db.prepare(`INSERT INTO horse_external_ids (horse_id,source_type,external_id) VALUES (?,'official',?)`).run(horseId,String(7000+leg));
     db.prepare(`INSERT INTO race_entries
       (id,race_id,horse_id,source_start_id,start_number,actual_start_distance_m,scratched,data_quality)
       VALUES (?,?,?,?,1,2140,0,'official_declared_start_scratch_unverified')`).run(entryId,raceId,horseId,liveEntryIds?sourceStartId:null);
-    db.prepare(`INSERT INTO system_selections (system_id,leg_number,race_entry_id,is_spike)
+    if(saved) db.prepare(`INSERT INTO system_selections (system_id,leg_number,race_entry_id,is_spike)
       VALUES (?,?,?,?)`).run(systemId,leg,entryId,leg<=3?1:0);
   }
-  return {systemId};
+  return {systemId:saved?systemId:null,roundId};
 }
 
 function response(payload){return new Response(JSON.stringify(payload),{headers:{'content-type':'application/json'}});}
+
+test('named V75 recovery settles an unsaved seven-leg round and reuses final results idempotently', async()=>{
+  const {env,db}=createTestEnv();
+  const {roundId}=seedUnsettledRound(db,{gameType:'V75',saved:false,liveEntryIds:true});
+  assert.equal((await ensurePostRaceSettlementJobs(env,'2099-05-15T00:00:00Z')).created,0,
+    'routine settlement does not discover an unlimited backlog of unsaved rounds');
+  const fetched=[];
+  const fetchImpl=async(url)=>{
+    const id=url.split('/').pop();
+    fetched.push(id);
+    return response(id===roundId?gamePayload('V75'):racePayload(Number(id.split('_').pop())));
+  };
+  let result;
+  for(let batch=0;batch<3;batch++) result=await runPostRaceSettlementBatch(env,{roundId,now:`2099-05-11T00:0${batch}:00Z`,fetchImpl});
+  assert.equal(result.status,'completed');
+  assert.equal(result.settledLegs,7);
+  assert.equal(fetched.length,8);
+  assert.equal(fetched.includes(`${DATE}_96_8`),false);
+  const final=db.prepare('SELECT highest_payout_level,game_type FROM game_round_final_results WHERE game_round_id=?').get(roundId);
+  assert.equal(final.highest_payout_level,7);
+  assert.equal(final.game_type,'V75');
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM betting_snapshots WHERE game_round_id=?').get(roundId).n,7);
+  const repeat=await runNextPostRaceSettlement(env,{roundId,now:'2099-05-11T00:04:00Z',fetchImpl:async()=>{throw new Error('must not refetch');}});
+  assert.equal(repeat.status,'completed');
+  assert.equal(repeat.reused,true);
+  assert.equal((await getPostRaceSettlementJob(env,roundId)).settled_legs,7);
+});
+
+test('default settlement discovers recent unsaved active games, retains queued backlog and excludes unsaved historical V85', async()=>{
+  for(const gameType of ['V75','V86','V85']) {
+    const {env,db}=createTestEnv();
+    const {roundId}=seedUnsettledRound(db,{gameType,saved:false,liveEntryIds:true});
+    db.prepare("INSERT INTO source_records (id,source_type,external_id,fetched_at,quality_status,metadata_json) VALUES ('source_recent','official_provider',?,'2099-05-10T09:00:00Z','captured_unmapped','{\"normalizationOwner\":\"v75_backfill\"}')").run('game:'+roundId);
+    assert.equal((await ensurePostRaceSettlementJobs(env,'2099-05-11T00:00:00Z')).created,0,
+      'partial game capture cannot enter automatic settlement even when leg links exist');
+    db.prepare("UPDATE source_records SET quality_status='normalized_verified_subset' WHERE id='source_recent'").run();
+    assert.equal((await ensurePostRaceSettlementJobs(env,'2099-05-11T00:00:00Z')).created,0,
+      'a final-game recovery source alone is not proof of completed live normalization');
+    db.prepare("INSERT INTO normalized_observations (id,entity_type,entity_id,source_record_id,observed_at,fields_json,quality_status) VALUES ('obs_recent','game_round',?,'source_recent','2099-05-10T09:00:00Z','{}','normalized_verified_subset')").run(roundId);
+    db.prepare("UPDATE source_records SET external_id='game:unrelated-round' WHERE id='source_recent'").run();
+    assert.equal((await ensurePostRaceSettlementJobs(env,'2099-05-11T00:00:00Z')).created,0,
+      'normalization provenance must identify this exact official game');
+    db.prepare("UPDATE source_records SET external_id=? WHERE id='source_recent'").run('game:'+roundId);
+    assert.equal((await ensurePostRaceSettlementJobs(env,'2099-05-10T16:44:00Z')).created,0);
+    const queued=await ensurePostRaceSettlementJobs(env,'2099-05-11T00:00:00Z');
+    assert.equal(queued.created,gameType==='V85'?0:1);
+    if(gameType==='V85') continue;
+    const later=await runNextPostRaceSettlement(env,{now:'2099-05-20T00:00:00Z',fetchImpl:async()=>response(racePayload(1))});
+    assert.equal(later.roundId,roundId);
+    assert.equal(later.status,'running');
+    assert.equal(later.settledLegs,1);
+  }
+});
+
+test('recent-game eligibility looks up official provenance by exact identity without scanning the normalized source population', async()=>{
+  const {env,db}=createTestEnv();
+  let eligibleSql;
+  const observedEnv={...env,DB:new Proxy(env.DB,{
+    get(target,key){
+      if(key==='prepare') return sql=>{
+        if(sql.includes('AS last_known_start')) eligibleSql=sql;
+        return target.prepare(sql);
+      };
+      const value=Reflect.get(target,key);
+      return typeof value==='function'?value.bind(target):value;
+    }
+  })};
+  await ensurePostRaceSettlementJobs(observedEnv,'2099-05-11T00:00:00Z');
+  const plan=db.prepare('EXPLAIN QUERY PLAN '+eligibleSql)
+    .all(null,null,null,'2099-05-08','2099-05-11','2099-05-11','2099-05-11T00:00:00Z');
+  assert.ok(plan.some(row=>/SEARCH sr USING INDEX idx_source_records_unique_external \(source_type=\? AND external_id=\?\)/.test(row.detail)),
+    'the normalized source prerequisite must use the exact game identity index');
+  assert.ok(!plan.some(row=>/SCAN sr|SEARCH sr USING INDEX .*quality/.test(row.detail)));
+});
+
+test('V75 settlement eligibility respects the relaunch date and exact leg count', async()=>{
+  const {env,db}=createTestEnv();
+  const {roundId}=seedUnsettledRound(db,{gameType:'V75'});
+  db.prepare("UPDATE game_rounds SET round_date='2026-11-27' WHERE id=?").run(roundId);
+  assert.equal((await ensurePostRaceSettlementJobs(env,'2100-01-01T00:00:00Z',{roundId})).eligible,0);
+  db.prepare("UPDATE game_rounds SET round_date='2026-11-28' WHERE id=?").run(roundId);
+  assert.equal((await ensurePostRaceSettlementJobs(env,'2100-01-01T00:00:00Z',{roundId})).eligible,1);
+  db.prepare('DELETE FROM post_race_settlement_jobs WHERE game_round_id=?').run(roundId);
+  db.prepare('DELETE FROM game_legs WHERE game_round_id=? AND leg_number=7').run(roundId);
+  assert.equal((await ensurePostRaceSettlementJobs(env,'2100-01-01T00:00:00Z',{roundId})).eligible,0);
+});
+
+test('recovery recaptures missing active-entry results even after every winner is known', async()=>{
+  const {env,db}=createTestEnv();
+  const {roundId}=seedUnsettledRound(db,{gameType:'V75',saved:false,liveEntryIds:true});
+  db.prepare("INSERT INTO race_results (race_entry_id,placing,result_status) SELECT id,1,'official' FROM race_entries").run();
+  const raceId=`${DATE}_96_1`;
+  const loser=structuredClone(racePayload(1).starts[0]);
+  loser.id=raceId+'_2'; loser.number=2; loser.postPosition=2;
+  loser.horse.id=17001; loser.horse.name='Synthetic Second';
+  loser.result.place=2; loser.result.finishOrder=2; loser.result.startNumber=2;
+  const horseId=stableId('horse','official','17001');
+  const entryId=stableId('entry','official',raceId,loser.id);
+  db.prepare("INSERT INTO horses (id,canonical_name) VALUES (?,'Synthetic Second')").run(horseId);
+  db.prepare("INSERT INTO horse_external_ids (horse_id,source_type,external_id) VALUES (?,'official','17001')").run(horseId);
+  db.prepare("INSERT INTO race_entries (id,race_id,horse_id,source_start_id,start_number,scratched) VALUES (?,?,?,?,2,0)").run(entryId,raceId,horseId,loser.id);
+  const fullRace=racePayload(1);
+  fullRace.starts.push(loser);
+  const finalGame=gamePayload('V75');
+  finalGame.races[0].starts[0].pools.V75.betDistribution=7000;
+  finalGame.races[0].starts.push({...loser,pools:{V75:{betDistribution:3000}}});
+  const fetched=[];
+  const fetchImpl=async(url)=>{
+    const id=url.split('/').pop(); fetched.push(id);
+    return response(id===roundId?finalGame:fullRace);
+  };
+  const result=await runNextPostRaceSettlement(env,{roundId,now:'2099-05-11T00:00:00Z',fetchImpl});
+  assert.equal(result.status,'completed');
+  assert.equal(result.settledLegs,7);
+  assert.deepEqual(fetched,[raceId,roundId]);
+  assert.equal(db.prepare('SELECT placing FROM race_results WHERE race_entry_id=?').get(entryId).placing,2);
+
+  db.prepare('DELETE FROM race_results WHERE race_entry_id=?').run(entryId);
+  const recovered=await runNextPostRaceSettlement(env,{roundId,now:'2099-05-11T00:01:00Z',fetchImpl});
+  assert.equal(recovered.status,'completed');
+  assert.equal(fetched.length,3,'completed jobs reopen only for the newly missing race result');
+  assert.equal(db.prepare('SELECT placing FROM race_results WHERE race_entry_id=?').get(entryId).placing,2);
+});
+
+test('V75 settlement waits for all payout tiers and refreshes an incomplete stored final row', async()=>{
+  const {env,db}=createTestEnv();
+  const {roundId}=seedUnsettledRound(db,{gameType:'V75',saved:false,liveEntryIds:true});
+  db.prepare("INSERT INTO race_results (race_entry_id,placing,result_status) SELECT id,1,'official' FROM race_entries").run();
+  const first=await runNextPostRaceSettlement(env,{roundId,now:'2099-05-11T00:00:00Z',fetchImpl:async()=>response(gamePayload('V75'))});
+  assert.equal(first.status,'completed');
+  const incomplete=gamePayload('V75');
+  delete incomplete.pools.V75.result.payouts['5'];
+  db.prepare("UPDATE game_round_final_results SET payouts_json=? WHERE game_round_id=?")
+    .run(JSON.stringify({'7':{payoutSek:1250,jackpot:false},'6':{payoutSek:125,jackpot:false}}),roundId);
+  const waiting=await runNextPostRaceSettlement(env,{roundId,now:'2099-05-11T00:01:00Z',fetchImpl:async()=>response(incomplete)});
+  assert.equal(waiting.status,'waiting');
+  assert.equal(waiting.reason,'payouts_incomplete');
+  assert.equal((await getPostRaceSettlementJob(env,roundId)).status,'waiting');
+  const recovered=await runNextPostRaceSettlement(env,{roundId,now:'2099-05-11T00:07:00Z',fetchImpl:async()=>response(gamePayload('V75'))});
+  assert.equal(recovered.status,'completed');
+  assert.equal(Object.keys(JSON.parse(db.prepare('SELECT payouts_json FROM game_round_final_results WHERE game_round_id=?').get(roundId).payouts_json)).length,3);
+});
 
 test('post-race settlement creates recovery jobs for saved unresolved rounds, including foreign tracks', async()=>{
   const {env,db}=createTestEnv();

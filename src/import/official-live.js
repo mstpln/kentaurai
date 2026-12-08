@@ -1,12 +1,14 @@
 import { stableId } from '../ids.js';
 import { finishImportRun, startImportRun } from './common.js';
 import { markOfficialSourceNormalized, officialSourceCanNormalize } from './official-source-gap.js';
+import { getGameLegCount, normalizeGameType, isSupportedGameDate, V75_RELAUNCH_DATE } from '../game-types.js';
+import { validateGameId, validateIsoDate } from '../provider/official.js';
+import { officialScheduledStartAt } from '../official-time.js';
 
 const SOURCE_TYPE = 'official_provider';
 const EXTERNAL_SOURCE = 'official';
 const NORMALIZED_QUALITY = 'normalized_verified_subset';
 const ENTRY_QUALITY = 'official_declared_start_scratch_unverified';
-const SUPPORTED_GAMES = new Set(['V85', 'V86']);
 
 function requireObject(value, label) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error(`${label} must be an object`);
@@ -54,8 +56,9 @@ function personName(person) {
   return full || maybeText(person.shortName);
 }
 function gameTypeFromId(gameId) {
-  const gameType = gameId.split('_', 1)[0].toUpperCase();
-  if (!SUPPORTED_GAMES.has(gameType)) throw new Error('official game id must be V85 or V86');
+  const gameType = normalizeGameType(gameId.split('_', 1)[0]);
+  if (!gameType) throw new Error('official game id must be V75, V85 or V86');
+  if (gameType === 'V75') validateGameId(gameId);
   return gameType;
 }
 function scaledHundredths(value, label, max = null) {
@@ -250,7 +253,8 @@ export function validateOfficialGamePayload(payload) {
   const pool = requireObject(game.pools?.[gameType], `official game.pools.${gameType}`);
   if (pool.betType != null && String(pool.betType).toUpperCase() !== gameType) throw new Error(`official game pool betType must be ${gameType}`);
   const races = requireArray(game.races, 'official game.races');
-  if (races.length !== 8) throw new Error('official V85/V86 game must contain exactly eight races');
+  const legCount = getGameLegCount(gameType);
+  if (races.length !== legCount) throw new Error(`official ${gameType} game must contain exactly ${legCount === 7 ? 'seven' : 'eight'} races`);
 
   const raceIds = new Set();
   const startIds = new Set();
@@ -261,6 +265,11 @@ export function validateOfficialGamePayload(payload) {
     if (raceIds.has(raceId)) throw new Error(`duplicate race id: ${raceId}`);
     raceIds.add(raceId);
     const raceDate = requireText(race.date, `races[${raceIndex}].date`);
+    if (gameType === 'V75') {
+      validateIsoDate(raceDate);
+      if (!isSupportedGameDate(gameType, raceDate)) throw new Error(`V75 game imports require a round date on or after ${V75_RELAUNCH_DATE}`);
+      if (raceDate !== gameId.slice(4, 14)) throw new Error('official V75 game id does not match its race date');
+    }
     if (roundDate == null) roundDate = raceDate;
     if (roundDate !== raceDate) throw new Error('all official game races must have the same date');
     positiveInteger(race.number, `races[${raceIndex}].number`);
@@ -293,7 +302,7 @@ export function validateOfficialGamePayload(payload) {
       throw new Error(`${gameType} betDistribution for race ${raceId} does not sum to 100%`);
     }
   });
-  return { gameId, gameType, status, pool, races, roundDate };
+  return { gameId, gameType, legCount, status, pool, races, roundDate };
 }
 
 function startPosition(race, start) {
@@ -416,13 +425,13 @@ async function mapRace(env, game, race, legNumber, ctx) {
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(id) DO UPDATE SET
       track_id = excluded.track_id, race_date = excluded.race_date, race_number = excluded.race_number,
-      scheduled_start_at = COALESCE(excluded.scheduled_start_at, races.scheduled_start_at),
+      scheduled_start_at = CASE WHEN ? THEN excluded.scheduled_start_at ELSE COALESCE(excluded.scheduled_start_at, races.scheduled_start_at) END,
       distance_m = excluded.distance_m, start_method = excluded.start_method,
       race_name = COALESCE(excluded.race_name, races.race_name), status = COALESCE(excluded.status, races.status),
       source_quality = excluded.source_quality, updated_at = CURRENT_TIMESTAMP
   `).bind(
-    raceId, trackId, race.date, race.number, maybeText(race.scheduledStartTime), race.distance,
-    race.startMethod, maybeText(race.name), maybeText(race.status), NORMALIZED_QUALITY
+    raceId, trackId, race.date, race.number, officialScheduledStartAt(race.scheduledStartTime, ctx.gameType), race.distance,
+    race.startMethod, maybeText(race.name), maybeText(race.status), NORMALIZED_QUALITY, Number(ctx.gameType === 'V75')
   ).run();
   await env.DB.prepare(`
     INSERT INTO race_external_ids (race_id, source_type, external_id) VALUES (?, ?, ?)
@@ -527,13 +536,13 @@ export async function normalizeOfficialGame(env, payload, { sourceRecordId } = {
     if (source.quality_status !== 'captured_unmapped') throw new Error(`source record has unsupported quality status: ${source.quality_status}`);
 
     const ctx = { sourceRecordId, observedAt: source.fetched_at, gameType: validated.gameType, counts };
-    const scheduledStartAt = maybeText(validated.races[0]?.scheduledStartTime);
+    const scheduledStartAt = officialScheduledStartAt(validated.races[0]?.scheduledStartTime, validated.gameType);
     await env.DB.prepare(`
       INSERT INTO game_rounds (id, game_type, round_date, scheduled_start_at, status)
       VALUES (?, ?, ?, ?, ?)
       ON CONFLICT(id) DO UPDATE SET
         game_type = excluded.game_type, round_date = excluded.round_date,
-        scheduled_start_at = COALESCE(excluded.scheduled_start_at, game_rounds.scheduled_start_at),
+        scheduled_start_at = CASE WHEN excluded.game_type='V75' THEN excluded.scheduled_start_at ELSE COALESCE(excluded.scheduled_start_at, game_rounds.scheduled_start_at) END,
         status = COALESCE(excluded.status, game_rounds.status), updated_at = CURRENT_TIMESTAMP
     `).bind(validated.gameId, validated.gameType, validated.roundDate, scheduledStartAt, validated.status).run();
 
@@ -547,7 +556,7 @@ export async function normalizeOfficialGame(env, payload, { sourceRecordId } = {
       .bind(primaryTrackId, validated.gameId).run();
     await recordObservation(env, counts, 'game_round', validated.gameId, sourceRecordId, source.fetched_at, {
       externalId: validated.gameId, gameType: validated.gameType, roundDate: validated.roundDate,
-      status: validated.status, scheduledStartAt, primaryTrackId, providerVersion: finiteNumber(payload.version),
+      status: validated.status, scheduledStartAt: maybeText(validated.races[0]?.scheduledStartTime), primaryTrackId, providerVersion: finiteNumber(payload.version),
       poolTimestamp: maybeText(validated.pool.timestamp), poolTurnoverRaw: finiteNumber(validated.pool.turnover),
       poolSystemCount: finiteNumber(validated.pool.systemCount),
       poolPayoutsRaw: validated.pool.payouts && typeof validated.pool.payouts === 'object' ? validated.pool.payouts : null

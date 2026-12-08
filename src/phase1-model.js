@@ -1,21 +1,31 @@
-export const PHASE1_LINE_PRICES = Object.freeze({ V85: 0.5, V86: 0.25 });
+import { GAME_TYPE_CONFIG } from './game-types.js';
+
+export const PHASE1_LINE_PRICES = Object.freeze(Object.fromEntries(
+  Object.entries(GAME_TYPE_CONFIG).map(([type, config]) => [type, config.linePriceSek])
+));
+export const PHASE1_LEG_COUNTS = Object.freeze(Object.fromEntries(
+  Object.entries(GAME_TYPE_CONFIG).map(([type, config]) => [type, config.legCount])
+));
 
 export function calculateSystem(legs, gameType = 'V85') {
-  const type = String(gameType || '').toUpperCase();
-  const selections = Array.from({ length: 8 }, (_, index) => {
+  const type = String(gameType || '').trim().toUpperCase();
+  const legCount = PHASE1_LEG_COUNTS[type] ?? null;
+  const selections = Array.from({ length: legCount || 0 }, (_, index) => {
     const leg = legs?.[index];
     return Array.isArray(leg) ? leg.length : Array.isArray(leg?.selections) ? leg.selections.length : 0;
   });
-  const complete = selections.every((count) => count > 0);
+  const complete = legCount != null && Array.isArray(legs) && legs.length === legCount &&
+    selections.every((count) => count > 0);
   const rows = complete ? selections.reduce((total, count) => total * count, 1) : 0;
   const linePrice = PHASE1_LINE_PRICES[type] ?? null;
   return {
     complete,
+    legCount,
     selections,
     rows,
     spikes: selections.filter((count) => count === 1).length,
     linePrice,
-    cost: complete && linePrice != null ? rows * linePrice : null
+    cost: complete && linePrice != null ? Math.round(rows * linePrice * 100) / 100 : null
   };
 }
 

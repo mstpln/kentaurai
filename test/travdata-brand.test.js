@@ -154,13 +154,14 @@ test('the final Worker brands public login but keeps private APIs session-protec
 });
 
 test('production app excludes demo payloads while local synthetic preview retains them', () => {
-  const prod = enhancePhase1Html(renderAppPage(), { asOfDate: '2026-11-08' });
-  const preview = enhancePhase1Html(renderAppPage(), { asOfDate: '2026-11-08', allowDemo: true });
+  const prod = enhancePhase1Html(renderAppPage(), { asOfDate: '2026-12-08' });
+  const preview = enhancePhase1Html(renderAppPage(), { asOfDate: '2026-12-08', allowDemo: true });
   assert.match(prod, /const demoEnabled=false;/);
   assert.match(prod, /const demoRounds=\[\];/);
   assert.match(prod, /const demoSystems=\[\];/);
   assert.match(preview, /const demoEnabled=true;/);
-  assert.match(preview, /demo-v85-2026-/);
+  assert.match(preview, /demo-v75-2026-/);
+  assert.match(preview, /demo-v85-historical-2026-/);
 });
 
 function decodePngRgba(buffer) {

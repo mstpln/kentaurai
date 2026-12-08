@@ -1,3 +1,4 @@
+import { getGameLegCount, gameLegCountSql } from './game-types.js';
 import { createPreMarketAnalysisPackV3 } from './analysis-pack-v3.js';
 import { persistAnalysisFormSnapshots } from './analysis-form-snapshot-v1.js';
 import { requireLatestStep1LockV1 } from './analysis-step1-revision-v1.js';
@@ -39,8 +40,8 @@ export async function listF3AnalysisRounds(env) {
       (SELECT COUNT(*) FROM analysis_step1_locks asl WHERE asl.game_round_id=gr.id) AS lock_count,
       (SELECT COUNT(*) FROM analysis_v3_runs av3 WHERE av3.game_round_id=gr.id) AS analysis_count
     FROM game_rounds gr
-    WHERE gr.game_type IN ('V85','V86')
-      AND (SELECT COUNT(*) FROM game_legs gl WHERE gl.game_round_id=gr.id)=8
+    WHERE gr.game_type IN ('V75','V85','V86')
+      AND (SELECT COUNT(*) FROM game_legs gl WHERE gl.game_round_id=gr.id)=${gameLegCountSql()}
     ORDER BY gr.round_date DESC,
       CASE WHEN gr.scheduled_start_at IS NULL THEN 1 ELSE 0 END,
       gr.scheduled_start_at DESC,gr.id
@@ -62,10 +63,10 @@ export async function buildF3WorkflowState(env, roundId, now = new Date().toISOS
   const round = await env.DB.prepare(`
     SELECT gr.id,gr.game_type,gr.round_date,gr.scheduled_start_at,
       (SELECT COUNT(*) FROM game_legs gl WHERE gl.game_round_id=gr.id) AS leg_count
-    FROM game_rounds gr WHERE gr.id=? AND gr.game_type IN ('V85','V86') LIMIT 1
+    FROM game_rounds gr WHERE gr.id=? AND gr.game_type IN ('V75','V85','V86') LIMIT 1
   `).bind(roundId).first();
   if (!round) return null;
-  if (Number(round.leg_count) !== 8) throw new Error('v3 workflow requires exactly eight legs');
+  if (Number(round.leg_count) !== getGameLegCount(round.game_type)) throw new Error('v3 workflow requires exactly the configured number of legs');
 
   const lock = await env.DB.prepare(`
     SELECT id,lock_hash,pack_id,pack_as_of,facts_fingerprint,provider,model,prompt_version,created_at

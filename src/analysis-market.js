@@ -22,10 +22,10 @@ export async function getVerifiedAnalysisMarket(env, roundId, asOf) {
            gr.scheduled_start_at,
            COALESCE(gr.bet_stop_at, gr.scheduled_start_at) AS market_deadline_at
     FROM game_rounds gr
-    WHERE gr.id = ? AND gr.game_type IN ('V85','V86')
+    WHERE gr.id = ? AND gr.game_type IN ('V75','V85','V86')
     LIMIT 1
   `).bind(roundId).first();
-  if (!round) throw new Error('V85/V86 round was not found');
+  if (!round) throw new Error('V75/V85/V86 round was not found');
 
   const marketAsOf = stableAsOf(asOf);
   const cutoff = effectiveCutoff(marketAsOf, round.market_deadline_at);

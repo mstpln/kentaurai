@@ -4,7 +4,7 @@ import { isBudgetedExpansion, manualExpansionBudgetDecision } from '../src/manua
 
 test('only optional historical expansion and repair routes are usage-gated',()=>{
   for(const path of [
-    '/v1/historical/backfill/step','/v1/xlabs/backfill/step',
+    '/v1/historical/backfill/step','/v1/xlabs/backfill/step','/v1/v75/backfill/step',
     '/v1/statistics/backfill/step','/v1/xlabs/interval-repair',
     '/v1/xlabs/position-reconstruction/step'
   ])assert.equal(isBudgetedExpansion(path),true,path);

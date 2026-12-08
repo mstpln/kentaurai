@@ -1,3 +1,37 @@
+## V75 relaunch and active tracking (2026-12-08)
+
+1. Centralize product rules: active V75 is seven legs at 0.60 SEK from
+   2026-11-28; active V86 is eight at 0.25 SEK; historical V85 remains eight
+   at 0.50 SEK. Do not reprice saved systems or rewrite old artifacts.
+2. Discover active games from calendars, including non-Saturday and foreign
+   rounds. Validate leg counts by product, not by race number or a global
+   eight-leg assumption. Older V75 round contracts are outside this build.
+3. Keep normal full-stake mathematical systems explicit. V7, reduced stake
+   and Boost need separately verified contracts and cannot be silently
+   treated as standard systems. External-AI registrations keep three spikes;
+   this migration preserves the separate manual builder's existing policy.
+4. Recover missed rounds through explicit admin operations with stable IDs,
+   exclusive leases, entry checkpoints, raw provenance and per-round receipts.
+   Final settlement needs all active entry results, one winner per leg,
+   closing distributions and all payout tiers. Reuse verified sources;
+   refresh incomplete calendar/final-game responses when they become ready.
+5. A final tier explicitly marked jackpot contributes zero calculated
+   current-round payment when its amount is absent; the raw absent amount
+   remains null. An absent amount alone is never evidence of zero payout.
+6. Interpret V75 offsetless provider times in Europe/Stockholm and persist
+   canonical UTC. Unknown/ambiguous first-leg times must fail closed for
+   pre-race use, and later legs cannot supply that missing deadline. Retain
+   exact raw observations and legacy V85/V86 fingerprint semantics.
+7. Retain actual capture timestamps for recovered data. Later-known facts
+   must not enter blind historical analysis, and unrecorded pre-race market
+   history cannot be manufactured. Report X-Labs absence separately.
+8. Complete recent active-round settlement even without a saved system and
+   allow started daily X-Labs work to finish within the same bounded daily
+   budget. This does not enable unrestricted historical expansion.
+9. A tested feature branch is not production activation. Require reviewed
+   CI, exact-head review and approval to merge/deploy, followed by separately
+   authorized recovery and inspection of actual private coverage.
+
 ## Stale historical inventory rollover (2026-10-12)
 
 The private inventory is pinned to the deployed SHA and official-source

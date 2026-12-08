@@ -7,7 +7,7 @@ export function pwaManifest() {
     id: '/app/',
     name: 'KentaurAI',
     short_name: 'KentaurAI',
-    description: 'Privat V85/V86 travintelligens.',
+    description: 'Privat V75/V86 travintelligens med sparad V85-historik.',
     lang: 'sv',
     start_url: '/app/',
     scope: '/app/',

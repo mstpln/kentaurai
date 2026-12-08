@@ -1,3 +1,6 @@
+import { firstLegStartSql, requireV75RoundCutoff } from './analysis-round-time.js';
+import { officialScheduledStartAt } from './official-time.js';
+import { getGameLegCount, isSupportedGameDate } from './game-types.js';
 import {
   ANALYSIS_V3_FOUNDATION_CONTRACTS,
   stableFeatureJson
@@ -150,10 +153,13 @@ export function assertAnalysisPackMarketBlind(value) {
   return true;
 }
 
-function validateEightLegs(legs) {
-  if (!Array.isArray(legs) || legs.length !== 8) throw new Error('analysis pack must contain exactly eight legs');
+function validateGameLegs(legs, round) {
+  const legCount = getGameLegCount(round?.game_type);
+  if (!legCount) throw new Error('analysis pack has an unsupported game type');
+  if (!isSupportedGameDate(round.game_type, round.round_date)) throw new Error('unsupported game rule date');
+  if (!Array.isArray(legs) || legs.length !== legCount) throw new Error('analysis pack must contain exactly ' + (legCount === 8 ? 'eight' : 'seven') + ' legs');
   const numbers = legs.map((leg) => Number(leg?.leg_number ?? leg?.legNumber)).sort((a, b) => a - b);
-  if (numbers.some((number, index) => number !== index + 1)) throw new Error('analysis pack legs must be numbered 1 through 8 exactly once');
+  if (numbers.some((number, index) => number !== index + 1)) throw new Error('analysis pack legs must be numbered 1 through ' + legCount + ' exactly once');
   const activeSeen = new Set();
   for (const leg of legs) {
     for (const entry of leg.entries || []) {
@@ -220,7 +226,7 @@ export async function buildAnalysisPackV3Files({
   const effectiveAsOf = instant(asOf, 'asOf').iso;
   const generated = instant(generatedAt, 'generatedAt').iso;
   if (!Number.isInteger(maxFileBytes) || maxFileBytes < 1024) throw new Error('maxFileBytes must be an integer of at least 1024');
-  validateEightLegs(legs);
+  validateGameLegs(legs, round);
 
   const roundPayload = {
     contract_version: ANALYSIS_PACK_V3_CONTRACT,
@@ -294,12 +300,15 @@ async function loadRoundIdentity(env, roundId) {
   const id = requiredText(roundId, 'round_id');
   const round = await env.DB.prepare(`
     SELECT gr.id,gr.game_type,gr.round_date,gr.scheduled_start_at,gr.bet_stop_at,
-      (SELECT MIN(r.scheduled_start_at) FROM game_legs gl JOIN races r ON r.id=gl.race_id WHERE gl.game_round_id=gr.id) AS first_leg_start
+      (SELECT COUNT(*) FROM game_legs gl WHERE gl.game_round_id=gr.id) AS leg_count,
+      ${firstLegStartSql()} AS first_leg_start
     FROM game_rounds gr
-    WHERE gr.id=? AND gr.game_type IN ('V85','V86')
+    WHERE gr.id=? AND gr.game_type IN ('V75','V85','V86')
     LIMIT 1
   `).bind(id).first();
-  if (!round) throw new Error('V85/V86 round was not found');
+  if (!round) throw new Error('V75/V85/V86 round was not found');
+  const legCount = getGameLegCount(round.game_type);
+  if (!isSupportedGameDate(round.game_type, round.round_date)) throw new Error('unsupported game rule date');
   const { results: rows } = await env.DB.prepare(`
     SELECT gl.leg_number,r.id AS race_id,r.track_id,re.id AS race_entry_id,re.horse_id,re.driver_id,re.trainer_id
     FROM game_legs gl
@@ -309,7 +318,7 @@ async function loadRoundIdentity(env, roundId) {
     ORDER BY gl.leg_number,re.start_number,re.id
   `).bind(id).all();
   const legNumbers = [...new Set(rows.map((row) => Number(row.leg_number)))];
-  if (legNumbers.length !== 8 || legNumbers.some((number, index) => number !== index + 1)) throw new Error('round must contain exactly eight ordered legs');
+  if (Number(round.leg_count) !== legCount || legNumbers.length !== legCount || legNumbers.some((number, index) => number !== index + 1)) throw new Error('round must contain exactly ' + legCount + ' ordered legs');
   if (!rows.length) throw new Error('round has no race entries');
   return { round, rows };
 }
@@ -321,7 +330,10 @@ function resolveCutoff(round, requestedAsOf) {
     ['round_scheduled_start', round.scheduled_start_at],
     ['first_leg_start', round.first_leg_start]
   ];
-  const selected = candidates.find(([, value]) => value && Number.isFinite(Date.parse(value)));
+  const v75 = round.game_type === 'V75' ? requireV75RoundCutoff(round) : null;
+  const selected = v75
+    ? [v75.field === 'scheduled_start_at' ? 'round_scheduled_start' : v75.field, v75.at]
+    : candidates.find(([, value]) => value && Number.isFinite(Date.parse(value)));
   if (!selected) throw new Error('round has no verified pre-market cutoff');
   const cutoff = instant(selected[1], selected[0]);
   return {
@@ -599,7 +611,7 @@ function currentFacts(row, observation, horseObservation, driverObservation, tra
   };
 }
 
-function raceFact(row, observation, trackObservation, proposition, firstPrize, entryFacts) {
+function raceFact(row, observation, trackObservation, proposition, firstPrize, entryFacts, gameType) {
   const fields = observation.fields || {};
   const active = entryFacts.filter((entry) => entry.analysis_eligible === true).length;
   const verifiedActive = entryFacts.filter((entry) => entry.scratch_status_verified && entry.scratched === false).length;
@@ -608,7 +620,7 @@ function raceFact(row, observation, trackObservation, proposition, firstPrize, e
     race_id: row.race_id,
     observation: { observed_at: observation.observedAt, source_record_id: observation.sourceRecordId, quality_status: observation.qualityStatus },
     race_number: finiteOrNull(fields.raceNumber),
-    scheduled_start_at: fields.scheduledStartAt || null,
+    scheduled_start_at: gameType === 'V75' ? officialScheduledStartAt(fields.scheduledStartAt, gameType) : fields.scheduledStartAt || null,
     distance_m: finiteOrNull(fields.distanceM),
     start_method: fields.startMethod || null,
     race_name: fields.raceName || null,
@@ -769,7 +781,7 @@ export async function createPreMarketAnalysisPackV3(env, roundId, options = {}) 
   let historiesSelected = 0;
   let historiesWithTrajectory = 0;
   let historiesWithTripScenario = 0;
-  for (let legNumber = 1; legNumber <= 8; legNumber += 1) {
+  for (let legNumber = 1; legNumber <= getGameLegCount(round.game_type); legNumber += 1) {
     const legRows = rows.filter((row) => Number(row.leg_number) === legNumber);
     const raceId = legRows[0].race_id;
     const xRace = xlabsByRace.get(raceId);
@@ -817,7 +829,7 @@ export async function createPreMarketAnalysisPackV3(env, roundId, options = {}) 
     const facts = entries.map((entry) => entry.current_facts);
     legs.push({
       leg_number:legNumber,
-      race:raceFact(raceRow,raceObs.get(raceId),trackObs.get(raceRow.track_id),propositions.get(raceId)||null,firstPrizes.get(raceId)||null,facts),
+      race:raceFact(raceRow,raceObs.get(raceId),trackObs.get(raceRow.track_id),propositions.get(raceId)||null,firstPrizes.get(raceId)||null,facts,round.game_type),
       track_analysis:trackAnalysis,
       xlabs_diagnostics:xRace?{coverage:xRace.coverage,population_shift:xRace.population_shift,separation:xRace.separation}:null,
       entries,

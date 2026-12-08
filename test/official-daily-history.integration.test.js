@@ -90,6 +90,6 @@ test('morning scheduler pins official and X-Labs work to daily job ids only', ()
   assert.ok(settlementIndex > officialIndex);
   assert.ok(xlabsIndex > settlementIndex);
   assert.match(source, /runHistoricalBackfillBatch\(env, job\.id\)/);
-  assert.match(source, /runXlabsBackfillBatch\(env, job\.id\)/);
+  assert.match(source, /runXlabsBackfillBatch\(env, job\.id(?:,\s*\{|\))/);
   assert.doesNotMatch(source, /30 4 \* \* \*/);
 });

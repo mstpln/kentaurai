@@ -1,3 +1,6 @@
+import { getGameLegCount } from './game-types.js';
+import { calculateSystem } from './phase1-model.js';
+
 export const PHASE1_STORAGE_KEY = 'kentaurai.phase1.local.v1';
 export const PHASE1_STORAGE_VERSION = 1;
 
@@ -80,8 +83,9 @@ export function deleteHorseNote(store, noteId) {
 }
 
 export function saveLocalSystem(store, system) {
-  if (!system?.roundId || !Array.isArray(system.legs) || system.legs.length !== 8) {
-    return { ok: false, error: 'Systemet måste ha en omgång och åtta avdelningar.' };
+  const legCount = getGameLegCount(system?.gameType);
+  if (!legCount || !system?.roundId || !Array.isArray(system.legs) || system.legs.length !== legCount) {
+    return { ok: false, error: 'Systemet måste ha en omgång och rätt antal avdelningar för spelformen.' };
   }
   if (system.legs.some((leg) => !Array.isArray(leg) || leg.length === 0)) {
     return { ok: false, error: 'Välj minst en häst i varje avdelning.' };
@@ -93,7 +97,8 @@ export function saveLocalSystem(store, system) {
   })) {
     return { ok: false, error: 'Varje avdelning måste innehålla unika nummer mellan 1 och 15.' };
   }
-  const item = { ...system, id: localId('system') };
+  const calc = calculateSystem(system.legs, system.gameType);
+  const item = { ...system, rowCount: calc.rows, stakeSek: calc.cost, id: localId('system') };
   return { ok: true, value: { ...store, systems: [item, ...store.systems] }, item };
 }
 

@@ -62,6 +62,50 @@ test('manual V86 systems may contain zero spikes without using legacy three-spik
   assert.equal(page.systems[0].stakeSek,64);
 });
 
+test('mixed V75/V86 and historical V85 browser sync is idempotent and keeps old registrations unchanged', async () => {
+  const {env}=createTestEnv();
+  await seedRound(env);
+  await syncTravdataPersonal(env,{notes:[note],systems:[system]});
+  const original=(await getTravdataPersonal(env)).systems[0];
+  const batch=[{...system,systemName:'Stale offline replacement',legs:Array.from({length:8},()=>[1,2])}];
+  for (const [type,count] of [['V75',7],['V86',8]]) {
+    const roundId=type+'_synthetic_personal';
+    await env.DB.prepare('INSERT INTO game_rounds(id,game_type,round_date,status) VALUES (?,?,?,?)')
+      .bind(roundId,type,'2026-12-05','scheduled').run();
+    for (let leg=1;leg<=count;leg++) {
+      const raceId=roundId+'-race-'+leg;
+      await env.DB.prepare('INSERT INTO races(id,race_date,race_number) VALUES (?,?,?)')
+        .bind(raceId,'2026-12-05',leg).run();
+      await env.DB.prepare('INSERT INTO game_legs(game_round_id,leg_number,race_id) VALUES (?,?,?)')
+        .bind(roundId,leg,raceId).run();
+    }
+    batch.push({...system,id:'system-synthetic-'+type,roundId,gameType:type,legs:Array.from({length:count},()=>[1,2]),rowCount:999,stakeSek:999});
+  }
+  await syncTravdataPersonal(env,{notes:[note],systems:batch});
+  await syncTravdataPersonal(env,{notes:[note],systems:batch});
+  const page=await getTravdataPersonal(env);
+  assert.equal(page.systems.length,3);
+  assert.equal(page.notes.length,1);
+  assert.deepEqual(page.systems.find(row=>row.gameType==='V85'),original);
+  const v75=page.systems.find(row=>row.gameType==='V75');
+  assert.equal(v75.legs.length,7);
+  assert.equal(v75.rowCount,128);
+  assert.equal(v75.stakeSek,76.8);
+  assert.equal(page.systems.find(row=>row.gameType==='V86').stakeSek,64);
+  for (const [mode,code] of [
+    [{betMode:'V7'},'unsupported_system_bet_mode'],
+    [{stakeFraction:0.5},'unsupported_system_stake_fraction'],
+    [{boost:true},'unsupported_system_addon']
+  ]) {
+    await assert.rejects(()=>syncTravdataPersonal(env,{systems:[{...batch[1],...mode}]}),error=>error.code===code);
+    assert.deepEqual((await getTravdataPersonal(env)).systems,page.systems);
+  }
+  await assert.rejects(()=>syncTravdataPersonal(env,{systems:[{...batch[1],legs:picks}]}),/system_requires_seven_legs/);
+  await env.DB.prepare('UPDATE game_rounds SET round_date=? WHERE id=?').bind('2026-11-27',v75.roundId).run();
+  await assert.rejects(()=>syncTravdataPersonal(env,{systems:[batch[1]]}),/invalid_canonical_round/);
+  assert.equal((await getTravdataPersonal(env)).systems.length,3);
+});
+
 test('revision-aware notes and tombstones prevent stale offline resurrection', async () => {
   const {env}=createTestEnv();
   await seedRound(env);
@@ -113,6 +157,11 @@ test('personal API is session protected and synthetic preview cannot write produ
   const validPost={method:'POST',headers:{cookie,'content-type':'application/json'},body:JSON.stringify({notes:[note]})};
   const post=await worker.fetch(new Request(url,validPost),env,{});
   assert.equal(post.status,200);
+  const invalidLegCount=await worker.fetch(new Request(url,{
+    ...validPost,body:JSON.stringify({systems:[{...system,gameType:'V75'}]})
+  }),env,{});
+  assert.equal(invalidLegCount.status,400);
+  assert.equal((await invalidLegCount.json()).error,'system_requires_seven_legs');
   env.PREVIEW_DATA_MODE='synthetic';
   const blocked=await worker.fetch(new Request(url,validPost),env,{});
   assert.equal(blocked.status,403);

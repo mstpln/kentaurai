@@ -1,3 +1,33 @@
+## 2026-12-08 V75 active tracking build (feature branch; production pending)
+
+- Baseline inspected: main `710afd7070375a532e6eac56ac87957e558dee5e`.
+- Active products become V75/V86, with seven/eight legs respectively;
+  historical V85 data, system stakes and analysis fingerprints are retained.
+- Shared product configuration drives collection, normalization, settlement,
+  read APIs, external analysis, system arithmetic and Spel. V75 is ordinary
+  full stake at 0.60 SEK from 2026-11-28; unsupported betting modes are rejected.
+- Migrations 0072/0073 extend three constrained tables while preserving
+  existing rows and add an explicit, leased date-range recovery journal.
+- Recovery discovers actual provider-calendar rounds, normalizes with
+  durable entry checkpoints, captures closing distributions/final payouts,
+  completes factual race settlement and advances linked X-Labs jobs.
+  Missing pre-race evidence is disclosed, never reconstructed as if captured
+  before the race. Unavailable telemetry remains unknown.
+- Recent complete active rounds can settle without a saved user system.
+  Previously started daily X-Labs work can finish outside the recent-date
+  window without raising the existing daily batch limit.
+- V75 offsetless provider times use Stockholm-to-UTC canonical conversion;
+  ambiguous/invalid times fail closed. Legacy timestamp/hash semantics are
+  preserved.
+- Verification includes populated schema-upgrade preservation, synthetic
+  recovery/retry/idempotency and authentication, seven-leg analysis/manual
+  system arithmetic, legacy fingerprints, actual Worker API calls and
+  Chromium UI checks at 320/375/390/430/768/1280 px.
+- Local checks do not establish production data completeness. No production
+  migration, deploy or recovery has been performed by this feature build.
+  See `docs/V75_MIGRATION.md` for the activation/recovery runbook. Merge and
+  production operations remain subject to the owner's explicit approval.
+
 ## 2026-11-08 isolated metadata diagnostic identified unsupported Worker redirect mode
 
 - Manual GET-only diagnostic [run 42524525375](https://github.com/mstpln/kentaurai/actions/runs/42524525375) on deployed main a483c918392fc1db7ac6364399e2f3baf252ae1a completed successfully as a workflow. Its three independent Worker-side metadata probes all returned the sanitized `transport_unavailable` category. No verified metadata response was obtained.

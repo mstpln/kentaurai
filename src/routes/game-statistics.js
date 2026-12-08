@@ -1,7 +1,5 @@
-function normalizeGameType(value) {
-  const type=String(value||'').toUpperCase();
-  return type==='V85'||type==='V86'?type:null;
-}
+import { normalizeGameType, gameLegCountSql } from '../game-types.js';
+import { v75RoundCutoffSql } from '../analysis-round-time.js';
 
 const PRIMARY_SYSTEM_ID = `COALESCE(
   (SELECT aer.main_system_id FROM analysis_external_runs aer WHERE aer.game_round_id=gr.id ORDER BY aer.created_at DESC,aer.id DESC LIMIT 1),
@@ -9,7 +7,7 @@ const PRIMARY_SYSTEM_ID = `COALESCE(
   (SELECT s2.id FROM systems s2 WHERE s2.game_round_id=gr.id ORDER BY s2.created_at ASC,s2.id ASC LIMIT 1)
 )`;
 
-const PRE_RACE_CUTOFF = `(
+const PRE_RACE_CUTOFF = `(CASE WHEN gr.game_type='V75' THEN ${v75RoundCutoffSql()} ELSE (
   SELECT value FROM (
     SELECT gr.bet_stop_at AS value
     UNION ALL SELECT gr.scheduled_start_at
@@ -22,7 +20,7 @@ const PRE_RACE_CUTOFF = `(
       LIMIT 1
     )
   ) WHERE value IS NOT NULL ORDER BY julianday(value) ASC LIMIT 1
-)`;
+) END)`;
 
 function rankLabel(value) {
   const rank=Number(value);
@@ -80,6 +78,7 @@ export function aggregateWinnerGroups(rows, labels, selector) {
 }
 
 function payoutLabel(value) {
+  if (value==null) return null;
   const payout=Number(value);
   if (!Number.isFinite(payout)||payout<0) return null;
   if (payout<5000) return '<5 000 kr';
@@ -96,13 +95,14 @@ async function statisticsRows(env,gameType) {
       SELECT gr.id AS round_id,gr.game_type,gr.round_date,
         ${PRIMARY_SYSTEM_ID} AS system_id
       FROM game_rounds gr
-      WHERE gr.game_type IN ('V85','V86')
+      WHERE gr.game_type IN ('V75','V85','V86')
         AND EXISTS (SELECT 1 FROM systems sx WHERE sx.game_round_id=gr.id)
+        AND (SELECT COUNT(*) FROM game_legs shape WHERE shape.game_round_id=gr.id)=${gameLegCountSql()}
         AND (SELECT COUNT(*) FROM game_legs glx
              WHERE glx.game_round_id=gr.id
                AND (SELECT COUNT(*) FROM race_entries rex
                     JOIN race_results rrx ON rrx.race_entry_id=rex.id AND rrx.placing=1
-                    WHERE rex.race_id=glx.race_id)=1)=8
+                    WHERE rex.race_id=glx.race_id)=1)=${gameLegCountSql()}
         ${filter}
     )
     SELECT
@@ -171,8 +171,12 @@ async function payoutRows(env,gameType) {
        WHERE ss.system_id=${PRIMARY_SYSTEM_ID}) AS correct_legs
     FROM game_rounds gr
     JOIN game_round_final_results gfr ON gfr.game_round_id=gr.id
-    WHERE gr.game_type IN ('V85','V86')
+    WHERE gr.game_type IN ('V75','V85','V86')
       AND ${PRIMARY_SYSTEM_ID} IS NOT NULL
+      AND (SELECT COUNT(*) FROM game_legs shape WHERE shape.game_round_id=gr.id)=${gameLegCountSql()}
+      AND (SELECT COUNT(*) FROM game_legs settled WHERE settled.game_round_id=gr.id
+        AND (SELECT COUNT(*) FROM race_entries re JOIN race_results rr ON rr.race_entry_id=re.id AND rr.placing=1
+             WHERE re.race_id=settled.race_id)=1)=${gameLegCountSql()}
       ${filter}
     ORDER BY gr.round_date DESC,gr.id
   `;
@@ -212,7 +216,7 @@ export async function getGameStatistics(env,options={}) {
   if (!env?.DB) throw new Error('DB is not configured');
   const requestedType=String(options.gameType||'').trim();
   const gameType=normalizeGameType(requestedType);
-  if (requestedType && !gameType) throw new Error('game type must be V85 or V86');
+  if (requestedType && !gameType) throw new Error('game type must be V75, V85 or V86');
   const [rows,payouts]=await Promise.all([statisticsRows(env,gameType),payoutRows(env,gameType)]);
   const rankLabels=['1','2','3','4','5','6','7','8','9','10+'];
   const formLabels=['<40','40–49','50–59','60–69','70–79','80+'];

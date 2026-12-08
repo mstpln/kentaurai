@@ -1,4 +1,5 @@
 import { calculateSystem } from './phase1-model.js';
+import { getGameLegCount, normalizeGameType, isSupportedGameDate, assertStandardSystemMode } from './game-types.js';
 
 const MAX_BATCH_ITEMS = 60;
 const MAX_PAGE_SIZE = 250;
@@ -38,7 +39,14 @@ function note(value) {
 }
 function manualSystem(value) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw invalid('invalid_system');
-  if (!Array.isArray(value.legs) || value.legs.length !== 8) throw invalid('system_requires_eight_legs');
+  try { assertStandardSystemMode(value); }
+  catch (error) { throw invalid(error.message); }
+  const type = normalizeGameType(value.gameType);
+  if (!type) throw invalid('invalid_game_type');
+  const legCount = getGameLegCount(type);
+  if (!Array.isArray(value.legs) || value.legs.length !== legCount) {
+    throw invalid(legCount === 7 ? 'system_requires_seven_legs' : 'system_requires_eight_legs');
+  }
   const legs = value.legs.map((numbers) => {
     if (!Array.isArray(numbers) || numbers.length < 1 || numbers.length > 15) throw invalid('invalid_system_leg');
     const picks = numbers.map(Number);
@@ -47,8 +55,6 @@ function manualSystem(value) {
     }
     return [...picks].sort((a,b)=>a-b);
   });
-  const type = String(value.gameType || '').toUpperCase();
-  if (type !== 'V85' && type !== 'V86') throw invalid('invalid_game_type');
   const calc = calculateSystem(legs, type);
   if (!calc.complete || !Number.isSafeInteger(calc.rows) || !Number.isFinite(calc.cost)) throw invalid('invalid_system_rows');
   const createdAt = timestamp(value.createdAt);
@@ -92,11 +98,15 @@ async function validateReferences(env, notes, systems) {
   }
   for (const s of systems) {
     const round = await env.DB.prepare(
-      'SELECT gr.game_type, COUNT(gl.leg_number) AS legs ' +
+      'SELECT gr.game_type, gr.round_date, COUNT(gl.leg_number) AS legs, ' +
+      'MIN(gl.leg_number) AS first_leg, MAX(gl.leg_number) AS last_leg ' +
       'FROM game_rounds gr LEFT JOIN game_legs gl ON gl.game_round_id=gr.id ' +
       'WHERE gr.id=? GROUP BY gr.id'
     ).bind(s.roundId).first();
-    if (!round || round.game_type !== s.gameType || Number(round.legs) !== 8) throw invalid('invalid_canonical_round');
+    const legCount = getGameLegCount(s.gameType);
+    if (!round || round.game_type !== s.gameType || Number(round.legs) !== legCount ||
+        Number(round.first_leg) !== 1 || Number(round.last_leg) !== legCount ||
+        !isSupportedGameDate(s.gameType, round.round_date)) throw invalid('invalid_canonical_round');
   }
 }
 

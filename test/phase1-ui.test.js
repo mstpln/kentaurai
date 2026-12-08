@@ -5,7 +5,7 @@ import { enhancePhase1Html } from '../src/phase1-ui.js';
 import { enhanceSettingsDriftHtml } from '../src/settings-drift-ui.js';
 import { enhanceTravdataHtml } from '../src/travdata-brand.js';
 import { createPhase1DemoRounds, createPhase1DemoHistoricalRound, createPhase1DemoSystems } from '../src/phase1-fixtures.js';
-import { displayStartResult, resultNet, summarizeSystems } from '../src/phase1-model.js';
+import { calculateSystem, displayStartResult, resultNet, selectionResult, summarizeSystems } from '../src/phase1-model.js';
 import { phase1Api, phase1ApiBrowserSource, completedPhase1Starts } from '../src/phase1-data.js';
 import worker from '../src/worker-v079.js';
 
@@ -54,16 +54,46 @@ test('finance cards use short labels and no explanatory copy while retaining set
   assert.match(html, /\.p1-finance-card:nth-child\(3\)\{grid-column:auto\}/);
 });
 
+test('active builder and saved historical details render the correct leg counts and prices', () => {
+  const html = enhancePhase1Html('<html><head></head><body></body></html>', { asOfDate: '2026-12-08' });
+  assert.match(html, /const ACTIVE_GAME_TYPES=\["V75","V86"\]/);
+  assert.match(html, /builderType='V75'/);
+  assert.match(html, /V75 och V86/);
+  assert.doesNotMatch(html, />V85<\/option>/);
+  const builder = html.match(/function builderLegMarkup\(\)[^\n]+/)[0];
+  const summary = html.match(/function builderSummary\(\)[^\n]+/)[0];
+  const detail = html.match(/function systemDetail\(s\)\{[\s\S]*?\n\}/)[0];
+  const context = {
+    builderType:'V75', builderLegs:Array.from({length:7},()=>[1]), builderRound:{legs:[]},
+    legCount1:type=>type==='V75'?7:8, esc1:value=>String(value??''), method1:value=>value||'–',
+    num1:value=>String(value), money1:value=>String(value), calculateSystem, selectionResult, resultNet,
+    isSettledResult:()=>true, manualReviewText:()=>''
+  };
+  vm.createContext(context);
+  vm.runInContext(builder+'\n'+summary+'\n'+detail,context);
+  for (const [type,count,price] of [['V75',7,0.6],['V86',8,0.25],['V85',8,0.5]]) {
+    context.builderType=type;
+    context.builderLegs=Array.from({length:count},()=>[1]);
+    const markup=context.builderLegMarkup();
+    assert.equal([...markup.matchAll(/data-p1-builder-leg=/g)].length,count);
+    assert.equal([...markup.matchAll(/data-p1-number=/g)].length,count*15);
+    assert.ok(context.builderSummary().includes('<small>Radpris</small><strong>'+price+'</strong>'));
+    const saved=context.systemDetail({gameType:type,legs:context.builderLegs,winnerNumbers:Array(count).fill(1),correctLegs:count,payoutSek:100,stakeSek:price,rowCount:1});
+    assert.ok(saved.includes('Rätt avdelningar: '+count+'/'+count));
+    assert.equal([...saved.matchAll(/class="p1-result-leg /g)].length,count);
+  }
+});
+
 test('relative demonstration rounds are reproducible, forthcoming, and internally coherent', () => {
   const date = '2028-01-02';
   const rounds = createPhase1DemoRounds(date);
   assert.deepEqual(rounds, createPhase1DemoRounds(date));
-  assert.deepEqual(rounds.map(round => round.gameType), ['V85', 'V86']);
+  assert.deepEqual(rounds.map(round => round.gameType), ['V75', 'V86']);
   let missingMeasurement = false;
   for (const round of rounds) {
     assert.ok(round.roundDate > date);
     assert.ok(new Date(round.roundDate) - new Date(date) <= 7 * 86400000);
-    assert.equal(round.legs.length, 8);
+    assert.equal(round.legs.length, round.gameType === 'V75' ? 7 : 8);
     for (const leg of round.legs) {
       for (const entry of leg.entries) {
         assert.deepEqual(entry.form, entry.history.slice(0, 5).map(row => row.placing));
@@ -75,6 +105,9 @@ test('relative demonstration rounds are reproducible, forthcoming, and internall
   assert.equal(missingMeasurement, true);
   const historical = createPhase1DemoHistoricalRound(date);
   assert.ok(historical.roundDate < date);
+  assert.equal(historical.gameType, 'V85');
+  assert.equal(historical.legs.length, 8);
+  assert.ok(historical.roundDate < '2026-11-28');
   assert.ok(historical.legs.every(leg => leg.raceId.startsWith(historical.id)));
 });
 
@@ -87,12 +120,17 @@ test('settled demo systems are historical, pending examples are forthcoming, and
     assert.ok(system.settlementState === 'settled' ? system.roundDate < date : system.roundDate > date);
   }
   assert.ok(systems.some(system => system.gameType === 'V85' && system.settlementState === 'settled'));
+  assert.ok(systems.some(system => system.gameType === 'V75' && system.settlementState === 'settled'));
   assert.ok(systems.some(system => system.gameType === 'V86' && system.settlementState === 'settled'));
   assert.ok(systems.some(system => resultNet(system.payoutSek, system.stakeSek) === 0));
   assert.ok(summarizeSystems(systems).netSek < 0);
   assert.ok(systems.some(a => systems.some(b => a.id !== b.id && a.roundId === b.roundId)));
   const historical = createPhase1DemoHistoricalRound(date);
   assert.ok(systems.some(system => system.historical && system.roundId === historical.id));
+  for (const system of systems) {
+    assert.equal(system.legs.length, system.gameType === 'V75' ? 7 : 8);
+    if (system.winnerNumbers) assert.equal(system.winnerNumbers.length, system.legs.length);
+  }
 });
 
 test('result mapping uses explicit flags and never guesses unknown provider codes', () => {

@@ -2,6 +2,7 @@ import { stableId } from '../ids.js';
 import { finishImportRun, startImportRun } from './common.js';
 import { validateOfficialGamePayload } from './official-live.js';
 import { markOfficialSourceNormalized, officialSourceCanNormalize } from './official-source-gap.js';
+import { officialScheduledStartAt } from '../official-time.js';
 
 const SOURCE_TYPE = 'official_provider';
 const EXTERNAL_SOURCE = 'official';
@@ -335,10 +336,10 @@ async function ensureRoundAndRace(env, game, race, legNumber, ctx) {
     ON CONFLICT(id) DO UPDATE SET
       game_type = excluded.game_type,
       round_date = excluded.round_date,
-      scheduled_start_at = COALESCE(excluded.scheduled_start_at, game_rounds.scheduled_start_at),
+      scheduled_start_at = CASE WHEN excluded.game_type='V75' THEN excluded.scheduled_start_at ELSE COALESCE(excluded.scheduled_start_at, game_rounds.scheduled_start_at) END,
       status = COALESCE(excluded.status, game_rounds.status),
       updated_at = CURRENT_TIMESTAMP
-  `).bind(game.id, ctx.gameType, race.date, maybeText(game.races?.[0]?.scheduledStartTime), maybeText(game.status)).run();
+  `).bind(game.id, ctx.gameType, race.date, officialScheduledStartAt(game.races?.[0]?.scheduledStartTime, ctx.gameType), maybeText(game.status)).run();
 
   const trackId = await upsertTrack(env, race.track, ctx, { observe: true });
   await env.DB.prepare(`
@@ -349,7 +350,7 @@ async function ensureRoundAndRace(env, game, race, legNumber, ctx) {
       track_id = excluded.track_id,
       race_date = excluded.race_date,
       race_number = excluded.race_number,
-      scheduled_start_at = COALESCE(excluded.scheduled_start_at, races.scheduled_start_at),
+      scheduled_start_at = CASE WHEN ? THEN excluded.scheduled_start_at ELSE COALESCE(excluded.scheduled_start_at, races.scheduled_start_at) END,
       distance_m = excluded.distance_m,
       start_method = excluded.start_method,
       race_name = COALESCE(excluded.race_name, races.race_name),
@@ -361,12 +362,13 @@ async function ensureRoundAndRace(env, game, race, legNumber, ctx) {
     trackId,
     race.date,
     race.number,
-    maybeText(race.scheduledStartTime),
+    officialScheduledStartAt(race.scheduledStartTime, ctx.gameType),
     race.distance,
     race.startMethod,
     maybeText(race.name),
     maybeText(race.status),
-    NORMALIZED_QUALITY
+    NORMALIZED_QUALITY,
+    Number(ctx.gameType === 'V75')
   ).run();
   await env.DB.prepare(`
     INSERT INTO race_external_ids (race_id, source_type, external_id)
@@ -562,7 +564,7 @@ async function finalizeNormalization(env, payload, validated, source, sourceReco
   try {
     const legs = await env.DB.prepare('SELECT COUNT(*) AS n FROM game_legs WHERE game_round_id = ?')
       .bind(validated.gameId).first();
-    if (Number(legs?.n ?? 0) !== 8) throw new Error('normalization is incomplete: expected eight mapped game legs');
+    if (Number(legs?.n ?? 0) !== validated.legCount) throw new Error(`normalization is incomplete: expected ${validated.legCount} mapped game legs`);
 
     const entries = await env.DB.prepare(`
       SELECT COUNT(DISTINCT re.id) AS n
@@ -623,7 +625,7 @@ async function finalizeNormalization(env, payload, validated, source, sourceReco
       sourceRecordId,
       gameRoundId: validated.gameId,
       gameType: validated.gameType,
-      raceCount: 8,
+      raceCount: validated.legCount,
       entryCount: totalEntries,
       bettingSnapshotCount: Number(betting?.n ?? 0),
       oddsSnapshotCount: Number(odds?.n ?? 0),

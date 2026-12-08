@@ -1,0 +1,408 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createTestEnv } from './helpers/d1.js';
+import { buildGameUrl, captureGame, captureRace } from '../src/provider/official.js';
+import {
+  activeGameIdsFromCalendar, supportedGameIdsFromCalendar,
+  captureUpcomingOfficialGames, normalizeNextPendingOfficialGame,
+  selectPendingOfficialGameSource
+} from '../src/import/official-live-scheduled.js';
+import { validateOfficialGamePayload, normalizeOfficialGame } from '../src/import/official-live.js';
+import { normalizeCapturedOfficialGameSequential } from '../src/import/official-live-sequential.js';
+import { verifyCapturedOfficialNormalization } from '../src/routes/official-verification.js';
+import { ensureRecentDailyXlabsJobs, ensureXlabsDailyDateJob, runXlabsBackfillStep } from '../src/import/xlabs-backfill.js';
+import { historicalGameTypesForRace } from '../src/import/official-historical-backfill.js';
+import { normalizeCapturedOfficialRace } from '../src/import/official-historical-race.js';
+import { loadMarketDeadlineV3, loadVerifiedMarketRowsV3 } from '../src/analysis-market-pack-v3.js';
+import { listUpcomingGames } from '../src/routes/upcoming-games.js';
+
+const DATE = '2099-06-19';
+const PREVIOUS_DAY = '2099-06-18';
+
+function syntheticGame(type = 'V75', date = DATE) {
+  const id = `${type}_${date}_99_5`;
+  return {
+    id, type, status: 'bettable',
+    pools: { [type]: { id, betType: type, status: 'bettable', turnover: 500000, timestamp: `${date} 08:00:00` } },
+    races: Array.from({ length: type === 'V75' ? 7 : 8 }, (_, index) => {
+      const number = index + 5;
+      const raceId = `${date}_99_${number}`;
+      return {
+        id: raceId, date, number, distance: 2140, startMethod: 'auto',
+        scheduledStartTime: `${date}T15:${String(index * 5).padStart(2, '0')}:00`,
+        track: { id: 99, name: 'Synthetic V75 Park', countryCode: 'SE' },
+        starts: [1, 2].map(startNumber => ({
+          id: `${raceId}_${startNumber}`, number: startNumber, postPosition: startNumber, distance: 2140,
+          horse: {
+            id: 990000 + number * 10 + startNumber, name: `Synthetic Horse ${number}-${startNumber}`,
+            trainer: { id: 980000 + number * 10 + startNumber, firstName: 'Synthetic', lastName: `Trainer ${number}-${startNumber}` },
+            shoes: { reported: true, front: { hasShoe: true }, back: { hasShoe: true } },
+            sulky: { reported: true, type: { code: 'VA', text: 'Vanlig' } }
+          },
+          driver: { id: 970000 + number * 10 + startNumber, firstName: 'Synthetic', lastName: `Driver ${number}-${startNumber}` },
+          pools: { [type]: { betDistribution: startNumber === 1 ? 6000 : 4000 }, vinnare: { odds: 250 }, plats: { minOdds: 110, maxOdds: 140 } }
+        }))
+      };
+    })
+  };
+}
+
+function calendarFor(games, date = DATE) {
+  return {
+    date, tracks: [],
+    games: Object.fromEntries(games.map(game => [game.type, [{ id: game.id, status: game.status, races: game.races.map(race => race.id) }]]))
+  };
+}
+
+function response(payload) {
+  return new Response(JSON.stringify(payload), { status: 200, headers: { 'content-type': 'application/json' } });
+}
+
+async function captureV75(env) {
+  const game = syntheticGame();
+  const calls = [];
+  const result = await captureUpcomingOfficialGames(env, `${PREVIOUS_DAY}T05:15:00Z`, {
+    includeToday: false, daysAhead: 1,
+    fetchImpl: async url => {
+      calls.push(url);
+      if (url.endsWith(`/calendar/day/${DATE}`)) return response(calendarFor([game]));
+      if (url.endsWith(`/games/${game.id}`)) return response(game);
+      throw new Error('unexpected synthetic provider request');
+    }
+  });
+  return { game, result, calls };
+}
+
+async function completePending(env) {
+  let result;
+  for (let attempt = 0; attempt < 4; attempt++) {
+    result = await normalizeNextPendingOfficialGame(env, { maxSteps: 12 });
+    if (result.status === 'completed_source') return result;
+  }
+  assert.fail('synthetic game did not normalize within its bounded entry count');
+}
+
+test('V75 official IDs enforce the relaunch date without narrowing ordinary race-history membership', () => {
+  assert.match(buildGameUrl({}, 'V75_2026-11-28_99_5'), /\/games\/V75_2026-11-28_99_5$/);
+  assert.throws(() => buildGameUrl({}, 'V75_2026-11-27_99_5'), /on or after 2026-11-28/);
+  assert.throws(() => buildGameUrl({}, 'V75_2099-02-30_99_5'), /valid calendar date/);
+  assert.throws(() => buildGameUrl({}, 'V75_undated'), /valid round date/);
+  assert.match(buildGameUrl({}, 'V85_2026-09-06_99_5'), /V85_2026-09-06/);
+  const old = syntheticGame('V75', '2025-01-04');
+  assert.deepEqual(historicalGameTypesForRace(calendarFor([old], '2025-01-04'), old.races[0].id), ['V75']);
+});
+
+test('active discovery selects seven-leg V75 and eight-leg V86 while explicit history retains V85', () => {
+  const games = ['V75', 'V85', 'V86'].map(type => syntheticGame(type));
+  const calendar = calendarFor(games);
+  assert.deepEqual(activeGameIdsFromCalendar(calendar, DATE), [games[0].id, games[2].id]);
+  assert.deepEqual(supportedGameIdsFromCalendar(calendar, DATE), games.map(game => game.id));
+  const duplicate = structuredClone(calendar);
+  duplicate.games.V75[0].races[6] = duplicate.games.V75[0].races[0];
+  assert.throws(() => activeGameIdsFromCalendar(duplicate, DATE), /seven unique same-date/);
+  for (const type of ['V75', 'V86']) {
+    const incomplete = structuredClone(calendar);
+    incomplete.games[type][0].races.pop();
+    assert.throws(() => activeGameIdsFromCalendar(incomplete, DATE), /exactly/);
+  }
+  const placeholder = { date: DATE, games: { V75: [{ status: 'scheduled', races: [] }] } };
+  assert.deepEqual(activeGameIdsFromCalendar(placeholder, DATE), []);
+});
+
+test('automatic capture never requests a paused V85 game from a mixed calendar', async () => {
+  const { env, db } = createTestEnv();
+  const games = ['V75', 'V85', 'V86'].map(type => syntheticGame(type));
+  const calls = [];
+  const result = await captureUpcomingOfficialGames(env, `${PREVIOUS_DAY}T05:15:00Z`, {
+    includeToday: false, daysAhead: 1,
+    fetchImpl: async url => {
+      calls.push(url);
+      if (url.includes('/calendar/day/')) return response(calendarFor(games));
+      const game = games.find(item => url.endsWith(`/games/${item.id}`));
+      assert.ok(game && game.type !== 'V85');
+      return response(game);
+    }
+  });
+  assert.deepEqual(result.capturedGameIds, [games[0].id, games[2].id]);
+  assert.equal(result.failureCount, 0);
+  assert.equal(calls.length, 3);
+  assert.equal(db.prepare("SELECT COUNT(*) n FROM source_records WHERE external_id LIKE 'game:V85_%'").get().n, 0);
+});
+
+test('V75 capture normalizes seven actual races into legs 1–7 with private provenance and idempotent retries', async () => {
+  const { env, db, objects } = createTestEnv();
+  const { game, result, calls } = await captureV75(env);
+  assert.deepEqual(result.capturedGameIds, [game.id]);
+  assert.equal(calls.length, 2);
+  const source = db.prepare('SELECT * FROM source_records WHERE external_id=?').get(`game:${game.id}`);
+  assert.equal(source.quality_status, 'captured_unmapped');
+  assert.deepEqual(JSON.parse(objects.get(source.raw_object_key).body), game);
+  assert.equal((await selectPendingOfficialGameSource(env)).id, source.id);
+
+  const final = await completePending(env);
+  assert.equal(final.status, 'completed_source');
+  assert.equal(final.normalized.raceCount, 7);
+  const legs = db.prepare('SELECT gl.leg_number,r.race_number FROM game_legs gl JOIN races r ON r.id=gl.race_id WHERE gl.game_round_id=? ORDER BY gl.leg_number').all(game.id);
+  assert.deepEqual(legs.map(row => [row.leg_number, row.race_number]), [[1,5],[2,6],[3,7],[4,8],[5,9],[6,10],[7,11]]);
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM betting_snapshots WHERE game_round_id=?').get(game.id).n, 14);
+  assert.equal(db.prepare('SELECT bet_percent FROM betting_snapshots WHERE game_round_id=? ORDER BY bet_percent DESC LIMIT 1').get(game.id).bet_percent, 60);
+  const verification = await verifyCapturedOfficialNormalization(env, source.id);
+  assert.equal(verification.ok, true, JSON.stringify(verification.checks.filter(check => !check.pass)));
+  assert.equal(verification.checks.find(check => check.id === 'round.leg_count').expected, 7);
+  const replay = await normalizeCapturedOfficialGameSequential(env, source.id, 0);
+  assert.equal(replay.done, true);
+  assert.equal(replay.reused, true);
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM race_entries').get().n, 14);
+  assert.equal(await selectPendingOfficialGameSource(env), null);
+});
+
+test('V75 raw validation rejects legacy dates, incorrect leg counts and ID/date disagreements before normalized writes', async () => {
+  assert.equal(validateOfficialGamePayload(syntheticGame()).legCount, 7);
+  assert.equal(validateOfficialGamePayload(syntheticGame('V85')).legCount, 8);
+  assert.equal(validateOfficialGamePayload(syntheticGame('V86')).legCount, 8);
+  for (const count of [6, 8]) {
+    const game = syntheticGame();
+    game.races = count === 6 ? game.races.slice(0, 6) : [...game.races, structuredClone(game.races[0])];
+    assert.throws(() => validateOfficialGamePayload(game), /exactly seven races/);
+  }
+  assert.throws(() => validateOfficialGamePayload(syntheticGame('V75', '2026-11-27')), /on or after 2026-11-28/);
+  const wrongDate = syntheticGame();
+  wrongDate.id = wrongDate.id.replace(DATE, '2099-06-20');
+  const { env, db } = createTestEnv();
+  await assert.rejects(normalizeOfficialGame(env, wrongDate, { sourceRecordId: 'not-written' }), /does not match its race date/);
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM game_rounds').get().n, 0);
+});
+
+test('automatic pending selection ignores paused V85 and separately owned V75 recovery/final captures', async () => {
+  const { env, db } = createTestEnv();
+  const id = syntheticGame().id;
+  const insert = db.prepare("INSERT INTO source_records (id,source_type,external_id,fetched_at,quality_status,metadata_json) VALUES (?,'official_provider',?,?,'captured_unmapped',?)");
+  insert.run('synthetic-v85', `game:V85_${DATE}_99_5`, `${DATE}T08:03:00Z`, '{}');
+  insert.run('synthetic-v75-automatic', `game:${id}`, `${DATE}T08:00:00Z`, '{}');
+  insert.run('synthetic-v75-backfill', `game:${id}`, `${DATE}T08:01:00Z`, '{"normalizationOwner":"v75_backfill"}');
+  insert.run('synthetic-v75-final', `game:${id}`, `${DATE}T08:02:00Z`, '{"normalizationOwner":"post_race_settlement_final"}');
+  assert.equal((await selectPendingOfficialGameSource(env)).id, 'synthetic-v75-automatic');
+  db.prepare("DELETE FROM source_records WHERE id='synthetic-v75-automatic'").run();
+  assert.equal(await selectPendingOfficialGameSource(env), null);
+});
+
+test('daily V75 X-Labs waits for its seven-leg normalization then reopens the same completed zero-race job', async () => {
+  const { env, db } = createTestEnv();
+  await captureV75(env);
+  const first = await ensureXlabsDailyDateJob(env, DATE);
+  const waiting = await runXlabsBackfillStep(env, first.id, { now: '2099-06-20T05:15:00Z' });
+  assert.equal(waiting.status, 'waiting_for_official_live');
+  assert.equal(waiting.reason, 'game_normalization_pending');
+  assert.equal(waiting.pendingGameCount, 1);
+  assert.equal(waiting.noScheduledGame, undefined);
+
+  db.prepare("UPDATE xlabs_backfill_jobs SET status='completed',next_date=?,processed_races=0,lease_token=NULL,lease_until=NULL WHERE id=?").run(PREVIOUS_DAY, first.id);
+  await completePending(env);
+  const reopened = await ensureXlabsDailyDateJob(env, DATE);
+  assert.equal(reopened.id, first.id);
+  assert.equal(reopened.scope, 'daily_v85_v86');
+  assert.equal(reopened.status, 'running');
+  assert.equal(reopened.next_date, DATE);
+  assert.equal(reopened.next_race_index, 0);
+  let requests = 0;
+  const step = await runXlabsBackfillStep(env, reopened.id, {
+    now: '2099-06-20T05:15:00Z',
+    fetchImpl: async () => { requests++; return new Response('', { status: 404 }); }
+  });
+  assert.equal(requests, 1, 'eligible V75 reaches the X-Labs provider');
+  assert.equal(step.noScheduledGame, undefined);
+  assert.equal(step.unavailableDate, DATE, 'verified provider absence stays distinct from a missing game');
+});
+
+test('direct historical V85 capture remains available outside active discovery', async () => {
+  const { env, db } = createTestEnv();
+  const game = syntheticGame('V85');
+  const captured = await captureGame(env, game.id, { fetchImpl: async () => response(game) });
+  assert.equal(captured.identity, game.id);
+  for (let cursor = 0; cursor < 16; cursor++) await normalizeCapturedOfficialGameSequential(env, captured.sourceRecordId, cursor);
+  const final = await normalizeCapturedOfficialGameSequential(env, captured.sourceRecordId, 16);
+  assert.equal(final.done, true);
+  assert.equal(final.raceCount, 8);
+  assert.equal(db.prepare('SELECT scheduled_start_at FROM game_rounds WHERE id=?').get(game.id).scheduled_start_at, game.races[0].scheduledStartTime);
+});
+
+test('explicit old-date X-Labs recovery does not expire an unmet official prerequisite', async () => {
+  const { env, db } = createTestEnv();
+  const job = await ensureXlabsDailyDateJob(env, DATE);
+  const result = await runXlabsBackfillStep(env, job.id, {
+    now: '2100-01-03T05:15:00Z', allowPrerequisiteExpiry: false
+  });
+  assert.equal(result.status, 'waiting_for_official_live');
+  assert.equal(result.reason, 'calendar_missing');
+  assert.equal(result.done, false);
+  assert.equal(result.prerequisiteExpired, undefined);
+  const stored = db.prepare('SELECT status,processed_dates,processed_races FROM xlabs_backfill_jobs WHERE id=?').get(job.id);
+  assert.equal(stored.status, 'running');
+  assert.equal(stored.processed_dates, 0);
+  assert.equal(stored.processed_races, 0);
+});
+
+test('explicit daily X-Labs resume preserves the failed race checkpoint and stable scope', async () => {
+  const { env, db } = createTestEnv();
+  const first = await ensureXlabsDailyDateJob(env, DATE);
+  db.prepare(`UPDATE xlabs_backfill_jobs SET status='failed',next_race_index=3,processed_races=3,
+    consecutive_errors=3,last_error='synthetic failure',retry_after='2100-01-01T00:00:00Z',
+    lease_token='expired-lease',lease_until='2000-01-01T00:00:00Z' WHERE id=?`).run(first.id);
+  const resumed = await ensureXlabsDailyDateJob(env, DATE, { resume: true });
+  assert.equal(resumed.id, first.id);
+  assert.equal(resumed.scope, 'daily_v85_v86');
+  assert.equal(resumed.status, 'running');
+  assert.equal(resumed.next_date, DATE);
+  assert.equal(resumed.next_race_index, 3);
+  assert.equal(resumed.processed_races, 3);
+  assert.equal(resumed.consecutive_errors, 0);
+  assert.equal(resumed.last_error, null);
+  assert.equal(resumed.retry_after, null);
+  assert.equal(resumed.lease_until, null);
+  assert.equal(db.prepare('SELECT lease_token FROM xlabs_backfill_jobs WHERE id=?').get(first.id).lease_token, null);
+});
+
+test('daily X-Labs ensure and explicit resume preserve running checkpoints and every live lease', async () => {
+  const { env, db } = createTestEnv();
+  await captureV75(env);
+  await completePending(env);
+  const first = await ensureXlabsDailyDateJob(env, DATE);
+  for (const status of ['running', 'failed', 'completed']) {
+    db.prepare(`UPDATE xlabs_backfill_jobs SET status=?,next_race_index=3,processed_races=3,
+      consecutive_errors=3,last_error='synthetic failure',retry_after='2100-01-01T00:00:00Z',
+      lease_token='active-lease',lease_until='2100-01-01T00:00:00Z' WHERE id=?`).run(status, first.id);
+    const before = db.prepare('SELECT * FROM xlabs_backfill_jobs WHERE id=?').get(first.id);
+    await ensureXlabsDailyDateJob(env, DATE);
+    await ensureXlabsDailyDateJob(env, DATE, { resume: true });
+    assert.deepEqual(db.prepare('SELECT * FROM xlabs_backfill_jobs WHERE id=?').get(first.id), before, status);
+  }
+  db.prepare("UPDATE xlabs_backfill_jobs SET status='running',lease_token=NULL,lease_until=NULL WHERE id=?").run(first.id);
+  const before = db.prepare('SELECT * FROM xlabs_backfill_jobs WHERE id=?').get(first.id);
+  await ensureXlabsDailyDateJob(env, DATE, { resume: true });
+  assert.deepEqual(db.prepare('SELECT * FROM xlabs_backfill_jobs WHERE id=?').get(first.id), before);
+});
+
+test('a normalized saved V75 can collect X-Labs before its results settle', async () => {
+  const { env, db } = createTestEnv();
+  const { game } = await captureV75(env);
+  await completePending(env);
+  db.prepare("INSERT INTO systems (id,game_round_id,system_type,budget_sek,row_count,spike_count,created_at) VALUES ('synthetic-saved-v75',?,'main',240,400,3,?)").run(game.id, `${PREVIOUS_DAY}T10:00:00Z`);
+  const job = await ensureXlabsDailyDateJob(env, DATE);
+  let requests = 0;
+  const result = await runXlabsBackfillStep(env, job.id, {
+    now: '2099-06-20T05:15:00Z',
+    fetchImpl: async () => { requests++; return new Response('', { status: 404 }); }
+  });
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM race_results').get().n, 0);
+  assert.equal(requests, 1, 'verified active race identities are sufficient for telemetry acquisition');
+  assert.equal(result.unavailableDate, DATE);
+  assert.equal(result.done, true);
+});
+
+test('an old zero-progress daily job becomes eligible for bounded continuation only after V75 normalization', async () => {
+  const { env } = createTestEnv();
+  await captureV75(env);
+  const daily = await ensureXlabsDailyDateJob(env, DATE);
+  const now = '2099-06-24T05:15:00Z';
+  assert.deepEqual((await ensureRecentDailyXlabsJobs(env, now)).continuationJobs, []);
+  await completePending(env);
+  const result = await ensureRecentDailyXlabsJobs(env, now);
+  assert.deepEqual(result.continuationJobs.map(job => job.id), [daily.id]);
+  assert.equal(result.continuationJobs[0].processed_races, 0);
+});
+
+test('a normalized saved V75 does not hide another active game missing from the same date', async () => {
+  const { env, db, objects } = createTestEnv();
+  const { game } = await captureV75(env);
+  await completePending(env);
+  db.prepare("INSERT INTO systems (id,game_round_id,system_type,budget_sek,row_count,spike_count,created_at) VALUES ('synthetic-saved-v75',?,'main',240,400,3,?)").run(game.id, `${PREVIOUS_DAY}T10:00:00Z`);
+  const calendarKey = 'synthetic/mixed-calendar.json';
+  objects.set(calendarKey, { body: JSON.stringify(calendarFor([game, syntheticGame('V86')])), options: {} });
+  db.prepare("INSERT INTO source_records (id,source_type,external_id,fetched_at,raw_object_key,quality_status) VALUES ('synthetic-mixed-calendar','official_provider',?,? ,?,'captured_unmapped')").run(`calendar:${DATE}`, '2099-06-20T05:00:00Z', calendarKey);
+  const job = await ensureXlabsDailyDateJob(env, DATE);
+  const result = await runXlabsBackfillStep(env, job.id, {
+    now: '2100-01-03T05:15:00Z', allowPrerequisiteExpiry: false,
+    fetchImpl: async () => assert.fail('telemetry acquisition must wait for all active games')
+  });
+  assert.equal(result.status, 'waiting_for_official_live');
+  assert.equal(result.reason, 'game_normalization_pending');
+  assert.equal(result.gameCount, 2);
+  assert.equal(result.pendingGameCount, 1);
+  assert.equal(result.done, false);
+});
+
+for (const mode of ['full', 'chunked']) {
+  for (const [date, utcHour] of [['2026-12-05', '14'], ['2027-06-05', '13']]) {
+    test(`V75 ${mode} normalization uses Stockholm time in ${date} and excludes post-start market facts`, async () => {
+      const { env, db, objects } = createTestEnv();
+      const game = syntheticGame('V75', date);
+      for (const race of game.races) race.startTime = race.scheduledStartTime.replace(/:00$/, ':30');
+      const captured = await captureGame(env, game.id, { fetchImpl: async () => response(game) });
+      const beforeStart = `${date}T${String(Number(utcHour) - 1).padStart(2, '0')}:59:00Z`;
+      const start = `${date}T${utcHour}:00:00.000Z`;
+      db.prepare('UPDATE source_records SET fetched_at=? WHERE id=?').run(beforeStart, captured.sourceRecordId);
+      if (mode === 'full') await normalizeOfficialGame(env, game, { sourceRecordId: captured.sourceRecordId });
+      else {
+        let progress;
+        for (let cursor = 0; cursor <= 14; cursor++) progress = await normalizeCapturedOfficialGameSequential(env, captured.sourceRecordId, cursor);
+        assert.equal(progress.done, true);
+      }
+      assert.equal(db.prepare('SELECT scheduled_start_at FROM game_rounds WHERE id=?').get(game.id).scheduled_start_at, start);
+      const races = db.prepare('SELECT scheduled_start_at FROM races ORDER BY race_number').all();
+      assert.deepEqual(races.map(row => row.scheduled_start_at), game.races.map((race, index) => `${date}T${utcHour}:${String(index * 5).padStart(2, '0')}:00.000Z`));
+      const observation = db.prepare("SELECT fields_json FROM normalized_observations WHERE source_record_id=? AND entity_type='race' AND entity_id=?").get(captured.sourceRecordId, game.races[0].id);
+      assert.equal(JSON.parse(observation.fields_json).scheduledStartAt, game.races[0].scheduledStartTime);
+      assert.equal(JSON.parse(observation.fields_json).startTime, game.races[0].startTime);
+      const roundObservation = db.prepare("SELECT fields_json FROM normalized_observations WHERE source_record_id=? AND entity_type='game_round'").get(captured.sourceRecordId);
+      assert.equal(JSON.parse(roundObservation.fields_json).scheduledStartAt, game.races[0].scheduledStartTime);
+      assert.deepEqual(JSON.parse(objects.get(captured.rawObjectKey).body), game);
+      assert.equal((await verifyCapturedOfficialNormalization(env, captured.sourceRecordId)).ok, true);
+
+      const lateAt = `${date}T${utcHour}:15:00Z`;
+      const entry = db.prepare('SELECT id FROM race_entries WHERE race_id=? ORDER BY start_number LIMIT 1').get(game.races[0].id);
+      db.prepare("INSERT INTO source_records (id,source_type,external_id,fetched_at,quality_status) VALUES ('synthetic-late-market','official_provider',?,?,'normalized_verified_subset')").run(`game:${game.id}`, lateAt);
+      db.prepare("INSERT INTO betting_snapshots (id,game_round_id,leg_number,race_entry_id,captured_at,bet_percent,market_rank,source_record_id) VALUES ('synthetic-late-bet',?,1,?,?,99,1,'synthetic-late-market')").run(game.id, entry.id, lateAt);
+      const deadline = await loadMarketDeadlineV3(env, game.id, lateAt);
+      assert.equal(deadline.cutoff, start);
+      const market = await loadVerifiedMarketRowsV3(env, game.id, deadline.cutoff);
+      assert.equal(market.betting.length, 14);
+      assert.ok(market.betting.every(row => row.captured_at === beforeStart));
+      assert.equal((await listUpcomingGames(env, { asOfDate: date, asOfNow: beforeStart })).items.length, 1);
+      assert.equal((await listUpcomingGames(env, { asOfDate: date, asOfNow: start })).items.length, 0);
+
+      const finalRace = structuredClone(game.races[0]);
+      finalRace.status = 'results';
+      for (const entry of finalRace.starts) entry.result = { place: entry.number, finishOrder: entry.number };
+      const finalSource = await captureRace(env, finalRace.id, { fetchImpl: async () => response(finalRace) });
+      await normalizeCapturedOfficialRace(env, finalSource.sourceRecordId);
+      assert.equal(db.prepare('SELECT scheduled_start_at FROM races WHERE id=?').get(finalRace.id).scheduled_start_at, start,
+        'ordinary result imports must preserve the V75 canonical time convention');
+    });
+  }
+}
+
+test('V85/V86 canonical and observed time strings remain unchanged by the V75 conversion', async () => {
+  for (const type of ['V85', 'V86']) {
+    const { env, db } = createTestEnv();
+    const game = syntheticGame(type);
+    const captured = await captureGame(env, game.id, { fetchImpl: async () => response(game) });
+    await normalizeOfficialGame(env, game, { sourceRecordId: captured.sourceRecordId });
+    assert.equal(db.prepare('SELECT scheduled_start_at FROM game_rounds WHERE id=?').get(game.id).scheduled_start_at, game.races[0].scheduledStartTime);
+    assert.equal(db.prepare('SELECT scheduled_start_at FROM races WHERE id=?').get(game.races[0].id).scheduled_start_at, game.races[0].scheduledStartTime);
+  }
+});
+
+test('a newly ambiguous V75 first-leg time clears the canonical time without changing its raw observation', async () => {
+  const { env, db } = createTestEnv();
+  const game = syntheticGame('V75', '2027-10-31');
+  const first = await captureGame(env, game.id, { fetchImpl: async () => response(game) });
+  await normalizeOfficialGame(env, game, { sourceRecordId: first.sourceRecordId });
+  assert.equal(db.prepare('SELECT scheduled_start_at FROM game_rounds WHERE id=?').get(game.id).scheduled_start_at, '2027-10-31T14:00:00.000Z');
+  game.races[0].scheduledStartTime = '2027-10-31T02:30:00';
+  const second = await captureGame(env, game.id, { fetchImpl: async () => response(game) });
+  await normalizeOfficialGame(env, game, { sourceRecordId: second.sourceRecordId });
+  assert.equal(db.prepare('SELECT scheduled_start_at FROM game_rounds WHERE id=?').get(game.id).scheduled_start_at, null);
+  assert.equal(db.prepare('SELECT scheduled_start_at FROM races WHERE id=?').get(game.races[0].id).scheduled_start_at, null);
+  const raw = db.prepare("SELECT fields_json FROM normalized_observations WHERE source_record_id=? AND entity_type='race' AND entity_id=?").get(second.sourceRecordId, game.races[0].id);
+  assert.equal(JSON.parse(raw.fields_json).scheduledStartAt, '2027-10-31T02:30:00');
+});

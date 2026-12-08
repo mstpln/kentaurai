@@ -1,0 +1,178 @@
+# V75 activation and missed-round recovery
+
+## Product scope
+
+The active products are V75 and V86. Historical V85 rounds, saved systems,
+analysis artifacts and statistics remain readable at their original prices.
+
+| Product | Legs | Full-stake row price | Payout tiers | Use |
+| --- | ---: | ---: | --- | --- |
+| V75 | 7 | 0.60 SEK | 7 / 6 / 5 | Active, rounds from 2026-11-28 |
+| V86 | 8 | 0.25 SEK | 8 / 7 / 6 | Active |
+| V85 | 8 | 0.50 SEK | 8 / 7 / 6 / 5 | Historical compatibility |
+
+`src/game-types.js` is the shared source of these rules. V75 before the
+relaunch date is deliberately rejected by round/system imports: the older
+product had a different price. Ordinary horse start history can still record
+older V75 participation. V7, reduced-stake systems and Boost are outside this
+contract; explicit unsupported options are rejected rather than priced as
+ordinary full-stake systems.
+
+The external analysis workflow continues to require exactly three singleton
+spike legs. The existing separate manual builder retains its selection
+behavior. All systems use the product of selections across the appropriate
+number of legs; a seven-leg, 400-row V75 system costs 240 SEK.
+
+## Data and compatibility
+
+Migration `0072_v75_game_support.sql` extends the final-result, external
+horse-statistics and manual-system constraints and changes the pending live
+source index to V75/V86. Its table replacements preserve every existing
+column, row identifier, timestamp, stored stake and settlement value, and
+recreate the original indexes. Migration `0073_v75_backfill_jobs.sql` adds
+the private recovery journal and per-round receipts. Neither migration
+starts a recovery job.
+
+The morning calendar collector discovers V75/V86 from provider calendars;
+it does not assume Saturday-only or Sweden-only racing. The normalizer uses
+seven legs for V75 and eight for V85/V86. Race numbers are not leg numbers:
+the provider's ordered game race list determines the leg positions.
+
+V75 offsetless provider start times are interpreted as Europe/Stockholm
+wall time and stored as canonical UTC timestamps. Explicit offsets remain
+authoritative. Invalid or ambiguous local times remain unknown, preventing
+a later leg from silently becoming the first-leg market deadline. Original
+payloads and normalized raw observations retain the source's exact values.
+Historical V85/V86 timestamp/fingerprint semantics are preserved.
+
+Automatic settlement includes fully normalized recent active rounds even
+when no user has saved a system. It fetches factual results and final game
+payouts. All active entries need result coverage and each leg needs a unique
+winner before automatic settlement completes. The recent candidate window
+is the Stockholm date and its three preceding dates; existing queued work
+can continue afterward. Older missed V75 rounds use explicit recovery.
+
+Daily X-Labs collection retains its existing three-batch work limit. It can
+continue one previously started active-product daily job outside the normal
+recent-date window, with the remaining budget used for recent jobs. It does
+not start unrestricted multi-year collection. The persisted scope name
+`daily_v85_v86` is retained for compatibility; it now selects active V75/V86
+races.
+
+Final V75 payout amounts are converted from the provider's raw hundredths
+of SEK. All three tiers must contain an amount or an explicit tier-level
+jackpot marker. A confirmed final tier with `jackpot: true` and no amount
+contributes zero payment to calculated settlement; its original null raw
+amount is preserved. A missing amount without that marker remains unknown.
+Incoming round-level jackpot amounts do not establish nonpayment.
+
+## Private recovery API
+
+All three routes require the existing `ADMIN_TOKEN`. They are not browser
+session operations, and no token is stored in the Spel UI.
+
+| Method and route | Purpose |
+| --- | --- |
+| `POST /v1/v75/backfill/start` | Start or retrieve an idempotent date-range job |
+| `POST /v1/v75/backfill/step` | Advance one bounded, leased unit of work |
+| `GET /v1/v75/backfill/status?job_id=...` | Inspect persisted progress |
+
+Start body:
+
+```json
+{"start_date":"2026-11-28","end_date":"2026-12-08","resume":false}
+```
+
+Step body:
+
+```json
+{"job_id":"the-id-returned-by-start"}
+```
+
+Dates must be real ISO calendar dates, at or after 2026-11-28 and no later
+than today in Stockholm. A request spans at most 366 dates. One running
+range is allowed at a time. Repeating the same range returns the same job;
+completed ranges do not start over. A failed job requires an explicit
+`resume: true`, retaining its accepted checkpoints.
+
+Each date proceeds through calendar discovery, verified game-source reuse
+or capture, entry-by-entry normalization, Start Points promotion, official
+snapshot promotion, closing market/final payouts, factual race settlement,
+and the linked X-Labs daily job. Only then is the date advanced. Recovery
+owns its captured sources so the scheduled normalizer cannot concurrently
+claim the same unfinished source. Leases and persisted cursors protect
+repeated/concurrent requests; the job is re-read after lease acquisition.
+
+An unpublished calendar placeholder or incomplete final game facts produce
+a waiting state and a later fresh capture. They are never certified as an
+empty date or a settled round. Transient errors retain the current phase;
+three consecutive failures stop the job for inspection. Recovery steps use
+the existing optional-expansion cost guard and stop when that guard cannot
+establish an acceptable account budget.
+
+`processed_dates` and `processed_rounds` are accepted progress counters;
+`reused_rounds` records reuse of an already stored eligible game source.
+X-Labs absence is reported separately from successful measurements. A
+prerequisite-expired X-Labs job is not accepted as successful recovery.
+
+Per-round private receipts identify the final source and whether verified
+pre-race market coverage was missing. A recovery cannot recreate an
+unrecorded pre-race odds history, previous equipment observations or a
+contemporaneous AI analysis. Recovered observations keep their actual
+capture times and cannot be substituted into a historical blind analysis.
+Unavailable provider facts and telemetry remain unknown.
+
+## Bounded operator command
+
+After the reviewed release and separately approved recovery, an operator
+can run `node scripts/run-v75-backfill.mjs` with `WORKER_URL`, `ADMIN_TOKEN`,
+`V75_START_DATE` and `V75_END_DATE` supplied privately in the environment.
+The default start is 2026-11-28 and the default end is the Stockholm date.
+Set `V75_RESUME=1` only to resume an inspected failed job.
+
+The command accepts an HTTPS origin, blocks redirects, prints only progress
+metadata, and never prints credentials, raw provider bodies or server error
+bodies. A run makes at most 120 step requests or runs for eight minutes.
+It stops on waiting, busy, failure, a future retry time or completion. It
+does not automatically repeat an ambiguous POST after transport failure.
+Exit code 0 means completed; 2 means persisted but unfinished; 1 means a
+request or validation stopped. Inspect status and rerun the same range to
+continue. Do not equate command exit, source capture or job creation with
+complete recovered coverage.
+
+## Release and verification
+
+1. Require green QA and review of the exact PR head. Obtain approval to
+   merge that PR and activate its production release.
+2. The existing reviewed release workflow applies migrations, checks the
+   V75 constraints/journal schema, deploys the Worker and verifies the exact
+   release SHA, health and private-route authentication. The release marker
+   is intentionally unchanged in this feature branch.
+3. Verify current V75/V86 calendar collection, complete seven/eight-leg
+   normalization and Spel upcoming/build/save behavior against the private
+   deployment. Check a preserved historical V85 system as well.
+4. With explicit production recovery approval, run the missed date range.
+   Continue its persisted checkpoints until completed or a concrete
+   provider/coverage issue requires investigation.
+5. Review every discovered V75 round for seven linked legs, all active
+   entry results, closing distribution, complete final payout tiers,
+   recovery receipt and X-Labs completion/unavailability. Report actual
+   counts and remaining unavailable evidence; never infer production
+   completion from synthetic tests.
+
+Local verification includes populated historical schema upgrades with
+foreign keys enabled, synthetic full recovery/retry/idempotency tests,
+legacy artifact fingerprint checks, full Worker API tests, and Chromium
+checks at six mobile/tablet/desktop widths. Real provider payloads remain
+outside this repository. Local browser verification is not a claim that
+production data has already been imported.
+
+## Official product references
+
+- [ATG: V75 returns on 28 November](https://www.mynewsdesk.com/se/atg/pressreleases/v75-r-tillbaka-paa-loerdagarna-premiaer-28-november-3467622)
+- [ATG: V75 relaunch questions](https://atg-extern.kb.kundo.se/guide/v75-ar-tillbaka-28-november-2026?category=hast)
+- [ATG: products and row prices](https://atg-extern.kb.kundo.se/guide/vilka-spelformer-finns-och-hur-hogt-ar-radpriset)
+- [ATG: jackpot meaning](https://atg-extern.kb.kundo.se/guide/vad-ar-en-jackpot)
+
+Research and implementation date: 2026-12-08. Future product changes need
+new verified rules; do not infer them from the product name alone.

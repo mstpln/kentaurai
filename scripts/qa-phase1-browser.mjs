@@ -1,11 +1,9 @@
 import assert from 'node:assert/strict';
 import { writeFile } from 'node:fs/promises';
-import { openBrowser, authenticateBrowser } from '../test/helpers/browser-cdp.js';
+import { openBrowser, authenticateBrowser, assertDevelopmentQaOrigin } from '../test/helpers/browser-cdp.js';
 
-if (!process.env.REPLIT_DEV_DOMAIN?.endsWith('.replit.dev')) {
-  throw new Error('This check is restricted to the Replit development domain');
-}
-const origin = `https://${process.env.REPLIT_DEV_DOMAIN}`;
+const origin = process.env.KENTAURAI_QA_LOCAL_ORIGIN || `https://${process.env.REPLIT_DEV_DOMAIN}`;
+assertDevelopmentQaOrigin(origin);
 const browser = await openBrowser(origin);
 const checks = [];
 const check = (name, condition) => { assert.ok(condition, name); checks.push(name); };
@@ -28,6 +26,10 @@ const fill = (selector, text) => value(`(() => {
   element.dispatchEvent(new Event('input',{bubbles:true}));
   element.dispatchEvent(new Event('change',{bubbles:true}));
 })()`);
+async function capture(label) {
+  if (!process.env.KENTAURAI_QA_SCREENSHOT) return;
+  await writeFile(process.env.KENTAURAI_QA_SCREENSHOT + '.' + label + '.png', await browser.screenshot());
+}
 async function noOverflow(name, width) {
   const metrics = await value(`({
     viewport:innerWidth,width:document.documentElement.scrollWidth,
@@ -64,15 +66,21 @@ try {
   });
   await nav('upcoming');
   await wait('!!document.querySelector("[data-p1-round]")');
-  check('Spel has the requested three-part navigation and no redundant explanatory copy', await value(`JSON.stringify([...document.querySelectorAll('[data-p1-spel-view]')].map(e=>e.textContent))===JSON.stringify(['Kommande','Registrera system','Mina system']) && !/Egna anteckningar och system|Startlistor utan val för egna system|verifierade startlistor/.test(document.querySelector('#app').innerText) && document.querySelector('.p1-page-head p').textContent==='V85 och V86'`));
+  check('Spel has the requested three-part navigation and no redundant explanatory copy', await value(`JSON.stringify([...document.querySelectorAll('[data-p1-spel-view]')].map(e=>e.textContent))===JSON.stringify(['Kommande','Registrera system','Mina system']) && !/Egna anteckningar och system|Startlistor utan val för egna system|verifierade startlistor/.test(document.querySelector('#app').innerText) && document.querySelector('.p1-page-head p').textContent==='V75 och V86'`));
   await sizes('Three-part Spel banner', async () => {
     assert.equal(await value(`getComputedStyle(document.querySelector('.p1-spel-switcher')).gridTemplateColumns.split(' ').length`), 3);
     assert.equal(await value(`getComputedStyle(document.querySelector('.p1-spel-switcher')).height`), '40px');
   });
   await click('[data-p1-round][data-p1-source="live"]');
-  await wait('document.querySelectorAll("[data-p1-leg]").length===8 && !!document.querySelector("[data-p1-horse-open]")');
+  await wait('document.querySelectorAll("[data-p1-leg]").length===7 && !!document.querySelector("[data-p1-horse-open]")');
   check('Upcoming start list has no selection checkboxes', await value('!document.querySelector("#app input[type=checkbox]")'));
   check('Selected purple race leg uses white title and distance/start-method text', await value(`[...document.querySelectorAll('.p1-leg-tab.active strong,.p1-leg-tab.active span')].length===2 && [...document.querySelectorAll('.p1-leg-tab.active strong,.p1-leg-tab.active span')].every(e=>getComputedStyle(e).color==='rgb(255, 255, 255)')`));
+  for (const width of [390,1280]) {
+    await browser.viewport(width);
+    await value('window.scrollTo(0,0)');
+    await noOverflow('V75 seven-leg start list',width);
+    await capture('v75-round-'+width);
+  }
   const horseId = await value('document.querySelector("[data-p1-horse-open]").dataset.p1Entry');
   await click('[data-p1-horse-open]');
   await wait('document.querySelectorAll(".p1-stat-grid .p1-stat-card").length===8');
@@ -117,7 +125,7 @@ try {
   await wait('!!document.querySelector("[data-p1-action=toggle-upcoming-demo]")');
   await click('[data-p1-action="toggle-upcoming-demo"]');
   await wait('!!document.querySelector("[data-p1-round][data-p1-source=synthetic]")');
-  await click('[data-p1-round^="demo-v85-"][data-p1-source="synthetic"]');
+  await click('[data-p1-round^="demo-v75-"][data-p1-source="synthetic"]');
   await wait('!!document.querySelector("[data-p1-horse-open]")');
   await click('.p1-horse:has(.p1-result-win):has(.p1-result-dq) [data-p1-horse-open]');
   await wait('document.querySelectorAll(".p1-history-table tbody tr").length===5');
@@ -137,29 +145,51 @@ try {
   await wait('!!document.querySelector(".p1-finance")');
   check('Mina system uses the banner instead of a separate oversized registration button', await value(`!document.querySelector('.p1-page-head [data-p1-action="open-builder"]') && document.querySelector('.p1-spel-switcher .active').dataset.p1SpelView==='systems'`));
   await click('[data-p1-spel-view="builder"]');
+  await wait('document.querySelectorAll("[data-p1-number]").length===105');
+  check('New registration offers only active V75 and V86', await value(`JSON.stringify([...document.querySelector('[data-p1-builder-type]').options].map(option=>option.value))===JSON.stringify(['V75','V86'])`));
+  check('V75 full-stake price is 60 ore', await value(`document.querySelector('.p1-summary-grid').textContent.includes('0,60 kr')`));
+  await fill('[data-p1-builder-type]', 'V86');
   await wait('document.querySelectorAll("[data-p1-number]").length===120');
+  check('V86 retains eight legs and 25 ore', await value(`document.querySelectorAll('[data-p1-builder-leg]').length===8&&document.querySelector('.p1-summary-grid').textContent.includes('0,25 kr')`));
+  await fill('[data-p1-builder-type]', 'V75');
+  await wait('document.querySelectorAll("[data-p1-number]").length===105');
   check('Registration opens from the middle tab and marks only that tab selected', await value(`document.querySelectorAll('.p1-spel-switcher .active').length===1 && document.querySelector('.p1-spel-switcher .active').dataset.p1SpelView==='builder' && document.querySelector('h1').textContent==='Registrera system'`));
-  check('Eight legs always offer numbers 1–15', await value(`Array.from(document.querySelectorAll('[data-p1-builder-leg]')).every(l=>JSON.stringify([...l.querySelectorAll('[data-p1-number]')].map(x=>Number(x.dataset.p1Number)))===JSON.stringify(Array.from({length:15},(_,i)=>i+1)))`));
+  check('Seven V75 legs offer numbers 1–15', await value(`Array.from(document.querySelectorAll('[data-p1-builder-leg]')).every(l=>JSON.stringify([...l.querySelectorAll('[data-p1-number]')].map(x=>Number(x.dataset.p1Number)))===JSON.stringify(Array.from({length:15},(_,i)=>i+1)))`));
   await sizes('System builder', async width => {
     if (width < 768) assert.equal(await value('getComputedStyle(document.querySelector(".p1-number-grid")).gridTemplateColumns.split(" ").length'), 5);
   });
   await browser.viewport(390);
   await click('[data-p1-action="save-system"]');
   check('Incomplete save rejected', await value('!JSON.parse(localStorage.getItem("kentaurai.phase1.local.v1")).systems.length'));
-  for (let leg = 0; leg < 8; leg++) {
+  for (const [leg,count] of [1,1,1,4,4,5,5].entries()) {
+    for (let number=1;number<=count;number++) {
+      await click(`[data-p1-number="${number}"][data-leg-index="${leg}"]`);
+      await wait(`document.querySelector('[data-p1-number="${number}"][data-leg-index="${leg}"]')?.getAttribute('aria-pressed')==='true'`);
+    }
+  }
+  check('V75 full-stake 400-row builder costs 240 kronor with three spikes', await value(`JSON.stringify([...document.querySelectorAll('.p1-summary-item strong')].map(e=>e.textContent))===JSON.stringify(['400','3','0,60 kr','240 kr'])&&document.querySelector('.p1-page-head p').textContent.includes('Full insats')`));
+  for (const width of [390,1280]) {
+    await browser.viewport(width);
+    await noOverflow('V75 400-row builder',width);
+    await value(`document.querySelector('.p1-summary-grid').scrollIntoView({block:'center'})`);
+    await capture('v75-builder-400-rows-'+width);
+  }
+  await browser.viewport(390);
+  await click('[data-p1-action="clear-builder"]');
+  for (let leg = 0; leg < 7; leg++) {
     await click(`[data-p1-number="1"][data-leg-index="${leg}"]`);
     await wait(`document.querySelector('[data-p1-number="1"][data-leg-index="${leg}"]')?.getAttribute('aria-pressed')==='true'`);
   }
   const selectedRound = await value('document.querySelector("[data-p1-builder-round]").value');
-  await fill('[data-p1-builder-name]', 'QA – åtta spikar');
+  await fill('[data-p1-builder-name]', 'QA – sju spikar');
   await click('[data-p1-action="save-system"]');
   await wait('JSON.parse(localStorage.getItem("kentaurai.phase1.local.v1")).systems.length===1');
-  check('System with eight spikes saves without old backend restriction', true);
+  check('Manual V75 system keeps arbitrary-spike registration', await value(`(()=>{const system=JSON.parse(localStorage.getItem('kentaurai.phase1.local.v1')).systems[0];return system.gameType==='V75'&&system.legs.length===7&&system.stakeSek===0.6&&system.rowCount===1})()`));
   await nav('systems');
   await click('[data-p1-spel-view="builder"]');
-  await wait('document.querySelectorAll("[data-p1-number]").length===120');
+  await wait('document.querySelectorAll("[data-p1-number]").length===105');
   await fill('[data-p1-builder-round]', selectedRound);
-  for (let leg = 0; leg < 8; leg++) {
+  for (let leg = 0; leg < 7; leg++) {
     await click(`[data-p1-number="15"][data-leg-index="${leg}"]`);
     await wait(`document.querySelector('[data-p1-number="15"][data-leg-index="${leg}"]')?.getAttribute('aria-pressed')==='true'`);
   }
@@ -168,7 +198,7 @@ try {
   await wait('JSON.parse(localStorage.getItem("kentaurai.phase1.local.v1")).systems.length===2');
   await nav('systems');
   check('Multiple systems in one canonical round', await value(`document.querySelectorAll('[data-p1-round-toggle="${selectedRound}"]').length===1`));
-  check('Pending registrations excluded from realized finances', await value('window.__kentauraiPhase1.summarizeSystems(JSON.parse(localStorage.getItem("kentaurai.phase1.local.v1")).systems).stakeSek===0'));
+  check('Pending registrations contribute stake but no realized net', await value('(()=>{const summary=window.__kentauraiPhase1.summarizeSystems(JSON.parse(localStorage.getItem("kentaurai.phase1.local.v1")).systems);return summary.stakeSek===1.2&&summary.netSek===null})()'));
   if (!await value('!!document.querySelector(".p1-finance .p1-negative")')) {
     await click('[data-p1-action="toggle-demo-systems"]');
   }
@@ -178,9 +208,17 @@ try {
     assert.equal(await value(`getComputedStyle(document.querySelector('.p1-finance')).gridTemplateColumns.split(' ').length`), 3);
     assert.ok(await value(`(()=>{const cards=[...document.querySelectorAll('.p1-finance-card')];return cards.every(c=>Math.abs(c.getBoundingClientRect().top-cards[0].getBoundingClientRect().top)<1)})()`));
   });
-  await click('[data-p1-round-toggle]');
-  await click('[data-p1-system-toggle]');
-  check('System detail shows all eight leg comparisons', await value('!!document.querySelector("[data-p1-system-detail]:not([hidden])")'));
+  for (const width of [390,1280]) {
+    await browser.viewport(width);
+    await value('window.scrollTo(0,0)');
+    await capture('saved-v75-and-v85-'+width);
+  }
+  await click(`[data-p1-round-toggle="${selectedRound}"]`);
+  await click(`[data-p1-round-systems="${selectedRound}"] [data-p1-system-toggle]`);
+  check('System detail shows seven V75 leg comparisons', await value(`document.querySelector('[data-p1-round-systems="${selectedRound}"] [data-p1-system-detail]:not([hidden])').querySelectorAll('.p1-result-leg').length===7`));
+  await click('[data-p1-round-toggle^="demo-v85-settled-"]');
+  await click('[data-p1-round-systems^="demo-v85-settled-"] [data-p1-system-toggle]');
+  check('Historical V85 detail preserves eight comparisons and its result denominator', await value(`(()=>{const detail=document.querySelector('[data-p1-round-systems^="demo-v85-settled-"] [data-p1-system-detail]:not([hidden])');return detail.querySelectorAll('.p1-result-leg').length===8&&/Rätt avdelningar: \\d+\\/8/.test(detail.textContent)})()`));
 
   browser.mock('/app/api/games/upcoming', 200, { items: [] });
   await nav('upcoming');
@@ -231,10 +269,16 @@ try {
     // Optional temporary screenshot path, never required for normal verification.
     await writeFile(process.env.KENTAURAI_QA_SCREENSHOT, await browser.screenshot());
   }
-  check('No backend mutation requests', browser.writes.length === 0);
+  // The existing Settings view acknowledges its alert badge on open. The
+  // browser network guard still blocks that POST and every other mutation.
+  check('No mutation attempts apart from the blocked Settings acknowledgement',
+    browser.writes.every(request => request === 'POST /app/api/settings/alerts/acknowledge'));
   check('No uncaught browser exceptions', browser.errors.length === 0);
-  console.log(JSON.stringify({ passed: checks.length, checks }, null, 2));
+  console.log(JSON.stringify({ passed: checks.length, checks, blockedMutationRequests: browser.writes }, null, 2));
 } catch (error) {
+  if (process.env.KENTAURAI_QA_SCREENSHOT) {
+    await writeFile(process.env.KENTAURAI_QA_SCREENSHOT + '.failure.png', await browser.screenshot()).catch(() => {});
+  }
   console.error(JSON.stringify({
     passed: checks.length, checks, failure: error.message,
     browserErrors: browser.errors, blockedMutationRequests: browser.writes

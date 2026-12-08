@@ -1,5 +1,6 @@
 import { runNextPostRaceReviewV2 } from './post-race-review-v2.js';
 import { stableId } from './ids.js';
+import { getGameLegCount, gameLegCountSql, V75_RELAUNCH_DATE } from './game-types.js';
 
 const REVIEW_VERSION = 'deterministic-v1';
 
@@ -12,21 +13,22 @@ async function candidateRound(env, roundId = null) {
   const sql = `
     SELECT gr.id, gr.game_type, gr.round_date
     FROM game_rounds gr
-    WHERE gr.game_type IN ('V85','V86')
+    WHERE gr.game_type IN ('V75','V85','V86')
+      AND (gr.game_type<>'V75' OR gr.round_date>='${V75_RELAUNCH_DATE}')
       ${filter}
-      AND (SELECT COUNT(*) FROM game_legs gl WHERE gl.game_round_id = gr.id) = 8
+      AND (SELECT COUNT(*) FROM game_legs gl WHERE gl.game_round_id = gr.id) = ${gameLegCountSql()}
       AND (SELECT COUNT(*)
            FROM game_legs gl
            WHERE gl.game_round_id = gr.id
              AND (SELECT COUNT(*)
                   FROM race_entries re
                   JOIN race_results rr ON rr.race_entry_id = re.id AND rr.placing = 1
-                  WHERE re.race_id = gl.race_id) = 1) = 8
+                  WHERE re.race_id = gl.race_id) = 1) = ${gameLegCountSql()}
       AND EXISTS (SELECT 1 FROM systems s WHERE s.game_round_id = gr.id)
       AND EXISTS (
         SELECT 1 FROM systems s
         WHERE s.game_round_id = gr.id
-          AND (SELECT COUNT(DISTINCT prr.race_id) FROM post_race_reviews prr WHERE prr.system_id = s.id) < 8
+          AND (SELECT COUNT(DISTINCT prr.race_id) FROM post_race_reviews prr WHERE prr.system_id = s.id) < ${gameLegCountSql()}
       )
     ORDER BY gr.round_date ASC, gr.id ASC
     LIMIT 1
@@ -121,11 +123,12 @@ function reviewForLeg(leg) {
 }
 
 async function reviewSystem(env, round, system) {
+  const legCount = getGameLegCount(round.game_type);
   const existing = await env.DB.prepare('SELECT COUNT(DISTINCT race_id) AS count FROM post_race_reviews WHERE system_id = ?').bind(system.id).first();
-  if (Number(existing?.count || 0) >= 8) return { systemId: system.id, status: 'already_reviewed', reviews: 0 };
+  if (Number(existing?.count || 0) >= legCount) return { systemId: system.id, status: 'already_reviewed', reviews: 0 };
 
   const legs = await legsForSystem(env, round.id, system.id);
-  if (legs.length !== 8) throw new Error(`round ${round.id} does not have exactly eight unambiguous settled legs`);
+  if (legs.length !== legCount) throw new Error(`round ${round.id} does not have exactly ${legCount} unambiguous settled legs`);
 
   const now = new Date().toISOString();
   let inserted = 0;
@@ -153,7 +156,7 @@ async function reviewSystem(env, round, system) {
   }
 
   const completed = await env.DB.prepare('SELECT COUNT(DISTINCT race_id) AS count FROM post_race_reviews WHERE system_id = ?').bind(system.id).first();
-  if (Number(completed?.count || 0) !== 8) throw new Error(`post-race review for system ${system.id} did not reach eight settled legs`);
+  if (Number(completed?.count || 0) !== legCount) throw new Error(`post-race review for system ${system.id} did not reach ${legCount} settled legs`);
   return { systemId: system.id, status: inserted ? 'reviewed' : 'already_reviewed', reviews: inserted };
 }
 

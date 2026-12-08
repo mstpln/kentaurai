@@ -1,4 +1,6 @@
-function performanceClient() {
+import { SUPPORTED_GAME_TYPES } from './game-types.js';
+
+function performanceClient(supportedGameTypes) {
   const cache = new Map();
   const inflight = new Map();
   function ttl(path) {
@@ -32,7 +34,23 @@ function performanceClient() {
   function warm(path){ if(!path||fresh(path)||inflight.has(path)) return; api(path).catch(()=>{}); }
   function listPath(page){
     if(page==='tracks') return '/tracks?limit=20&offset='+Number(state.trackOffsets||0);
-    if(page==='games') return state.gameTab==='overview'?'/games/summary':'/games?type='+String(state.gameTab||'v85').toUpperCase()+'&sort='+encodeURIComponent(state.gameSort||'latest')+'&limit=20&offset='+Number(state.gameOffsets?.[String(state.gameTab||'v85').toUpperCase()]||0);
+    if(page==='games') {
+      const tab=String(state.gameTab||'overview').toLowerCase();
+      if(tab==='overview') return '/games/summary';
+      if(tab==='upcoming'||tab==='statistics') {
+        const type=String((tab==='upcoming'?state.upcomingType:state.statsType)||'all').trim().toUpperCase();
+        if(type!=='ALL'&&!supportedGameTypes.includes(type)) return null;
+        return '/games/'+tab+(type==='ALL'?'':'?type='+encodeURIComponent(type));
+      }
+      const type=String(tab==='history'?(state.historyType||'all'):tab).trim().toUpperCase();
+      if(type!=='ALL'&&!supportedGameTypes.includes(type)) return null;
+      const q=new URLSearchParams();
+      if(type!=='ALL')q.set('type',type);
+      q.set('sort',state.gameSort||'latest');
+      q.set('limit','20');
+      q.set('offset',String(Number(tab==='history'?state.historyOffset||0:state.gameOffsets?.[type]||0)));
+      return '/games?'+q.toString();
+    }
     if(['trainers','horses','drivers'].includes(page)) return '/entities/'+page+'?limit='+PAGE_SIZE+'&offset='+Number(state.listOffsets?.[page]||0);
     return null;
   }
@@ -101,5 +119,5 @@ const performanceCss = `
 export function enhanceAppPerformanceHtml(html) {
   const text=String(html);
   if(text.includes('kentaurai-performance-v1-script')) return text;
-  return text.replace('</head>',performanceCss+'</head>').replace('</body>','<script id="kentaurai-performance-v1-script">('+performanceClient.toString()+')();</script></body>');
+  return text.replace('</head>',performanceCss+'</head>').replace('</body>','<script id="kentaurai-performance-v1-script">('+performanceClient.toString()+')('+JSON.stringify(SUPPORTED_GAME_TYPES)+');</script></body>');
 }

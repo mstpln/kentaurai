@@ -1,6 +1,7 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { resolve } from 'node:path';
+import { getGameTypeConfig, V75_RELAUNCH_DATE } from '../src/game-types.js';
 
 const RESET_ONLY = process.argv.includes('--reset-only');
 const SQL_PATH = resolve('.wrangler/preview-synthetic.sql');
@@ -183,10 +184,14 @@ if (!RESET_ONLY) {
   }
   const completedRounds = [];
   for (let i = 0; i < 4; i += 1) {
-    const day = dateAtOffset(-[200, 150, 100, 50][i]);
-    const round = { id:`demo_round_history_${i + 1}`, type:i % 2 === 0 ? 'V85' : 'V86', date:day, upcoming:false, legs:[] };
+    const type = ['V85', 'V86', 'V75', 'V86'][i];
+    const candidate = dateAtOffset(-[200, 150, 7, 50][i]);
+    const day = type === 'V85' ? [candidate, '2026-11-21'].sort()[0]
+      : type === 'V75' ? [candidate, V75_RELAUNCH_DATE].sort().at(-1) : candidate;
+    if (day >= today) continue;
+    const round = { id:`demo_round_history_${i + 1}`, type, date:day, upcoming:false, legs:[] };
     completedRounds.push(round);
-    for (let leg = 1; leg <= 8; leg += 1) {
+    for (let leg = 1; leg <= getGameTypeConfig(type).legCount; leg += 1) {
       const race = {
         id:`demo_race_${round.id}_leg_${leg}`, date:day,
         track:tracks[(i + leg - 1) % tracks.length], number:leg,
@@ -199,9 +204,9 @@ if (!RESET_ONLY) {
   const upcomingRounds = [];
   for (const [i, offset] of [2, 5].entries()) {
     const day = dateAtOffset(offset);
-    const round = { id:`demo_round_upcoming_${i + 1}`, type:i === 0 ? 'V85' : 'V86', date:day, upcoming:true, legs:[] };
+    const round = { id:`demo_round_upcoming_${i + 1}`, type:i === 0 ? 'V75' : 'V86', date:day, upcoming:true, legs:[] };
     upcomingRounds.push(round);
-    for (let leg = 1; leg <= 8; leg += 1) {
+    for (let leg = 1; leg <= getGameTypeConfig(round.type).legCount; leg += 1) {
       const race = {
         id:`demo_race_${round.id}_leg_${leg}`, date:day,
         track:tracks[(i + leg - 1) % tracks.length], number:leg,
@@ -220,7 +225,7 @@ if (!RESET_ONLY) {
       races.push({
         id:`demo_race_recent_${String(dayIndex + 1).padStart(2, '0')}_${raceOfDay + 1}`,
         date:day, track:tracks[(dayIndex * 2 + raceOfDay) % tracks.length],
-        number:raceOfDay + 1, type:'standalone', round:null, leg:null,
+        number:raceOfDay + 10, type:'standalone', round:null, leg:null,
         upcoming:false, index:races.length,
         firstPrizeSek:[120000,150000,180000,220000][(dayIndex + raceOfDay) % 4]
       });
@@ -509,6 +514,9 @@ if (!RESET_ONLY) {
 
   for (const round of [...completedRounds, ...upcomingRounds]) {
     const isUpcoming = round.upcoming;
+    const gameConfig = getGameTypeConfig(round.type);
+    const syntheticPayouts = Object.fromEntries(gameConfig.payoutTiers.map((tier, index) =>
+      [String(tier), { payoutSek: [420000, 5600, 280, 20][index] }]));
     const firstStart = stamp(round.date, 16);
     const sourceId = `demo_round_result_source_${round.id}`;
     if (!isUpcoming) insert('source_records', {
@@ -524,7 +532,7 @@ if (!RESET_ONLY) {
       primary_track_id:round.legs[0].track.id, scheduled_start_at:firstStart,
       bet_stop_at:stamp(round.date, 15), jackpot_sek:isUpcoming ? null : 15000000 + (round.date.charCodeAt(8) * 1000),
       turnover_sek:isUpcoming ? null : 82000000 + (round.date.charCodeAt(9) * 10000),
-      payout_json:isUpcoming ? null : JSON.stringify({ synthetic:true, eightCorrect:420000, sevenCorrect:5600, sixCorrect:280 }),
+      payout_json:isUpcoming ? null : JSON.stringify({ synthetic:true, ...syntheticPayouts }),
       status:isUpcoming ? 'scheduled' : 'settled'
     });
     round.legs.forEach((race, legIndex) => {
@@ -562,11 +570,11 @@ if (!RESET_ONLY) {
       game_round_id:round.id, game_type:round.type, source_record_id:sourceId,
       captured_at:stamp(round.date, 22), status:'synthetic_settled',
       turnover_raw:82000000, turnover_sek:82000000, system_count:1,
-      payouts_json:JSON.stringify({ synthetic:true, payouts:[420000,5600,280] }),
-      highest_payout_level:8, highest_payout_raw:420000, highest_payout_sek:420000
+      payouts_json:JSON.stringify({ synthetic:true, ...syntheticPayouts }),
+      highest_payout_level:gameConfig.legCount, highest_payout_raw:420000, highest_payout_sek:420000
     });
     const systemId = `demo_system_${round.id}`;
-    const linePrice = round.type === 'V85' ? 0.5 : 0.25;
+    const linePrice = gameConfig.linePriceSek;
     const spikeLegs = new Set([1, 4, 7]);
     const chosenByLeg = [];
     const selections = [];

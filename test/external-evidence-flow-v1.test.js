@@ -19,9 +19,9 @@ const HORSE_ID = 'evidence-horse';
 const TRAINER_ID = 'evidence-trainer';
 const ENTRY_ID = 'evidence-entry';
 
-function seed(env, db) {
+function seed(env, db, gameType='V85') {
   db.prepare("INSERT INTO tracks (id,canonical_name,country_code) VALUES ('evidence-track','Synthetic Track','SE')").run();
-  db.prepare("INSERT INTO game_rounds (id,game_type,round_date,scheduled_start_at,status) VALUES (?, 'V85','2099-09-20','2099-09-20T14:00:00Z','upcoming')").run(ROUND_ID);
+  db.prepare("INSERT INTO game_rounds (id,game_type,round_date,scheduled_start_at,status) VALUES (?, ?,'2099-09-20','2099-09-20T14:00:00Z','upcoming')").run(ROUND_ID,gameType);
   db.prepare("INSERT INTO races (id,track_id,race_date,race_number,distance_m,start_method,status) VALUES ('evidence-race','evidence-track','2099-09-20',1,2140,'auto','upcoming')").run();
   db.prepare("INSERT INTO game_legs (game_round_id,leg_number,race_id) VALUES (?,1,'evidence-race')").run(ROUND_ID);
   db.prepare("INSERT INTO horses (id,canonical_name) VALUES (?, 'Synthetic Horse')").run(HORSE_ID);
@@ -30,7 +30,7 @@ function seed(env, db) {
   db.prepare("INSERT INTO race_entries (id,race_id,horse_id,driver_id,trainer_id,start_number,actual_start_distance_m,scratched,data_quality) VALUES (?,'evidence-race',?,'evidence-driver',?,1,2140,0,'verified')").run(ENTRY_ID,HORSE_ID,TRAINER_ID);
   db.prepare("INSERT INTO source_records (id,source_type,fetched_at,quality_status) VALUES ('evidence-official-source','official_provider','2026-09-19T08:00:00Z','normalized_verified_subset')").run();
   db.prepare("INSERT INTO equipment (id,race_entry_id,shoes_front,shoes_rear,barefoot_front,barefoot_rear,sulky_type,verification_status,source_record_id) VALUES ('evidence-equipment',?,'barefoot','barefoot',1,1,'american','reported','evidence-official-source')").run(ENTRY_ID);
-  for (let leg = 2; leg <= 8; leg += 1) {
+  for (let leg = 2; leg <= (gameType==='V75'?7:8); leg += 1) {
     const raceId = 'evidence-race-' + leg;
     const horseId = 'evidence-horse-' + leg;
     const entryId = 'evidence-entry-' + leg;
@@ -40,6 +40,27 @@ function seed(env, db) {
     db.prepare("INSERT INTO race_entries (id,race_id,horse_id,start_number,actual_start_distance_m,scratched,data_quality) VALUES (?,?,?,1,2140,0,'verified')").run(entryId,raceId,horseId);
   }
 }
+
+test('V75 external horse statistics accept the V75 context and retain append-only idempotent imports', async()=>{
+  const {env,db}=createTestEnv();
+  seed(env,db,'V75');
+  const context=await buildExternalEvidenceContext(env,ROUND_ID);
+  assert.equal(context.entries.length,7);
+  assert.ok(context.entries[0].allowed_stat_contexts.some(row=>row.context_type==='v75'));
+  assert.ok(!context.entries[0].allowed_stat_contexts.some(row=>row.context_type==='v85'));
+  const value=payload('synthetic-v75-stats');
+  value.statistics[0].context_type='v75';
+  value.statistics[0].context_key='v75';
+  value.statistics[0].context_label='V75';
+  const first=await importExternalEvidence(env,value);
+  const retry=await importExternalEvidence(env,structuredClone(value));
+  assert.equal(retry.reused_raw_snapshot,true);
+  const rows=db.prepare("SELECT starts,wins,context_type FROM external_horse_stat_snapshots WHERE context_type='v75'").all();
+  assert.equal(rows.length,1);
+  assert.equal(rows[0].starts,25);
+  assert.equal(rows[0].wins,10);
+  assert.ok(first);
+});
 
 function payload(exportId = 'manual-export-1', exportedAt = '2099-09-20T11:00:00Z') {
   return {

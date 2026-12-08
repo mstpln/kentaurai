@@ -1,3 +1,5 @@
+import { firstLegStartSql, v75RoundCutoffSql } from './analysis-round-time.js';
+import { getGameLegCount, gameLegCountSql, isSupportedGameDate, V75_RELAUNCH_DATE, assertStandardSystemMode } from './game-types.js';
 import { stableId } from './ids.js';
 import { canonicalOptimizerPolicyForRound } from './analysis-optimizer-policy-config.js';
 import { loadExternalRankingsV3, loadMarketDeadlineV3, loadVerifiedMarketRowsV3 } from './analysis-market-pack-v3.js';
@@ -6,7 +8,7 @@ export const EXTERNAL_ANALYSIS_FLOW_VERSION = 'external-analysis-v1';
 export const MARKET_INPUT_CONTRACT = 'kentaurai-market-input-v1';
 export const REGISTRATION_CONTEXT_CONTRACT = 'kentaurai-system-import-context-v1';
 export const RECORDED_SYSTEM_CONTRACT = 'kentaurai-recorded-system-v1';
-export const EXTERNAL_ANALYSIS_PROMPT_VERSION = 'external-analysis-prompt-v3';
+export const EXTERNAL_ANALYSIS_PROMPT_VERSION = 'external-analysis-prompt-v4';
 export const EXTERNAL_ANALYSIS_RUN_CONTRACT = 'kentaurai-external-analysis-run-v1';
 
 const MAX_TEXT = 12000;
@@ -134,7 +136,8 @@ export async function listExternalAnalysisRounds(env, scope = 'analysis') {
   const mode = String(scope || 'analysis').trim().toLowerCase();
   if (!['analysis', 'registration'].includes(mode)) throw new Error('scope must be analysis or registration');
   const upcomingClause = mode === 'analysis'
-    ? "AND datetime(COALESCE(gr.bet_stop_at,gr.scheduled_start_at,(SELECT MIN(r2.scheduled_start_at) FROM game_legs gl2 JOIN races r2 ON r2.id=gl2.race_id WHERE gl2.game_round_id=gr.id))) >= CURRENT_TIMESTAMP"
+    ? `AND datetime(CASE WHEN gr.game_type='V75' THEN ${v75RoundCutoffSql()}
+        ELSE COALESCE(gr.bet_stop_at,gr.scheduled_start_at,${firstLegStartSql()}) END) >= CURRENT_TIMESTAMP`
     : '';
   const order = mode === 'analysis'
     ? "datetime(COALESCE(gr.bet_stop_at,gr.scheduled_start_at,gr.round_date)) ASC, gr.id ASC"
@@ -144,8 +147,10 @@ export async function listExternalAnalysisRounds(env, scope = 'analysis') {
     " (SELECT COUNT(*) FROM game_legs gl WHERE gl.game_round_id=gr.id) AS leg_count," +
     " (SELECT COUNT(*) FROM analysis_external_runs aer WHERE aer.game_round_id=gr.id) AS system_count" +
     " FROM game_rounds gr" +
-    " WHERE gr.game_type IN ('V85','V86')" +
-    " AND (SELECT COUNT(*) FROM game_legs gl WHERE gl.game_round_id=gr.id)=8 " +
+    " WHERE gr.game_type IN ('V75','V85','V86')" +
+    ` AND (gr.game_type<>'V75' OR gr.round_date>='${V75_RELAUNCH_DATE}')` +
+    (mode === 'analysis' ? " AND gr.game_type IN ('V75','V86')" : "") +
+    ` AND (SELECT COUNT(*) FROM game_legs gl WHERE gl.game_round_id=gr.id)=${gameLegCountSql()} ` +
     upcomingClause +
     " ORDER BY " + order +
     " LIMIT 100"
@@ -166,9 +171,12 @@ export async function loadRoundIdentity(env, roundId) {
   if (!env?.DB) throw new Error('DB is not configured');
   const id = requiredText(roundId, 'round_id', 200);
   const round = await env.DB.prepare(
-    "SELECT id,game_type,round_date,scheduled_start_at,bet_stop_at,status FROM game_rounds WHERE id=? AND game_type IN ('V85','V86') LIMIT 1"
+    "SELECT id,game_type,round_date,scheduled_start_at,bet_stop_at,status,(SELECT COUNT(*) FROM game_legs gl WHERE gl.game_round_id=game_rounds.id) AS leg_count FROM game_rounds WHERE id=? AND game_type IN ('V75','V85','V86') LIMIT 1"
   ).bind(id).first();
-  if (!round) throw new Error('V85/V86 round was not found');
+  if (!round) throw new Error('V75/V85/V86 round was not found');
+  const legCount = getGameLegCount(round.game_type);
+  if (!isSupportedGameDate(round.game_type, round.round_date)) throw new Error('unsupported game rule date');
+  if (Number(round.leg_count) !== legCount) throw new Error('round must contain exactly the required game legs');
 
   const { results } = await env.DB.prepare(
     "SELECT gl.leg_number,r.id AS race_id,r.distance_m,r.start_method," +
@@ -181,7 +189,7 @@ export async function loadRoundIdentity(env, roundId) {
     " ORDER BY gl.leg_number,CASE WHEN re.start_number IS NULL THEN 999 ELSE re.start_number END,re.id"
   ).bind(id).all();
 
-  const legs = Array.from({ length: 8 }, (_, index) => ({
+  const legs = Array.from({ length: legCount }, (_, index) => ({
     leg_number: index + 1,
     race_id: null,
     distance_m: null,
@@ -190,7 +198,7 @@ export async function loadRoundIdentity(env, roundId) {
   }));
   for (const row of results || []) {
     const leg = Number(row.leg_number);
-    if (!Number.isInteger(leg) || leg < 1 || leg > 8) continue;
+    if (!Number.isInteger(leg) || leg < 1 || leg > legCount) throw new Error('round has an invalid leg number');
     const target = legs[leg - 1];
     target.race_id = target.race_id || row.race_id;
     target.distance_m = row.distance_m == null ? null : Number(row.distance_m);
@@ -203,7 +211,7 @@ export async function loadRoundIdentity(env, roundId) {
       scratched: Number(row.scratched || 0) === 1
     });
   }
-  if (legs.some((leg) => !leg.race_id)) throw new Error('round must contain exactly eight populated legs');
+  if (legs.some((leg) => !leg.race_id)) throw new Error('round must contain exactly ' + legCount + ' populated legs');
   return {
     round: {
       id: round.id,
@@ -287,6 +295,7 @@ export async function buildMarketInput(env, roundId, asOf = null) {
 
 export async function buildRegistrationContext(env, roundId) {
   const identity = await loadRoundIdentity(env, roundId);
+  if (identity.round.game_type === 'V75') await loadMarketDeadlineV3(env, roundId);
   const policy = normalizePolicy(await canonicalOptimizerPolicyForRound(env, roundId));
   return {
     contract_version: REGISTRATION_CONTEXT_CONTRACT,
@@ -311,7 +320,7 @@ export function getExternalAnalysisStep1Prompt(provider = 'openai') {
   return [
     "# KentaurAI – Steg 1: Marknadsblind sportslig analys",
     "",
-    'Du är ' + label + ' och ska analysera den uppladdade KentaurAI-filen för den valda V85/V86-omgången.',
+    'Du är ' + label + ' och ska analysera den uppladdade KentaurAI-filen för den valda V75/V86-omgången (historisk V85 behåller sina åtta avdelningar).',
     "",
     "Målet med Steg 1 är att göra en självständig, marknadsblind sportslig bedömning av varje aktiv hästs faktiska vinstchans i dagens lopp.",
     "",
@@ -959,13 +968,13 @@ export function getExternalAnalysisStep1Prompt(provider = 'openai') {
     "",
     "# OUTPUT I CHATTEN",
     "",
-    "Analysera samtliga 8 avdelningar.",
+    "Analysera samtliga avdelningar i den uppladdade omgången: V75 har 7, V85/V86 har 8.",
     "",
     "Håll outputen koncentrerad. Tabellen är huvudprodukten.",
     "",
     "För varje avdelning:",
     "",
-    "## V85/V86-X",
+    "## V75/V85/V86-X",
     "",
     "### Bedömning",
     "",
@@ -1045,7 +1054,7 @@ export function getExternalAnalysisStep1Prompt(provider = 'openai') {
     "",
     "# OMGÅNGSSAMMANFATTNING",
     "",
-    "När alla 8 avdelningar är färdiga, avsluta kort med:",
+    "När alla avdelningar i den uppladdade omgången är färdiga (V75: 7; V85/V86: 8), avsluta kort med:",
     "- tydligaste sportsliga förstahästarna,",
     "- mest robusta vinnarkandidaterna,",
     "- mest scenario-beroende topphästarna,",
@@ -1106,7 +1115,7 @@ export function getRegistrationPrompt(provider = 'openai') {
   return [
     '# KentaurAI - skapa registreringsfil',
     '',
-    'Det färdiga V85/V86-systemet och analysen finns redan i denna konversation. Gör inte om analysen och bygg inte om systemet.',
+    'Det färdiga V75/V85/V86-systemet och analysen finns redan i denna konversation. Gör inte om analysen och bygg inte om systemet.',
     'Läs den uppladdade filen med contract_version "' + REGISTRATION_CONTEXT_CONTRACT + '". Den är enda auktoritativa källan för round_id, race_id, race_entry_id, startnummer och hästnamn.',
     '',
     'Skapa en enda giltig JSON-fil med contract_version "' + RECORDED_SYSTEM_CONTRACT + '". Ingen markdown och ingen text utanför JSON.',
@@ -1136,12 +1145,13 @@ export function getRegistrationPrompt(provider = 'openai') {
     'REGLER:',
     '- Kopiera step1.pack_id, step1.facts_fingerprint, step1.as_of och step1.generated_at exakt från Steg 1-filens manifest.',
     '- Kopiera step2.market_fingerprint, step2.as_of, step2.cutoff och step2.generated_at exakt från Steg 2-filen. Hitta inte på dessa värden.',
-    '- legs ska innehålla exakt 8 avdelningar och återge den senaste sportsliga bedömningen efter Steg 3. Om Steg 3 inte ändrade något är detta samma sannolikheter som Steg 1.',
+    '- legs ska innehålla exakt alla avdelningar i importkontexten (V75: 7; V85/V86: 8) och återge den senaste sportsliga bedömningen efter Steg 3. Om Steg 3 inte ändrade något är detta samma sannolikheter som Steg 1.',
     '- Marknaden i Steg 2 får aldrig i sig ändra win_probability. Endast ny sportslig fakta/statistik i Steg 3 får motivera en dagsjustering.',
     '- win_probability ska vara JSON-tal 0-1 och summera till 1 per avdelning.',
     '- raw_rank ska vara unik 1..N och ABCD ska vara A/B/C/D.',
     '- Matcha hästar med startnummer + namn mot importunderlaget och kopiera race_entry_id exakt. Ingen fuzzy gissning.',
-    '- systems måste innehålla minst ett main-system. Varje system ska täcka alla 8 avdelningar och ge exakt 3 singleton-avdelningar; KentaurAI räknar dessa som spikar.',
+    '- systems måste innehålla minst ett main-system. Varje system ska täcka exakt alla avdelningar i importkontexten (V75: 7; V85/V86: 8) och ge exakt 3 singleton-avdelningar; KentaurAI räknar dessa som spikar.',
+    '- Endast vanliga fullinsatssystem stöds. V7 (endast 7 rätt), reducerad insats och Boost stöds inte och ska inte registreras som ett vanligt system.',
     '- Registrera det faktiskt färdiga/spelade systemet även om dess beräknade kostnad ligger utanför KentaurAI:s normala målbudget; bygg inte om systemet för att passa målbudgeten.',
     '- Lägg INTE in row_count, budget_sek, cost_sek, line_price_sek, own_probability eller market_percent i systems/selections. KentaurAI räknar/hämtar dessa deterministiskt.',
     '- Om något inte kan mappas entydigt: skapa ingen partiell fil. Säg i chatten vad som blockerar.'
@@ -1171,7 +1181,7 @@ function activeLegsFromExportArtifact(artifact, identity) {
 
 function normalizePredictions(payloadLeg, expectedLeg, legIndex) {
   const legNumber = jsonInteger(payloadLeg?.leg_number, 'legs[' + legIndex + '].leg_number', { min: 1, max: 8 });
-  if (legNumber !== expectedLeg.leg_number) throw new Error('legs must be ordered 1-8');
+  if (legNumber !== expectedLeg.leg_number) throw new Error('legs must follow the ordered leg identities from the import context');
   const raceId = requiredText(payloadLeg.race_id, 'legs[' + legIndex + '].race_id', 200);
   if (raceId !== expectedLeg.race_id) throw new Error('race_id does not match the selected round in leg ' + legNumber);
   if (!Array.isArray(payloadLeg.predictions)) throw new Error('leg ' + legNumber + ' predictions must be an array');
@@ -1242,6 +1252,7 @@ function normalizeSystems(payloadSystems, expectedLegs, predictionMap, policy) {
   ]));
   const normalized = payloadSystems.map((system, systemIndex) => {
     if (!system || typeof system !== 'object' || Array.isArray(system)) throw new Error('systems[' + systemIndex + '] must be an object');
+    assertStandardSystemMode(system);
     for (const forbidden of ['row_count','rowCount','budget_sek','budgetSek','cost_sek','costSek','line_price_sek','linePriceSek']) {
       if (forbidden in system) throw new Error(forbidden + ' is calculated by KentaurAI and must not be supplied');
     }
@@ -1257,7 +1268,7 @@ function normalizeSystems(payloadSystems, expectedLegs, predictionMap, policy) {
       for (const forbidden of ['is_spike','isSpike','own_probability','ownProbability','market_percent','marketPercent']) {
         if (forbidden in selection) throw new Error(forbidden + ' is derived by KentaurAI and must not be supplied');
       }
-      const leg = jsonInteger(selection.leg_number, 'selection.leg_number', { min: 1, max: 8 });
+      const leg = jsonInteger(selection.leg_number, 'selection.leg_number', { min: 1, max: getGameLegCount(policy.game_type) });
       const entryId = requiredText(selection.race_entry_id, 'selection.race_entry_id', 200);
       if (!allowedByLeg.get(leg)?.has(entryId)) throw new Error('system selection ' + entryId + ' was not active in the audited Step 2 export for leg ' + leg);
       if (!predictionMap.has(entryId)) throw new Error('system selection ' + entryId + ' has no current sports prediction');
@@ -1274,9 +1285,9 @@ function normalizeSystems(payloadSystems, expectedLegs, predictionMap, policy) {
       return item;
     });
 
-    if (byLeg.size !== 8) throw new Error('every system must select at least one horse in all eight legs');
+    if (byLeg.size !== expectedLegs.length) throw new Error('every system must select at least one horse in all ' + expectedLegs.length + ' required legs');
     const singletonLegs = [...byLeg.values()].filter((items) => items.length === 1).length;
-    if (singletonLegs !== 3) throw new Error('every V85/V86 system must contain exactly three one-horse spike legs');
+    if (singletonLegs !== 3) throw new Error('every V75/V85/V86 system must contain exactly three one-horse spike legs');
     const rowCount = [...byLeg.values()].reduce((rows, items) => rows * items.length, 1);
     if (!Number.isSafeInteger(rowCount) || rowCount < 1) throw new Error('system row count is not a safe positive integer');
     const costSek = Math.round(rowCount * policy.line_price_sek * 100) / 100;
@@ -1447,7 +1458,7 @@ export async function importRecordedSystem(env, payload, options = {}) {
     throw new Error('step1.as_of must not be after the authoritative round deadline');
   }
   const provenance = await verifyExternalProvenance(env, roundId, step1, step2);
-  if (!Array.isArray(payload.legs) || payload.legs.length !== 8) throw new Error('legs must contain exactly eight legs');
+  if (!Array.isArray(payload.legs) || payload.legs.length !== identity.legs.length) throw new Error('legs must contain exactly ' + identity.legs.length + ' legs');
   const predictionLegs = activeLegsFromExportArtifact(provenance.step1Artifact, identity);
   const systemLegs = activeLegsFromExportArtifact(provenance.step2Artifact, identity);
   const legs = payload.legs.map((leg, index) => normalizePredictions(leg, predictionLegs[index], index));

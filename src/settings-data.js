@@ -1,3 +1,5 @@
+import { gameLegCountSql } from './game-types.js';
+import { firstLegStartSql, v75RoundCutoffSql } from './analysis-round-time.js';
 import {
   ANALYSIS_SUBMISSION_VERSION
 } from './analysis-exchange.js';
@@ -94,7 +96,7 @@ export async function getSettingsStatus(env) {
     env.DB.prepare('SELECT COUNT(*) AS n FROM trainers').first(),
     env.DB.prepare('SELECT COUNT(*) AS n FROM horses').first(),
     env.DB.prepare('SELECT COUNT(*) AS n FROM drivers').first(),
-    env.DB.prepare("SELECT COUNT(*) AS n FROM game_rounds WHERE game_type IN ('V85','V86')").first(),
+    env.DB.prepare("SELECT COUNT(*) AS n FROM game_rounds WHERE game_type IN ('V75','V85','V86')").first(),
     env.DB.prepare(`
       SELECT id, source_type, started_at, finished_at, status,
              inserted_count, updated_count, skipped_count, error_count, error_json
@@ -139,11 +141,12 @@ async function providerPreMarketRounds(env, provider) {
     FROM model_versions mv
     JOIN ai_race_analyses ara ON ara.model_version_id = mv.id
     JOIN game_legs gl ON gl.race_id = ara.race_id
+    JOIN game_rounds gr ON gr.id=gl.game_round_id
     WHERE mv.feature_version = 'analysis-exchange-v1'
       AND mv.ai_provider = ?
       AND ara.market_blind = 1
     GROUP BY mv.id, gl.game_round_id
-    HAVING COUNT(DISTINCT ara.race_id) = 8
+    HAVING COUNT(DISTINCT ara.race_id) = ${gameLegCountSql()}
   `).bind(provider).all();
   return new Set(results.map((row) => row.game_round_id));
 }
@@ -151,19 +154,15 @@ async function providerPreMarketRounds(env, provider) {
 async function buildExportPolicy(env, provider, exportedAt) {
   const preMarketRounds = await providerPreMarketRounds(env, provider);
   const { results: openRounds } = await env.DB.prepare(`
-    SELECT gr.id
+    SELECT gr.id,CASE WHEN gr.game_type='V75' AND ${v75RoundCutoffSql()} IS NULL THEN 1 ELSE 0 END AS cutoff_unknown
     FROM game_rounds gr
-    WHERE gr.game_type IN ('V85','V86')
-      AND datetime(COALESCE(
-        gr.bet_stop_at,
-        gr.scheduled_start_at,
-        (SELECT MIN(r.scheduled_start_at)
-         FROM game_legs gl
-         JOIN races r ON r.id = gl.race_id
-         WHERE gl.game_round_id = gr.id)
-      )) > datetime(?)
-  `).bind(exportedAt).all();
-  const guardedRoundIds = new Set(openRounds.map((row) => row.id).filter((id) => !preMarketRounds.has(id)));
+    WHERE gr.game_type IN ('V75','V85','V86')
+      AND CASE WHEN gr.game_type='V75'
+        THEN COALESCE(datetime(${v75RoundCutoffSql()}) > datetime(?),1)
+        ELSE datetime(COALESCE(gr.bet_stop_at,gr.scheduled_start_at,${firstLegStartSql()})) > datetime(?)
+      END
+  `).bind(exportedAt,exportedAt).all();
+  const guardedRoundIds = new Set(openRounds.filter((row) => row.cutoff_unknown || !preMarketRounds.has(row.id)).map((row) => row.id));
   const guardedRaceIds = new Set();
   const guardedEntryIds = new Set();
   const guardedAnalysisIds = new Set();
@@ -335,7 +334,8 @@ export async function createFullDataExportResponse(env, providerValue) {
         'Return one pre_market JSON file using the template below and import it into KentaurAI.',
         'Export all data again for the same provider. The file will then include the market context for that stored parent.',
         'Return one final JSON file with value/recommendations/systems. Do not include legs in a final submission; KentaurAI preserves the stored market-blind strength assessment.',
-        'Every V85/V86 system must cover all eight legs and contain exactly three one-horse spike legs.'
+        'Every legacy V85/V86 system must cover all eight legs and contain exactly three one-horse spike legs.',
+        'V75 uses the external Step 1-6 workflow and its separate recorded-system contract.'
       ],
       output_contract: ANALYSIS_SUBMISSION_VERSION,
       recommended_output_filename: analysisFileName(provider, exportedAt),

@@ -4,17 +4,20 @@ import { normalizeCapturedXlabsRace } from './xlabs-telemetry.js';
 import { ensureXlabsIntervalsForSource } from './xlabs-interval-repair.js';
 import { normalizeCapturedXlabsPositionReconstruction } from '../xlabs-position-reconstruction-v1.js';
 import { XLABS_SOURCE_GAP_QUALITY, markXlabsSourceGap, xlabsTelemetrySourceGap } from './xlabs-source-gap.js';
-import { v85V86GameIdsFromCalendar } from './official-live-scheduled.js';
+import { activeGameIdsFromCalendar } from './official-live-scheduled.js';
 import { captureXlabsDate, validateXlabsDate } from '../provider/xlabs.js';
 import { captureReferencedXlabsScript, XLABS_SCRIPT_SELECTOR_VERSION } from '../provider/xlabs-script.js';
 import { inspectCapturedXlabs } from '../routes/xlabs-inspection.js';
 import { captureXlabsRaceJson } from '../provider/xlabs-race.js';
 import { sourceFailureRetryDelayMs } from '../provider/source-error.js';
+import { getGameLegCount, gameLegCountSql, isSupportedGameDate, V75_RELAUNCH_DATE } from '../game-types.js';
 
 const BACKFILL_VERSION = 'xlabs-race-v1';
 const MAX_RANGE_DAYS = 1096;
 const NORMALIZED_QUALITY = 'normalized_verified_subset';
 const HISTORICAL_SCOPE = 'historical_all';
+// Persisted scope and stable job IDs predate V75. Keep them unchanged so
+// existing checkpoints, including zero-race days, can be resumed in place.
 const DAILY_SCOPE = 'daily_v85_v86';
 const HISTORICAL_RETRY_DELAY_MS = 60_000;
 const DAILY_RETRY_DELAY_MS = 15 * 60_000;
@@ -65,9 +68,10 @@ async function startScopedXlabsBackfill(env, scope, startDate, endDate, { resume
       UPDATE xlabs_backfill_jobs
       SET status = CASE WHEN next_date >= start_date THEN 'running' ELSE status END,
           consecutive_errors = 0, last_error = NULL, retry_after = NULL,
+          lease_token = NULL, lease_until = NULL,
           updated_at = CURRENT_TIMESTAMP
-      WHERE id = ? AND status = 'failed'
-    `).bind(id).run();
+      WHERE id = ? AND status = 'failed' AND (lease_until IS NULL OR lease_until < ?)
+    `).bind(id, new Date().toISOString()).run();
   }
   return getXlabsBackfill(env, id);
 }
@@ -76,9 +80,9 @@ export async function startXlabsBackfill(env, startDate, endDate, options = {}) 
   return startScopedXlabsBackfill(env, HISTORICAL_SCOPE, startDate, endDate, options);
 }
 
-export async function ensureXlabsDailyDateJob(env, date) {
+export async function ensureXlabsDailyDateJob(env, date, options = {}) {
   const normalized = validateXlabsDate(date);
-  let job = await startScopedXlabsBackfill(env, DAILY_SCOPE, normalized, normalized);
+  let job = await startScopedXlabsBackfill(env, DAILY_SCOPE, normalized, normalized, options);
   const eligibleRaceCount = (await dailyGameRacesForDate(env, normalized)).length;
   const shouldRestart = job.status === 'failed'
     || (job.status === 'completed' && eligibleRaceCount > Number(job.processed_races || 0));
@@ -88,8 +92,8 @@ export async function ensureXlabsDailyDateJob(env, date) {
       SET next_date=?,next_race_index=0,status='running',
           consecutive_errors=0,last_error=NULL,retry_after=NULL,
           lease_token=NULL,lease_until=NULL,updated_at=CURRENT_TIMESTAMP
-      WHERE id=?
-    `).bind(normalized,job.id).run();
+      WHERE id=? AND status=? AND (lease_until IS NULL OR lease_until < ?)
+    `).bind(normalized,job.id,job.status,new Date().toISOString()).run();
     job = await getXlabsBackfill(env, job.id);
   }
   return job;
@@ -112,7 +116,36 @@ export async function ensureRecentDailyXlabsJobs(env, scheduledTime = Date.now()
   for (let offset = 1; offset <= days; offset += 1) {
     jobs.push(await ensureXlabsDailyDateJob(env, addDays(today, -offset)));
   }
-  return { lookbackDays: days, jobs };
+  // Continue at most one already-established daily job beyond the discovery
+  // window. This must not activate arbitrary historical or empty old dates.
+  const { results: continuationJobs } = await env.DB.prepare(`
+    SELECT j.* FROM xlabs_backfill_jobs j
+    WHERE j.scope=? AND j.status='running'
+      AND j.start_date=j.end_date AND j.next_date=j.start_date
+      AND j.next_date<?
+      AND (j.retry_after IS NULL OR j.retry_after<=?)
+      AND (j.lease_until IS NULL OR j.lease_until<?)
+      AND (
+        j.processed_races>0 OR EXISTS (
+          SELECT 1 FROM game_rounds gr
+          WHERE gr.round_date=j.next_date AND gr.game_type IN ('V75','V86')
+            AND (gr.game_type<>'V75' OR gr.round_date>=?)
+            AND (SELECT COUNT(*) FROM game_legs gl WHERE gl.game_round_id=gr.id)=${gameLegCountSql()}
+            AND EXISTS (
+              SELECT 1 FROM source_records sr INDEXED BY idx_source_records_unique_external
+              WHERE sr.source_type='official_provider' AND sr.external_id='game:' || gr.id
+                AND sr.quality_status='normalized_verified_subset' AND sr.raw_object_key IS NOT NULL
+            )
+        )
+      )
+    ORDER BY julianday(COALESCE(j.last_run_at,j.created_at)),j.next_date DESC,j.id
+    LIMIT 1
+  `).bind(DAILY_SCOPE, addDays(today, -days), instant.toISOString(), instant.toISOString(), V75_RELAUNCH_DATE).all();
+  return {
+    lookbackDays: days,
+    jobs,
+    continuationJobs: (continuationJobs || []).map(({ lease_token: _token, ...job }) => job)
+  };
 }
 
 async function acquireLease(env, job) {
@@ -144,7 +177,7 @@ function dailyPrerequisiteExpired(job, now = Date.now()) {
   const instant = new Date(now);
   if (Number.isNaN(instant.getTime())) throw new Error('current time is invalid');
   // Keep the official prerequisite open while the date remains in the
-  // automatic three-day V85/V86 window. Expire on its final lookback day
+  // automatic three-day active-game window. Expire on its final lookback day
   // rather than silently closing it on day two.
   const finalLookbackDate = addDays(instant.toISOString().slice(0, 10),
     -(DAILY_PREREQUISITE_LOOKBACK_DAYS - 1));
@@ -224,7 +257,13 @@ async function dailyGameRacesForDate(env, date) {
     JOIN track_external_ids tx ON tx.track_id = r.track_id
     WHERE gr.round_date = ?
       AND r.race_date = ?
-      AND gr.game_type IN ('V85', 'V86')
+      AND gr.game_type IN ('V75', 'V85', 'V86')
+      AND (gr.game_type <> 'V75' OR gr.round_date >= ?)
+      AND (
+        gr.game_type IN ('V75', 'V86')
+        OR EXISTS (SELECT 1 FROM systems s WHERE s.game_round_id=gr.id)
+        OR EXISTS (SELECT 1 FROM travdata_manual_systems tm WHERE tm.game_round_id=gr.id AND tm.deleted_at IS NULL)
+      )
       AND tx.source_type = 'official'
       AND r.race_number IS NOT NULL
       AND EXISTS (SELECT 1 FROM race_entries re WHERE re.race_id = r.id)
@@ -237,9 +276,10 @@ async function dailyGameRacesForDate(env, date) {
             AND sr.raw_object_key IS NOT NULL
         )
         OR EXISTS (SELECT 1 FROM systems s WHERE s.game_round_id=gr.id)
+        OR EXISTS (SELECT 1 FROM travdata_manual_systems tm WHERE tm.game_round_id=gr.id AND tm.deleted_at IS NULL)
       )
     ORDER BY CAST(tx.external_id AS INTEGER), r.race_number, r.id
-  `).bind(date, date).all();
+  `).bind(date, date, V75_RELAUNCH_DATE).all();
   return validRaceRows(results);
 }
 
@@ -282,7 +322,7 @@ async function readJsonSource(env, source, label) {
 async function storedSettledRoundReadiness(env, date, roundId = null) {
   const filter=roundId?'AND gr.id=?':'';
   const statement=env.DB.prepare(`
-    SELECT gr.id,
+    SELECT gr.id, gr.game_type,
       (SELECT COUNT(*) FROM game_legs gl WHERE gl.game_round_id=gr.id) leg_count,
       (SELECT COUNT(*) FROM game_legs gl
        WHERE gl.game_round_id=gr.id
@@ -290,41 +330,47 @@ async function storedSettledRoundReadiness(env, date, roundId = null) {
               JOIN race_results rr ON rr.race_entry_id=re.id AND rr.placing=1
               WHERE re.race_id=gl.race_id)=1) settled_legs
     FROM game_rounds gr
-    WHERE gr.round_date=? AND gr.game_type IN ('V85','V86')
-      AND EXISTS (SELECT 1 FROM systems s WHERE s.game_round_id=gr.id)
+    WHERE gr.round_date=? AND gr.game_type IN ('V75','V85','V86')
+      AND (gr.game_type <> 'V75' OR gr.round_date >= ?)
+      AND (
+        EXISTS (SELECT 1 FROM systems s WHERE s.game_round_id=gr.id)
+        OR EXISTS (SELECT 1 FROM travdata_manual_systems tm WHERE tm.game_round_id=gr.id AND tm.deleted_at IS NULL)
+      )
       ${filter}
     ORDER BY gr.id
   `);
-  const { results } = roundId ? await statement.bind(date,roundId).all() : await statement.bind(date).all();
+  const { results } = roundId ? await statement.bind(date,V75_RELAUNCH_DATE,roundId).all() : await statement.bind(date,V75_RELAUNCH_DATE).all();
   if (!(results || []).length) return null;
-  const ready=(results || []).every(row=>Number(row.leg_count)===8 && Number(row.settled_legs)===8);
+  const isReady = row => Number(row.leg_count) === getGameLegCount(row.game_type) && Number(row.settled_legs) === getGameLegCount(row.game_type);
+  const ready=(results || []).every(isReady);
   return {
     ready,
     reason:ready?null:'saved_round_settlement_pending',
     gameCount:(results || []).length,
-    pendingGameCount:ready?0:(results || []).filter(row=>Number(row.leg_count)!==8 || Number(row.settled_legs)!==8).length
+    pendingGameCount:ready?0:(results || []).filter(row=>!isReady(row)).length,
+    gameIds:results.map(row=>row.id),
+    pendingGameIds:results.filter(row=>!isReady(row)).map(row=>row.id)
   };
 }
 
 async function dailyOfficialReadiness(env, date) {
   const stored=await storedSettledRoundReadiness(env,date);
-  if (stored) return stored;
-
   const calendar = await latestSourceByTime(env, 'official_provider', `calendar:${date}`);
   if (!calendar) {
-    return { ready:false,reason:'calendar_missing',gameCount:null,pendingGameCount:null };
+    return stored || { ready:false,reason:'calendar_missing',gameCount:null,pendingGameCount:null };
   }
   const payload = await readJsonSource(env, calendar, 'official calendar');
-  const gameIds = v85V86GameIdsFromCalendar(payload, date);
-  if (gameIds.length === 0) return { ready:true,gameCount:0,pendingGameCount:0 };
+  const gameIds = activeGameIdsFromCalendar(payload, date);
+  if (gameIds.length === 0) return stored || { ready:true,gameCount:0,pendingGameCount:0 };
 
-  let pendingGameCount = 0;
+  const pendingGameIds = new Set(stored?.pendingGameIds || []);
+  const knownGameIds = new Set([...(stored?.gameIds || []), ...gameIds]);
   for (const gameId of gameIds) {
     const source = await latestSourceByTime(env, 'official_provider', `game:${gameId}`);
     if (!source || source.quality_status !== NORMALIZED_QUALITY) {
       const settled = await storedSettledRoundReadiness(env,date,gameId);
       if (settled?.ready) continue;
-      pendingGameCount += 1;
+      pendingGameIds.add(gameId);
       continue;
     }
     const round = await env.DB.prepare(`
@@ -334,14 +380,19 @@ async function dailyOfficialReadiness(env, date) {
       WHERE gr.id = ?
       LIMIT 1
     `).bind(gameId).first();
-    if (!round || !['V85', 'V86'].includes(round.game_type) || round.round_date !== date || Number(round.leg_count) !== 8) {
-      throw new Error('normalized official V85/V86 round is missing its verified eight-leg structure');
+    if (!round || !isSupportedGameDate(round.game_type, date) || round.round_date !== date || Number(round.leg_count) !== getGameLegCount(round.game_type)) {
+      throw new Error('normalized official round is missing its verified game-specific leg structure');
     }
+    // A verified active start list already supplies the identities needed by
+    // X-Labs. Saved-round settlement is a fallback when that source is absent.
+    pendingGameIds.delete(gameId);
   }
+  const pendingGameCount = pendingGameIds.size;
+  const savedRoundPending = (stored?.pendingGameIds || []).some(gameId => pendingGameIds.has(gameId));
   return {
     ready: pendingGameCount === 0,
-    reason: pendingGameCount ? 'game_normalization_pending' : null,
-    gameCount: gameIds.length,
+    reason: pendingGameCount ? (savedRoundPending ? 'saved_round_settlement_pending' : 'game_normalization_pending') : null,
+    gameCount: knownGameIds.size,
     pendingGameCount
   };
 }
@@ -504,7 +555,7 @@ export async function runXlabsBackfillStep(env, jobId = null, options = {}) {
     if (job.scope === DAILY_SCOPE) {
       dailyReadiness = await dailyOfficialReadiness(env, job.next_date);
       if (!dailyReadiness.ready) {
-        if (dailyPrerequisiteExpired(job, options.now ?? Date.now())) {
+        if (options.allowPrerequisiteExpiry !== false && dailyPrerequisiteExpired(job, options.now ?? Date.now())) {
           await completeExpiredDailyPrerequisite(env, job, leaseToken);
           await finishImportRun(env, run.id, counts);
           return {
@@ -550,7 +601,7 @@ export async function runXlabsBackfillStep(env, jobId = null, options = {}) {
 
     const races = await racesForJobDate(env, job);
     if (job.scope === DAILY_SCOPE && dailyReadiness?.gameCount > 0 && races.length === 0) {
-      throw new Error('normalized official V85/V86 rounds have no eligible linked race entries');
+      throw new Error('normalized official rounds have no eligible linked race entries');
     }
     if (races.length === 0 || job.next_race_index >= races.length) {
       const completed = await advanceDate(env, job, leaseToken);

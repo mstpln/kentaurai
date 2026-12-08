@@ -4,7 +4,20 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+export function assertDevelopmentQaOrigin(origin, localOrigin = process.env.KENTAURAI_QA_LOCAL_ORIGIN) {
+  const url = new URL(origin);
+  const plainOrigin = !url.username && !url.password && url.origin === origin;
+  const replit = url.protocol === 'https:' && url.hostname.endsWith('.replit.dev');
+  const loopback = ['http:', 'https:'].includes(url.protocol) &&
+    ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname) && localOrigin === origin;
+  if (!plainOrigin || (!replit && !loopback)) {
+    throw new Error('Browser QA requires the Replit preview or an explicitly configured loopback origin');
+  }
+  return url;
+}
+
 export async function openBrowser(origin) {
+  assertDevelopmentQaOrigin(origin);
   const profile = await mkdtemp(join(tmpdir(), 'kentaurai-ui-'));
   const child = spawn(process.env.CHROMIUM_BIN || '/repl/tools/bin/chromium', [
     '--headless', '--no-sandbox', '--disable-dev-shm-usage',
@@ -172,10 +185,7 @@ export async function openBrowser(origin) {
 }
 
 export async function authenticateBrowser(browser, origin) {
-  const url = new URL(origin);
-  if (url.protocol !== 'https:' || !url.hostname.endsWith('.replit.dev')) {
-    throw new Error('Development authentication is restricted to the Replit preview');
-  }
+  const url = assertDevelopmentQaOrigin(origin);
   if (!process.env.APP_PASSWORD) throw new Error('Development APP_PASSWORD is unavailable');
   // Resolve the existing development secret at runtime; never print or persist it.
   const response = await fetch(origin + '/app/login', {
@@ -189,7 +199,7 @@ export async function authenticateBrowser(browser, origin) {
   const delimiter = pair.indexOf('=');
   const result = await browser.command('Network.setCookie', {
     name: pair.slice(0, delimiter), value: pair.slice(delimiter + 1),
-    url: origin + '/app/', path: '/app', secure: true, httpOnly: true
+    url: origin + '/app/', path: '/app', secure: url.protocol === 'https:', httpOnly: true
   });
   if (!result.success) throw new Error('Browser could not establish development session');
 }

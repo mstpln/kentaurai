@@ -1,9 +1,11 @@
+import { getGameLegCount, getGameTypeConfig, gameLegCountSql, V75_RELAUNCH_DATE } from './game-types.js';
 import { stableId } from './ids.js';
 import { normalizeCapturedOfficialRace, officialRaceHasFinalResults } from './import/official-historical-race.js';
 import { repairCapturedOfficialClosingMarket } from './import/official-live.js';
 import { ensureXlabsDailyDateJob } from './import/xlabs-backfill.js';
 import { captureGame, captureRace } from './provider/official.js';
-import { getFinalGameResult, persistFinalGameResult } from './game-final-result-v1.js';
+import { getFinalGameResult, hasCompleteFinalGamePayouts, parseFinalGameResultPayload, persistFinalGameResult } from './game-final-result-v1.js';
+import { swedenDateKey } from './statistics/core.js';
 import { sourceFailureRetryDelayMs } from './provider/source-error.js';
 
 export const POST_RACE_SETTLEMENT_VERSION = 'post-race-settlement-v1';
@@ -22,8 +24,14 @@ function addMs(iso, ms) {
   return new Date(Date.parse(iso) + ms).toISOString();
 }
 
-async function eligibleRounds(env, nowIso) {
-  const today = nowIso.slice(0, 10);
+async function eligibleRounds(env, nowIso, roundId = null) {
+  const today = swedenDateKey(new Date(nowIso));
+  const recentFrom = new Date(Date.parse(today + 'T12:00:00Z') - 3 * 24 * 60 * 60_000).toISOString().slice(0,10);
+  const incompleteV75Payouts = getGameTypeConfig('V75').payoutTiers.map(level => `NOT (
+    COALESCE(json_type(gfr.payouts_json,'$.${level}.jackpot')='true',0)
+    OR (COALESCE(json_type(gfr.payouts_json,'$.${level}.payoutSek') IN ('integer','real'),0)
+        AND json_extract(gfr.payouts_json,'$.${level}.payoutSek')>=0)
+  )`).join(' OR ');
   const { results } = await env.DB.prepare(`
     SELECT gr.id,gr.round_date,
       COALESCE(
@@ -34,15 +42,29 @@ async function eligibleRounds(env, nowIso) {
         gr.bet_stop_at
       ) AS last_known_start
     FROM game_rounds gr
-    WHERE gr.game_type IN ('V85','V86')
+    WHERE gr.game_type IN ('V75','V85','V86')
+      AND (gr.game_type<>'V75' OR gr.round_date>='${V75_RELAUNCH_DATE}')
+      AND (? IS NULL OR gr.id=?)
       AND (
-        EXISTS (SELECT 1 FROM systems s WHERE s.game_round_id=gr.id)
+        gr.id=?
+        OR (gr.game_type IN ('V75','V86') AND gr.round_date>=?
+          AND EXISTS (
+            SELECT 1 FROM source_records sr INDEXED BY idx_source_records_unique_external
+            WHERE sr.source_type='official_provider' AND sr.external_id='game:' || gr.id
+              AND sr.quality_status='normalized_verified_subset'
+              AND EXISTS (
+                SELECT 1 FROM normalized_observations no
+                WHERE no.entity_type='game_round' AND no.entity_id=gr.id
+                  AND no.source_record_id=sr.id AND no.quality_status='normalized_verified_subset'
+              )
+          ))
+        OR EXISTS (SELECT 1 FROM systems s WHERE s.game_round_id=gr.id)
         OR EXISTS (
           SELECT 1 FROM travdata_manual_systems tm
           WHERE tm.game_round_id=gr.id AND tm.deleted_at IS NULL
         )
       )
-      AND (SELECT COUNT(*) FROM game_legs gl WHERE gl.game_round_id=gr.id)=8
+      AND (SELECT COUNT(*) FROM game_legs gl WHERE gl.game_round_id=gr.id)=${gameLegCountSql()}
       AND (
         (
           SELECT COUNT(*)
@@ -52,8 +74,15 @@ async function eligibleRounds(env, nowIso) {
                  FROM race_entries re
                  JOIN race_results rr ON rr.race_entry_id=re.id AND rr.placing=1
                  WHERE re.race_id=gl.race_id)=1
-        )<8
+            AND NOT EXISTS (SELECT 1 FROM race_entries active_entry
+              WHERE active_entry.race_id=gl.race_id AND COALESCE(active_entry.scratched,0)=0
+                AND NOT EXISTS (SELECT 1 FROM race_results active_result WHERE active_result.race_entry_id=active_entry.id))
+        )<${gameLegCountSql()}
         OR NOT EXISTS (SELECT 1 FROM game_round_final_results gfr WHERE gfr.game_round_id=gr.id)
+        OR (gr.game_type='V75' AND EXISTS (
+          SELECT 1 FROM game_round_final_results gfr WHERE gfr.game_round_id=gr.id
+            AND CASE WHEN json_valid(gfr.payouts_json) THEN (${incompleteV75Payouts}) ELSE 1 END
+        ))
       )
       AND (
         gr.round_date<?
@@ -76,14 +105,14 @@ async function eligibleRounds(env, nowIso) {
         )
       )
     ORDER BY gr.round_date ASC,gr.id ASC
-  `).bind(today,today,nowIso).all();
+  `).bind(roundId,roundId,roundId,recentFrom,today,today,nowIso).all();
   return results || [];
 }
 
-export async function ensurePostRaceSettlementJobs(env, scheduledTime = Date.now()) {
+export async function ensurePostRaceSettlementJobs(env, scheduledTime = Date.now(), { roundId = null } = {}) {
   if (!env.DB) throw new Error('DB is not configured');
   const nowIso = exactIso(scheduledTime);
-  const rounds = await eligibleRounds(env, nowIso);
+  const rounds = await eligibleRounds(env, nowIso, roundId);
   let created = 0;
   for (const round of rounds) {
     const id = stableId('post-race-settlement', POST_RACE_SETTLEMENT_VERSION, round.id);
@@ -97,7 +126,6 @@ export async function ensurePostRaceSettlementJobs(env, scheduledTime = Date.now
       UPDATE post_race_settlement_jobs
       SET status='pending',next_check_at=?,completed_at=NULL,updated_at=CURRENT_TIMESTAMP
       WHERE game_round_id=? AND status='completed'
-        AND NOT EXISTS (SELECT 1 FROM game_round_final_results gfr WHERE gfr.game_round_id=post_race_settlement_jobs.game_round_id)
     `).bind(nowIso,round.id).run();
   }
   return { version:POST_RACE_SETTLEMENT_VERSION, eligible:rounds.length, created };
@@ -105,24 +133,36 @@ export async function ensurePostRaceSettlementJobs(env, scheduledTime = Date.now
 
 async function roundState(env, roundId) {
   const { results } = await env.DB.prepare(`
-    SELECT gl.leg_number,gl.race_id,r.race_date,r.scheduled_start_at,
+    SELECT gl.leg_number,gl.race_id,r.race_date,r.scheduled_start_at,gr.game_type,
       (SELECT COUNT(*)
        FROM race_entries re
        JOIN race_results rr ON rr.race_entry_id=re.id AND rr.placing=1
-       WHERE re.race_id=gl.race_id) AS winner_count
+       WHERE re.race_id=gl.race_id) AS winner_count,
+      (SELECT COUNT(*) FROM race_entries active_entry
+       WHERE active_entry.race_id=gl.race_id AND COALESCE(active_entry.scratched,0)=0
+         AND NOT EXISTS (SELECT 1 FROM race_results active_result WHERE active_result.race_entry_id=active_entry.id)) AS missing_result_count
     FROM game_legs gl
+    JOIN game_rounds gr ON gr.id=gl.game_round_id
     JOIN races r ON r.id=gl.race_id
     WHERE gl.game_round_id=?
     ORDER BY gl.leg_number
   `).bind(roundId).all();
-  if ((results || []).length !== 8) throw new Error(`round ${roundId} does not have exactly eight legs`);
+  const expectedLegs = getGameLegCount(results?.[0]?.game_type);
+  if (!expectedLegs || results.length !== expectedLegs || results.some((row, index) => Number(row.leg_number) !== index + 1)) {
+    throw new Error(`round ${roundId} does not have exactly ${expectedLegs || 'the required'} ordered legs`);
+  }
   return results.map(row=>({
     legNumber:Number(row.leg_number),
     raceId:row.race_id,
     raceDate:row.race_date,
     scheduledStartAt:row.scheduled_start_at || null,
-    winnerCount:Number(row.winner_count || 0)
+    winnerCount:Number(row.winner_count || 0),
+    missingResultCount:Number(row.missing_result_count || 0)
   }));
+}
+
+function legComplete(leg) {
+  return leg.winnerCount===1 && leg.missingResultCount===0;
 }
 
 async function selectJob(env, roundId, nowIso) {
@@ -132,6 +172,7 @@ async function selectJob(env, roundId, nowIso) {
     FROM post_race_settlement_jobs j
     JOIN game_rounds gr ON gr.id=j.game_round_id
     WHERE j.status IN ('pending','waiting')
+      AND (gr.game_type<>'V75' OR gr.round_date>='${V75_RELAUNCH_DATE}')
       AND (j.next_check_at IS NULL OR j.next_check_at<=?)
       AND (j.lease_until IS NULL OR j.lease_until<?)
       ${filter}
@@ -184,15 +225,15 @@ async function markManualReview(env, job, token, settledLegs, message) {
   if (Number(result.meta?.changes ?? 0)!==1) throw new Error('post-race settlement lease was lost while marking manual review');
 }
 
-async function markCompleted(env, job, token, roundDate, nowIso) {
+async function markCompleted(env, job, token, roundDate, nowIso, legCount) {
   const xlabsJob = await ensureXlabsDailyDateJob(env, roundDate);
   const result = await env.DB.prepare(`
     UPDATE post_race_settlement_jobs
-    SET status='completed',settled_legs=8,attempt_count=attempt_count+1,
+    SET status='completed',settled_legs=?,attempt_count=attempt_count+1,
         next_check_at=NULL,last_error=NULL,lease_token=NULL,lease_until=NULL,
         completed_at=?,updated_at=CURRENT_TIMESTAMP
     WHERE id=? AND lease_token=?
-  `).bind(nowIso,job.id,token).run();
+  `).bind(legCount,nowIso,job.id,token).run();
   if (Number(result.meta?.changes ?? 0)!==1) throw new Error('post-race settlement lease was lost while completing');
   return xlabsJob;
 }
@@ -208,14 +249,17 @@ async function readCapturedJson(env, rawObjectKey, label='post-race') {
 
 async function finalizeRoundGame(env, roundId, options = {}) {
   const existing = await getFinalGameResult(env, roundId);
-  if (existing) return { ready:true, reused:true, finalResult:existing };
+  if (existing && (existing.gameType !== 'V75' || hasCompleteFinalGamePayouts(existing))) {
+    return { ready:true, reused:true, finalResult:existing };
+  }
   const captured = await captureGame(env, roundId, {
     fetchImpl:options.fetchImpl,
     metadata:{ normalizationOwner:'post_race_settlement_final' }
   });
   const payload = await readCapturedJson(env, captured.rawObjectKey, 'final game');
-  if (String(payload?.status || '').toLowerCase() !== 'results') {
-    return { ready:false, reused:false, sourceRecordId:captured.sourceRecordId, status:payload?.status || null };
+  const parsed = parseFinalGameResultPayload(payload);
+  if (!parsed.ready) {
+    return { ready:false, reused:false, sourceRecordId:captured.sourceRecordId, status:parsed.status, reason:parsed.reason || null };
   }
 
   const closingMarket = await repairCapturedOfficialClosingMarket(env, captured.sourceRecordId);
@@ -260,7 +304,7 @@ export async function runNextPostRaceSettlement(env, options = {}) {
   if (!env.DB) throw new Error('DB is not configured');
   if (!env.RAW_BUCKET?.get || !env.RAW_BUCKET?.put) throw new Error('RAW_BUCKET read/write access is not configured');
   const nowIso=exactIso(options.now ?? Date.now());
-  await ensurePostRaceSettlementJobs(env, nowIso);
+  await ensurePostRaceSettlementJobs(env, nowIso, { roundId: options.roundId == null ? null : String(options.roundId).trim() });
 
   const requestedRoundId=options.roundId == null ? null : String(options.roundId).trim();
   const existing=requestedRoundId ? await getPostRaceSettlementJob(env, requestedRoundId) : null;
@@ -275,26 +319,27 @@ export async function runNextPostRaceSettlement(env, options = {}) {
 
   try {
     let state=await roundState(env,job.game_round_id);
+    const expectedLegs=state.length;
     const ambiguous=state.find(leg=>leg.winnerCount>1);
     if (ambiguous) {
-      const settled=state.filter(leg=>leg.winnerCount===1).length;
+      const settled=state.filter(legComplete).length;
       const message=`leg ${ambiguous.legNumber} has ambiguous factual winners`;
       await markManualReview(env,job,token,settled,message);
       return { status:'manual_review',roundId:job.game_round_id,settledLegs:settled,legNumber:ambiguous.legNumber,reason:'ambiguous_winner' };
     }
 
-    let settled=state.filter(leg=>leg.winnerCount===1).length;
-    if (settled===8) {
+    let settled=state.filter(legComplete).length;
+    if (settled===expectedLegs) {
       const finalGame=await finalizeRoundGame(env,job.game_round_id,options);
       if (!finalGame.ready) {
-        await releaseWaiting(env,job,token,8,nowIso,POST_RACE_NOT_FINAL_RETRY_MS,'official game results are not final');
-        return { status:'waiting',roundId:job.game_round_id,settledLegs:8,nextCheckAt:addMs(nowIso,POST_RACE_NOT_FINAL_RETRY_MS),reason:'game_results_not_final' };
+        await releaseWaiting(env,job,token,expectedLegs,nowIso,POST_RACE_NOT_FINAL_RETRY_MS,'official game results are not final');
+        return { status:'waiting',roundId:job.game_round_id,settledLegs:expectedLegs,nextCheckAt:addMs(nowIso,POST_RACE_NOT_FINAL_RETRY_MS),reason:finalGame.reason || 'game_results_not_final' };
       }
-      const xlabsJob=await markCompleted(env,job,token,job.round_date,nowIso);
-      return { status:'completed',roundId:job.game_round_id,settledLegs:8,xlabsJobId:xlabsJob.id || null,reused:finalGame.reused,finalGameSourceRecordId:finalGame.sourceRecordId || finalGame.finalResult?.sourceRecordId || null };
+      const xlabsJob=await markCompleted(env,job,token,job.round_date,nowIso,expectedLegs);
+      return { status:'completed',roundId:job.game_round_id,settledLegs:expectedLegs,xlabsJobId:xlabsJob.id || null,reused:finalGame.reused,finalGameSourceRecordId:finalGame.sourceRecordId || finalGame.finalResult?.sourceRecordId || null };
     }
 
-    const target=state.find(leg=>leg.winnerCount===0);
+    const target=state.find(leg=>!legComplete(leg));
     const captured=await captureRace(env,target.raceId,{fetchImpl:options.fetchImpl});
     const payload=await readCapturedJson(env,captured.rawObjectKey,'post-race');
     if (!officialRaceHasFinalResults(payload)) {
@@ -314,16 +359,19 @@ export async function runNextPostRaceSettlement(env, options = {}) {
     state=await roundState(env,job.game_round_id);
     const afterAmbiguous=state.find(leg=>leg.winnerCount>1);
     if (afterAmbiguous) {
-      settled=state.filter(leg=>leg.winnerCount===1).length;
+      settled=state.filter(legComplete).length;
       const message=`leg ${afterAmbiguous.legNumber} has ambiguous factual winners`;
       await markManualReview(env,job,token,settled,message);
       return { status:'manual_review',roundId:job.game_round_id,settledLegs:settled,legNumber:afterAmbiguous.legNumber,reason:'ambiguous_winner' };
     }
 
-    settled=state.filter(leg=>leg.winnerCount===1).length;
+    settled=state.filter(legComplete).length;
     const normalizedTarget=state.find(leg=>leg.legNumber===target.legNumber);
-    if (normalizedTarget?.winnerCount===0) {
-      const message=`leg ${target.legNumber} has final official results but no unique factual winner`;
+    if (!normalizedTarget || !legComplete(normalizedTarget)) {
+      const missingWinner=normalizedTarget?.winnerCount===0;
+      const message=missingWinner
+        ? `leg ${target.legNumber} has final official results but no unique factual winner`
+        : `leg ${target.legNumber} is missing factual results for active entries`;
       await markManualReview(env,job,token,settled,message);
       return {
         status:'manual_review',
@@ -332,22 +380,22 @@ export async function runNextPostRaceSettlement(env, options = {}) {
         legNumber:target.legNumber,
         raceId:target.raceId,
         sourceRecordId:captured.sourceRecordId,
-        reason:'missing_unique_winner'
+        reason:missingWinner?'missing_unique_winner':'missing_active_entry_results'
       };
     }
-    if (settled===8) {
+    if (settled===expectedLegs) {
       const finalGame=await finalizeRoundGame(env,job.game_round_id,options);
       if (!finalGame.ready) {
-        await releaseWaiting(env,job,token,8,nowIso,POST_RACE_NOT_FINAL_RETRY_MS,'official game results are not final');
-        return { status:'waiting',roundId:job.game_round_id,settledLegs:8,nextCheckAt:addMs(nowIso,POST_RACE_NOT_FINAL_RETRY_MS),reason:'game_results_not_final' };
+        await releaseWaiting(env,job,token,expectedLegs,nowIso,POST_RACE_NOT_FINAL_RETRY_MS,'official game results are not final');
+        return { status:'waiting',roundId:job.game_round_id,settledLegs:expectedLegs,nextCheckAt:addMs(nowIso,POST_RACE_NOT_FINAL_RETRY_MS),reason:finalGame.reason || 'game_results_not_final' };
       }
-      const xlabsJob=await markCompleted(env,job,token,job.round_date,nowIso);
+      const xlabsJob=await markCompleted(env,job,token,job.round_date,nowIso,expectedLegs);
       return {
         status:'completed',
         roundId:job.game_round_id,
         legNumber:target.legNumber,
         raceId:target.raceId,
-        settledLegs:8,
+        settledLegs:expectedLegs,
         sourceRecordId:captured.sourceRecordId,
         finalGameSourceRecordId:finalGame.sourceRecordId || finalGame.finalResult?.sourceRecordId || null,
         xlabsJobId:xlabsJob.id || null
@@ -366,7 +414,7 @@ export async function runNextPostRaceSettlement(env, options = {}) {
   } catch (error) {
     const retry=sourceFailureRetryDelayMs(error) ?? POST_RACE_DEFAULT_RETRY_MS;
     const state=await roundState(env,job.game_round_id).catch(()=>[]);
-    const settled=Array.isArray(state) ? state.filter(leg=>leg.winnerCount===1).length : Number(job.settled_legs || 0);
+    const settled=Array.isArray(state) ? state.filter(legComplete).length : Number(job.settled_legs || 0);
     await releaseWaiting(env,job,token,settled,nowIso,retry,String(error.message).slice(0,1000));
     throw error;
   }

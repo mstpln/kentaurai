@@ -3,18 +3,19 @@ import assert from 'node:assert/strict';
 import { createTestEnv } from './helpers/d1.js';
 import { runNextPostRaceReview } from '../src/post-race-review.js';
 
-function seedSettledRound(db) {
+function seedSettledRound(db, gameType = 'V85') {
+  const legCount = gameType === 'V75' ? 7 : 8;
   db.prepare(`INSERT INTO tracks (id, canonical_name, country_code) VALUES ('track_review','Review Park','SE')`).run();
-  db.prepare(`INSERT INTO game_rounds (id, game_type, round_date, status) VALUES ('round_review','V85','2099-02-01','finished')`).run();
+  db.prepare(`INSERT INTO game_rounds (id, game_type, round_date, status) VALUES ('round_review',?,'2099-02-01','finished')`).run(gameType);
   db.prepare(`INSERT INTO horses (id, canonical_name) VALUES ('horse_win','Winner'),('horse_other','Other')`).run();
   db.prepare(`INSERT INTO systems (id, game_round_id, system_type, budget_sek, row_count, spike_count, created_at) VALUES ('system_review','round_review','main',216,144,3,'2099-02-01T10:00:00Z')`).run();
 
-  for (let leg = 1; leg <= 8; leg += 1) {
+  for (let leg = 1; leg <= legCount; leg += 1) {
     db.prepare(`INSERT INTO races (id, track_id, race_date, race_number) VALUES ('review_race_${leg}','track_review','2099-02-01',${leg})`).run();
     db.prepare(`INSERT INTO game_legs (game_round_id, leg_number, race_id) VALUES ('round_review',${leg},'review_race_${leg}')`).run();
     db.prepare(`INSERT INTO race_entries (id, race_id, horse_id, start_number) VALUES ('review_win_${leg}','review_race_${leg}','horse_win',1),('review_other_${leg}','review_race_${leg}','horse_other',2)`).run();
     db.prepare(`INSERT INTO race_results (race_entry_id, placing, placing_text) VALUES ('review_win_${leg}',1,'1')`).run();
-    const selected = leg === 2 || leg === 8 ? `review_other_${leg}` : `review_win_${leg}`;
+    const selected = leg === 2 || leg === legCount ? `review_other_${leg}` : `review_win_${leg}`;
     const spike = leg <= 3 ? 1 : 0;
     db.prepare(`INSERT INTO system_selections (system_id, leg_number, race_entry_id, is_spike, own_probability, market_percent) VALUES ('system_review',${leg},'${selected}',${spike},0.25,0.20)`).run();
   }
@@ -86,4 +87,29 @@ test('post-race runner does not guess a winner when a leg has multiple first-pla
   const result = await runNextPostRaceReview(env);
   assert.equal(result.status, 'idle');
   assert.equal(db.prepare(`SELECT COUNT(*) AS count FROM post_race_reviews`).get().count, 0);
+});
+
+
+test('V75 saved reference systems receive exactly seven deterministic reviews and resume idempotently', async () => {
+  const { env, db } = createTestEnv();
+  seedSettledRound(db, 'V75');
+  const result = await runNextPostRaceReview(env);
+  assert.equal(result.status, 'completed');
+  assert.equal(result.gameType, 'V75');
+  assert.equal(result.reviews, 7);
+  assert.equal(db.prepare("SELECT COUNT(*) AS count FROM post_race_reviews WHERE system_id='system_review'").get().count, 7);
+  assert.equal((await runNextPostRaceReview(env)).status, 'idle');
+  db.prepare("DELETE FROM post_race_reviews WHERE race_id='review_race_7'").run();
+  assert.equal((await runNextPostRaceReview(env)).reviews, 1);
+  assert.equal(db.prepare('SELECT COUNT(*) AS count FROM model_change_log').get().count, 0);
+});
+
+test('V75 deterministic review waits for all seven unique factual winners', async () => {
+  const { env, db } = createTestEnv();
+  seedSettledRound(db, 'V75');
+  db.prepare("DELETE FROM race_results WHERE race_entry_id='review_win_7'").run();
+  assert.equal((await runNextPostRaceReview(env)).status, 'idle');
+  db.prepare("INSERT INTO race_results (race_entry_id,placing,placing_text) VALUES ('review_win_7',1,'1'),('review_other_7',1,'1')").run();
+  assert.equal((await runNextPostRaceReview(env)).status, 'idle');
+  assert.equal(db.prepare('SELECT COUNT(*) AS count FROM post_race_reviews').get().count, 0);
 });

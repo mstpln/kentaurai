@@ -1,9 +1,9 @@
-import { captureCalendar, captureGame, validateIsoDate } from '../provider/official.js';
+import { captureCalendar, captureGame, validateGameId, validateIsoDate } from '../provider/official.js';
 import { normalizeCapturedOfficialGameSequential } from './official-live-sequential.js';
 import { markOfficialRaceSourceGap, officialGameSourceGap } from './official-source-gap.js';
 import { finishImportRun, startImportRun } from './common.js';
+import { ACTIVE_GAME_TYPES, SUPPORTED_GAME_TYPES, getGameLegCount } from '../game-types.js';
 
-const GAME_TYPES = ['V85', 'V86'];
 const DEFAULT_DAYS_AHEAD = 6;
 const AUTO_NORMALIZE_SOURCE_TYPE = 'official_live_normalize_auto';
 const MAX_AUTO_NORMALIZE_FAILURES = 3;
@@ -32,7 +32,7 @@ export function scheduledLiveDates(scheduledTime, { includeToday = true, daysAhe
   return dates;
 }
 
-export function v85V86GameIdsFromCalendar(payload, expectedDate) {
+function gameIdsFromCalendar(payload, expectedDate, gameTypes) {
   const date = validateIsoDate(expectedDate);
   if (!payload || typeof payload !== 'object' || Array.isArray(payload) || payload.date !== date) {
     throw new Error('official calendar payload does not match the scheduled date');
@@ -43,7 +43,7 @@ export function v85V86GameIdsFromCalendar(payload, expectedDate) {
 
   const ids = [];
   const seen = new Set();
-  for (const gameType of GAME_TYPES) {
+  for (const gameType of gameTypes) {
     const games = payload.games[gameType];
     if (games == null) continue;
     if (!Array.isArray(games)) throw new Error(`official calendar ${gameType} games must be an array`);
@@ -54,8 +54,10 @@ export function v85V86GameIdsFromCalendar(payload, expectedDate) {
       if (!new RegExp(`^${gameType}_${date}_[A-Za-z0-9_-]+$`).test(id)) {
         throw new Error(`official calendar ${gameType} game id does not match the scheduled date`);
       }
-      if (!Array.isArray(game.races) || game.races.length !== 8 || game.races.some((raceId) => typeof raceId !== 'string' || !raceId.startsWith(`${date}_`))) {
-        throw new Error(`official calendar ${gameType} game must contain exactly eight same-date race ids`);
+      validateGameId(id);
+      const legCount = getGameLegCount(gameType);
+      if (!Array.isArray(game.races) || game.races.length !== legCount || game.races.some((raceId) => typeof raceId !== 'string' || !raceId.startsWith(`${date}_`)) || new Set(game.races).size !== legCount) {
+        throw new Error(`official calendar ${gameType} game must contain exactly ${legCount === 7 ? 'seven' : 'eight'} unique same-date race ids`);
       }
       if (!seen.has(id)) {
         seen.add(id);
@@ -65,6 +67,18 @@ export function v85V86GameIdsFromCalendar(payload, expectedDate) {
   }
   return ids;
 }
+
+export function activeGameIdsFromCalendar(payload, expectedDate) {
+  return gameIdsFromCalendar(payload, expectedDate, ACTIVE_GAME_TYPES);
+}
+
+export function supportedGameIdsFromCalendar(payload, expectedDate) {
+  return gameIdsFromCalendar(payload, expectedDate, SUPPORTED_GAME_TYPES);
+}
+
+// Retained for callers verifying archived rounds. Automatic collection uses
+// activeGameIdsFromCalendar so paused V85 games are never newly tracked.
+export const v85V86GameIdsFromCalendar = supportedGameIdsFromCalendar;
 
 async function loadJsonObject(env, objectKey, label) {
   if (!env.RAW_BUCKET?.get) throw new Error('RAW_BUCKET read access is not configured');
@@ -105,7 +119,7 @@ export async function captureUpcomingOfficialGames(env, scheduledTime, options =
       counts.inserted += Number(!calendar.reused);
       counts.skipped += Number(calendar.reused);
       const payload = await loadJsonObject(env, calendar.rawObjectKey, 'official calendar');
-      const gameIds = v85V86GameIdsFromCalendar(payload, date);
+      const gameIds = activeGameIdsFromCalendar(payload, date);
       for (const gameId of gameIds) {
         try {
           const game = await captureGame(env, gameId, { fetchImpl: options.fetchImpl });
@@ -260,15 +274,15 @@ export async function selectPendingOfficialGameSource(env) {
           AND json_extract(sr.metadata_json, '$.sourceGap.code') = 'missing_horse_identity'
         )
       )
-      AND substr(sr.external_id,1,9) IN ('game:V85_','game:V86_')
+      AND substr(sr.external_id,1,9) IN ('game:V75_','game:V86_')
       AND substr(sr.external_id,10,10) >= date('now','-3 day')
-      AND COALESCE(json_extract(sr.metadata_json, '$.normalizationOwner'),'') <> 'post_race_settlement_final'
+      AND COALESCE(json_extract(sr.metadata_json, '$.normalizationOwner'),'') NOT IN ('post_race_settlement_final','v75_backfill')
       AND NOT EXISTS (
         SELECT 1
         FROM source_records newer
         WHERE newer.source_type = sr.source_type
           AND newer.external_id = sr.external_id
-          AND COALESCE(json_extract(newer.metadata_json, '$.normalizationOwner'),'') <> 'post_race_settlement_final'
+          AND COALESCE(json_extract(newer.metadata_json, '$.normalizationOwner'),'') NOT IN ('post_race_settlement_final','v75_backfill')
           AND (
             newer.fetched_at > sr.fetched_at
             OR (newer.fetched_at = sr.fetched_at AND newer.id > sr.id)

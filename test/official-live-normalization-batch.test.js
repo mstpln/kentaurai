@@ -16,9 +16,9 @@ function start(raceId, number, horseId) {
 function game() {
   const date = '2099-06-12';
   return {
-    id: 'V85_2099-06-12_42_1',
+    id: 'V86_2099-06-12_42_1',
     status: 'upcoming',
-    pools: { V85: { betType: 'V85', turnover: 0 } },
+    pools: { V86: { betType: 'V86', turnover: 0 } },
     races: Array.from({ length: 8 }, (_, index) => {
       const raceId = `${date}_42_${index + 1}`;
       return {
@@ -42,9 +42,9 @@ function seedSource(db, objects) {
   objects.set(key, { body: JSON.stringify(game()), options: {} });
   db.prepare(`INSERT INTO source_records
     (id, source_type, external_id, source_url, fetched_at, raw_object_key, content_hash, quality_status, metadata_json)
-    VALUES (?, 'official_provider', 'game:V85_2099-06-12_42_1', 'https://example.invalid',
+    VALUES (?, 'official_provider', 'game:V86_2099-06-12_42_1', 'https://example.invalid',
       '2099-06-12T05:15:00Z', ?, 'batch-hash', 'captured_unmapped', ?)`)
-    .run(sourceId, key, JSON.stringify({ kind: 'game', identity: 'V85_2099-06-12_42_1' }));
+    .run(sourceId, key, JSON.stringify({ kind: 'game', identity: 'V86_2099-06-12_42_1' }));
   return sourceId;
 }
 

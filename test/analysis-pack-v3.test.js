@@ -84,6 +84,37 @@ test('D1 pack produces exact eight-leg deterministic manifest, files, hashes and
   }
 });
 
+test('historical V85/V86 pack fingerprints retain the pre-V75 contract exactly', async () => {
+  // Frozen from the synthetic pack above on main before the V75 addition.
+  for (const [type, fingerprint, packId] of [
+    ['V85', 'sha256:82497600bedcfe4a10ceac66e1d69d8f7c5c7cb608c746c6d0aacc8a46100a60', 'pack_11f98fd57610e3b1f5e6001d'],
+    ['V86', 'sha256:c54969f129e6eaf8e9afc6654d71b5304c141cc8925a8be4238f7817c39c87e5', 'pack_188395a15bc6d37dc70b4111']
+  ]) {
+    const input = packInput();
+    input.round.game_type = type;
+    input.round.round_id = type + '_SYNTHETIC_D1';
+    const pack = await buildAnalysisPackV3Files(input);
+    assert.equal(pack.factsFingerprint, fingerprint);
+    assert.equal(pack.packId, packId);
+  }
+});
+
+test('V75 packs require seven ordered legs and reject the unsupported pre-relaunch rule date', async () => {
+  const input = packInput(syntheticLegs().slice(0, 7));
+  input.round.game_type = 'V75';
+  input.round.round_id = 'V75_SYNTHETIC_D1';
+  input.round.round_date = '2026-11-28';
+  const pack = await buildAnalysisPackV3Files(input);
+  assert.equal(pack.files.length, 8);
+  assert.equal(pack.files.at(-1).name, '07_leg_7.json');
+  await assert.rejects(() => buildAnalysisPackV3Files({ ...input, legs:syntheticLegs() }), /exactly seven legs/);
+  const duplicate = structuredClone(input);
+  duplicate.legs[6].leg_number = 6;
+  await assert.rejects(() => buildAnalysisPackV3Files(duplicate), /numbered 1 through 7/);
+  input.round.round_date = '2026-11-27';
+  await assert.rejects(() => buildAnalysisPackV3Files(input), /unsupported game rule date/);
+});
+
 test('D1 pack rejects missing/duplicate leg contract and denied current-market fields', async () => {
   await assert.rejects(() => buildAnalysisPackV3Files(packInput(syntheticLegs().slice(0, 7))), /exactly eight legs/);
   const duplicate = syntheticLegs();

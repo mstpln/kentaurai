@@ -11,6 +11,8 @@ import {
   upsertTrack
 } from './official-live-chunked.js';
 import { validateRaceId } from '../provider/official.js';
+import { officialScheduledStartAt } from '../official-time.js';
+import { V75_RELAUNCH_DATE } from '../game-types.js';
 
 const SOURCE_TYPE = 'official_provider';
 const EXTERNAL_SOURCE = 'official';
@@ -65,6 +67,14 @@ function kmTimeText(value) {
 }
 
 async function ensureHistoricalRace(env, race, ctx) {
+  // Ordinary history keeps its existing semantics. Only races already linked
+  // to a supported V75 round inherit the verified Stockholm time convention.
+  const v75 = await env.DB.prepare(`
+    SELECT 1 AS present FROM game_legs gl INDEXED BY idx_game_legs_race
+    JOIN game_rounds gr ON gr.id=gl.game_round_id
+    WHERE gl.race_id=? AND gr.game_type='V75' AND gr.round_date>=?
+    LIMIT 1
+  `).bind(race.id, V75_RELAUNCH_DATE).first();
   const trackId = await upsertTrack(env, race.track, ctx, { observe: true });
   await env.DB.prepare(`
     INSERT INTO races
@@ -89,7 +99,7 @@ async function ensureHistoricalRace(env, race, ctx) {
     trackId,
     race.date,
     race.number,
-    maybeText(race.scheduledStartTime),
+    officialScheduledStartAt(race.scheduledStartTime, v75 ? 'V75' : null),
     finiteNumber(race.distance),
     maybeText(race.startMethod),
     race.starts.length,

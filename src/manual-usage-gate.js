@@ -4,6 +4,7 @@ import { evaluateWorkloadPressure } from './morning-budget.js';
 // Only expansion/repair endpoints. Never gate current start lists, results,
 // daily X-Labs, personal note writes, or read-only private diagnostics.
 const PATHS=new Set([
+  '/v1/v75/backfill/step',
   '/v1/historical/backfill/step',
   '/v1/xlabs/backfill/step',
   '/v1/statistics/backfill/step',

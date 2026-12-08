@@ -48,6 +48,53 @@ test('recent automatic X-Labs catch-up creates only the previous three daily job
       ['daily_v85_v86', '2099-01-02', '2099-01-02']
     ]
   );
+  assert.deepEqual(result.continuationJobs, []);
+});
+
+test('daily continuation is bounded to one established old job and excludes historical, empty, deferred and leased work', async () => {
+  const { env, db } = createTestEnv();
+  const now = '2099-01-10T05:15:00.000Z';
+  const established = await ensureXlabsDailyDateJob(env, '2099-01-01');
+  await ensureXlabsDailyDateJob(env, '2099-01-02');
+  const historical = await startXlabsBackfill(env, '2098-12-01', '2099-01-01');
+  const secondEstablished = await ensureXlabsDailyDateJob(env, '2098-12-31');
+  db.prepare('UPDATE xlabs_backfill_jobs SET processed_races=3,next_race_index=3 WHERE id IN (?,?)')
+    .run(established.id, historical.id);
+  db.prepare("UPDATE xlabs_backfill_jobs SET processed_races=1,last_run_at='2099-01-09T05:15:00Z' WHERE id=?")
+    .run(secondEstablished.id);
+  const first = await ensureRecentDailyXlabsJobs(env, now);
+  assert.deepEqual(first.continuationJobs.map(job => job.id), [established.id]);
+  assert.equal(first.continuationJobs[0].scope, 'daily_v85_v86');
+  assert.equal(first.continuationJobs[0].next_race_index, 3);
+  assert.equal('lease_token' in first.continuationJobs[0], false);
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM xlabs_backfill_jobs').get().n, 7,
+    'continuation must not create dates outside the recent discovery window');
+  db.prepare("UPDATE xlabs_backfill_jobs SET status='completed' WHERE id=?").run(secondEstablished.id);
+
+  db.prepare("UPDATE xlabs_backfill_jobs SET retry_after='2099-01-11T00:00:00Z' WHERE id=?").run(established.id);
+  assert.deepEqual((await ensureRecentDailyXlabsJobs(env, now)).continuationJobs, []);
+  db.prepare("UPDATE xlabs_backfill_jobs SET retry_after=NULL,lease_token='other-worker',lease_until='2099-01-11T00:00:00Z' WHERE id=?").run(established.id);
+  assert.deepEqual((await ensureRecentDailyXlabsJobs(env, now)).continuationJobs, []);
+  db.prepare("UPDATE xlabs_backfill_jobs SET lease_until='2099-01-09T00:00:00Z' WHERE id=?").run(established.id);
+  assert.deepEqual((await ensureRecentDailyXlabsJobs(env, now)).continuationJobs.map(job => job.id), [established.id]);
+  db.prepare("UPDATE xlabs_backfill_jobs SET status='failed',lease_token=NULL,lease_until=NULL WHERE id=?").run(established.id);
+  assert.deepEqual((await ensureRecentDailyXlabsJobs(env, now)).continuationJobs, []);
+});
+
+test('daily continuation probes normalized sources by exact external identity', async () => {
+  const { env, db } = createTestEnv();
+  const prepare = env.DB.prepare.bind(env.DB);
+  let plan = [];
+  env.DB.prepare = sql => {
+    const statement = prepare(sql);
+    if (!sql.includes('SELECT j.* FROM xlabs_backfill_jobs')) return statement;
+    return { bind(...bindings) {
+      plan = db.prepare('EXPLAIN QUERY PLAN ' + sql).all(...bindings).map(row => row.detail);
+      return statement.bind(...bindings);
+    } };
+  };
+  await ensureRecentDailyXlabsJobs(env, '2099-01-10T05:15:00Z');
+  assert.ok(plan.some(detail => /SEARCH sr.*source_type=\?.*external_id=\?/.test(detail)), plan.join('\n'));
 });
 
 test('exact-date X-Labs recovery reopens a completed daily job when a newly settled saved round adds eligible races', async () => {

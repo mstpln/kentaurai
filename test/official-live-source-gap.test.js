@@ -13,9 +13,9 @@ function start(raceId, number, horseId = 1000 + number) {
 function gameWithMissingPermanentHorseId() {
   const date = '2099-05-01';
   return {
-    id: 'V85_2099-05-01_7_1',
+    id: 'V86_2099-05-01_7_1',
     status: 'upcoming',
-    pools: { V85: { betType: 'V85', turnover: 0 } },
+    pools: { V86: { betType: 'V86', turnover: 0 } },
     races: Array.from({ length: 8 }, (_, index) => {
       const raceId = `${date}_7_${index + 1}`;
       return {
@@ -47,9 +47,9 @@ test('automatic live normalization keeps a named start when permanent horse iden
   objects.set(key, { body: JSON.stringify(gameWithMissingPermanentHorseId()), options: {} });
   db.prepare(`INSERT INTO source_records
     (id, source_type, external_id, source_url, fetched_at, raw_object_key, content_hash, quality_status, metadata_json)
-    VALUES ('src_live_gap', 'official_provider', 'game:V85_2099-05-01_7_1', 'https://example.invalid',
+    VALUES ('src_live_gap', 'official_provider', 'game:V86_2099-05-01_7_1', 'https://example.invalid',
       '2099-04-30T05:15:00Z', ?, 'live-gap-hash', 'captured_unmapped', ?)`)
-    .run(key, JSON.stringify({ kind: 'game', identity: 'V85_2099-05-01_7_1' }));
+    .run(key, JSON.stringify({ kind: 'game', identity: 'V86_2099-05-01_7_1' }));
 
   let result;
   for (let attempt = 0; attempt < 20; attempt += 1) {

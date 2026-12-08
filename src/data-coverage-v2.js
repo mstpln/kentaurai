@@ -1,3 +1,4 @@
+import { V75_RELAUNCH_DATE } from './game-types.js';
 import { buildDataCoverageReport as buildLegacyDataCoverageReport } from './data-coverage.js';
 
 export const DATA_COVERAGE_VERSION = 'kentaurai-data-coverage-v2';
@@ -265,7 +266,8 @@ async function currentRoundCoverage(env, generatedAt) {
     SELECT id,game_type,round_date,scheduled_start_at,
       (SELECT COUNT(*) FROM game_legs gl WHERE gl.game_round_id=gr.id) AS leg_count
     FROM game_rounds gr
-    WHERE game_type IN ('V85','V86')
+    WHERE game_type IN ('V75','V86')
+      AND (gr.game_type<>'V75' OR gr.round_date>='${V75_RELAUNCH_DATE}')
       AND round_date>=?
       AND NOT (
         round_date=?

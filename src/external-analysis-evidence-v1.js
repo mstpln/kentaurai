@@ -1,3 +1,4 @@
+import { getGameLegCount, gameLegCountSql } from './game-types.js';
 import { stableId } from './ids.js';
 import { stableFeatureJson } from './analysis-v3-foundations.js';
 
@@ -111,9 +112,10 @@ async function roundEvidence(env, run) {
       data_quality: row.data_quality || null
     });
   }
+  const legCount = getGameLegCount(run.game_type);
   const ordered = [...legs.values()].sort((a, b) => a.leg_number - b.leg_number);
-  if (ordered.length !== 8 || ordered.some((leg, index) => leg.leg_number !== index + 1)) throw new Error('external evidence requires eight ordered legs');
-  const selectionByLeg = new Map(Array.from({ length: 8 }, (_, index) => [
+  if (ordered.length !== legCount || ordered.some((leg, index) => leg.leg_number !== index + 1)) throw new Error('external evidence requires ' + legCount + ' ordered legs');
+  const selectionByLeg = new Map(Array.from({ length: legCount }, (_, index) => [
     index + 1,
     (selections || []).filter((item) => Number(item.leg_number) === index + 1)
   ]));
@@ -180,9 +182,10 @@ function systemDiagnostic(run, system, evidence, winners) {
     row_count: rows,
     cost_sek: Number(system.budget_sek),
     spike_count: 3,
-    estimated_p8: round(recomputedP8),
+    ...(getGameLegCount(run.game_type) === 8
+      ? { estimated_p8: round(recomputedP8), observed_p8: coveredLegs === 8 ? 1 : 0 }
+      : { game_type: run.game_type, leg_count: evidence.legs.length, estimated_full_hit_probability: round(recomputedP8), observed_full_hit: coveredLegs === evidence.legs.length ? 1 : 0 }),
     covered_legs: coveredLegs,
-    observed_p8: coveredLegs === 8 ? 1 : 0,
     spike_misses: spikeMisses,
     learning_eligibility: run.learning_eligibility
   };
@@ -200,7 +203,7 @@ export async function loadExternalDecisionReplayEvidenceV1(env, config = {}) {
         ROW_NUMBER() OVER (PARTITION BY aer.game_round_id ORDER BY datetime(aer.created_at) DESC,aer.id DESC) AS round_rank
       FROM analysis_external_runs aer
       JOIN game_rounds gr ON gr.id=aer.game_round_id
-      WHERE gr.game_type IN ('V85','V86')
+      WHERE gr.game_type IN ('V75','V85','V86')
         AND datetime((SELECT MIN(r0.scheduled_start_at) FROM game_legs gl0 JOIN races r0 ON r0.id=gl0.race_id WHERE gl0.game_round_id=gr.id)) >= datetime(?)
         AND datetime((SELECT MIN(r1.scheduled_start_at) FROM game_legs gl1 JOIN races r1 ON r1.id=gl1.race_id WHERE gl1.game_round_id=gr.id)) <= datetime(?)
     )
@@ -272,11 +275,11 @@ async function latestExternalCandidate(env, roundId = null) {
       CASE WHEN EXISTS (SELECT 1 FROM reference_round_exports rre WHERE rre.game_round_id=gr.id) THEN 1 ELSE 0 END AS regression_only
     FROM latest aer
     JOIN game_rounds gr ON gr.id=aer.game_round_id
-    WHERE aer.rn=1 AND gr.game_type IN ('V85','V86') ${filter}
-      AND (SELECT COUNT(*) FROM game_legs gl WHERE gl.game_round_id=gr.id)=8
+    WHERE aer.rn=1 AND gr.game_type IN ('V75','V85','V86') ${filter}
+      AND (SELECT COUNT(*) FROM game_legs gl WHERE gl.game_round_id=gr.id)=${gameLegCountSql()}
       AND (SELECT COUNT(*) FROM game_legs gl WHERE gl.game_round_id=gr.id
-           AND (SELECT COUNT(*) FROM race_entries re JOIN race_results rr ON rr.race_entry_id=re.id AND rr.placing=1 WHERE re.race_id=gl.race_id)=1)=8
-      AND (SELECT COUNT(*) FROM post_race_reviews_external_v1 pr WHERE pr.external_run_id=aer.id)<8
+           AND (SELECT COUNT(*) FROM race_entries re JOIN race_results rr ON rr.race_entry_id=re.id AND rr.placing=1 WHERE re.race_id=gl.race_id)=1)=${gameLegCountSql()}
+      AND (SELECT COUNT(*) FROM post_race_reviews_external_v1 pr WHERE pr.external_run_id=aer.id)<${gameLegCountSql()}
     ORDER BY gr.round_date,aer.id
     LIMIT 1
   `;
@@ -444,7 +447,7 @@ export async function runNextExternalPostRaceReviewV1(env, options = {}) {
   }
 
   const count = await env.DB.prepare('SELECT COUNT(*) AS count FROM post_race_reviews_external_v1 WHERE external_run_id=?').bind(run.id).first();
-  if (Number(count?.count || 0) !== 8) throw new Error('external F2 review did not reach eight legs');
+  if (Number(count?.count || 0) !== evidence.legs.length) throw new Error('external F2 review did not reach all ' + evidence.legs.length + ' legs');
   return {
     status: 'completed',
     reviewVersion: EXTERNAL_POST_RACE_REVIEW_VERSION,
