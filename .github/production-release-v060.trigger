@@ -1,3 +1,3 @@
 release=kentaurai-v0.6.0
-source_main=04b8f246ecb47e85d4ee4da7a29fa8ac9af290ec
-release_nonce=2026-11-09-align-settings-tabs-pr346
+source_main=606a8b6afc81d1511325c8a631a0bc13c09a9b32
+release_nonce=2026-12-08-v75-active-tracking-pr347
