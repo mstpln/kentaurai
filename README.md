@@ -27,8 +27,15 @@ continue in bounded runs; provider waits and usage limits remain explicit.
 If recovery pauses, **Diagnose V75 recovery pause (read-only)** inspects the
 same date range's saved checkpoint and current snapshot journal. It reports
 fixed error categories and counters in the Actions log and summary. It does
-not resume the import. A green recovery run can mean a safe pause; historical
-coverage is complete only when the recovery report explicitly says **Complete**.
+not resume the import. An unfinished pause fails the recovery step; a healthy
+bounded interval may succeed and schedule its continuation. Historical coverage
+is complete only when the report explicitly says **Complete**. The aggregate
+report is printed in both the Actions log and run summary.
+
+Snapshot recovery advances at most eight facts per request and saves its own
+cursor alongside verified counts. Interrupted pages replay idempotently; partial
+source snapshots remain unavailable to complete-source readers. Migration 0075
+preserves existing job progress and facts while adding these checkpoints.
 
 ## Current build
 Version 0.6.0 contains the verified official/X-Labs data foundation, resumable history pipelines, the external V75/V86 analysis workflow with historical V85 compatibility, the historical sealed-v3 stack, replay/calibration, post-race learning diagnostics, private workflow/coverage observability and the read-only PWA. Real provider payloads and private reference/editorial/contact data remain outside the public repository; GitHub contains code, migrations, tests, documentation and synthetic fixtures only.

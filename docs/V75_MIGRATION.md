@@ -107,6 +107,27 @@ owns its captured sources so the scheduled normalizer cannot concurrently
 claim the same unfinished source. Leases and persisted cursors protect
 repeated/concurrent requests; the job is re-read after lease acquisition.
 
+Snapshot promotion has a separate durable cursor and count checkpoint, added
+by migration `0075_v75_snapshot_checkpoints.sql`. Each recovery request handles
+at most eight facts from the immutable payload order and maps only the entities
+it needs. The cursor and counts advance together after a verified page. An
+interrupted page replays from the previous checkpoint and verifies already
+stored facts instead of adding duplicates. Existing paused jobs preserve their
+source, phase, normalization cursor and data; their snapshot cursor starts at
+zero to verify earlier partial writes. Complete-source readers continue to
+require the final snapshot journal proof. Automatic snapshot promotion excludes
+sources held by running or failed V75 recovery jobs.
+
+A source journal can retain an earlier real failure while new pages advance;
+its status changes to complete only after the final proof. Use the job's
+snapshot cursor and current retry state to distinguish forward progress from
+a new failure. Earlier journal counts describe the last recorded attempt.
+
+Database write metadata may include revision-trigger bookkeeping. A count other
+than one therefore requires exact persisted-row verification, including the
+source, entity, observation time, scope and facts. It is not accepted merely
+because a reported count is positive. Conflicting or absent rows remain errors.
+
 An unpublished calendar placeholder or incomplete final game facts produce
 a waiting state and a later fresh capture. They are never certified as an
 empty date or a settled round. Transient errors retain the current phase;
@@ -185,7 +206,11 @@ failed-job resume. Waiting, busy, provider failures, unverifiable responses,
 usage limits and ambiguous POST outcomes stop continuation for inspection
 or a later manual run. An explicit HTTP 401 may be retried because it was
 rejected before dispatch. A successful Actions run is not proof of recovery;
-its summary must explicitly say **Complete**.
+its report must explicitly say **Complete**. An unfinished pause or error fails
+the recovery step while cleanup still runs. Healthy bounded progress that
+queues a continuation remains successful. The closed aggregate report is
+printed in both the Actions log and run summary, with snapshot progress exposed
+as a numeric cursor only.
 
 Migration `0074_v75_backfill_reporting.sql` stores private manifests and the
 coverage immediately before each round's first normalization. The summary

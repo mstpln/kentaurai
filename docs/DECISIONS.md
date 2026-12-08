@@ -1,3 +1,26 @@
+## V75 snapshot write verification and checkpoints (2026-12-08)
+
+1. D1 write metadata can include revision-trigger writes. Preserve the
+   one-change fast path; every other outcome must verify the exact stored
+   snapshot or observation, including its scope, facts and provenance.
+   A larger reported count alone is neither a failure nor proof of success.
+   Do not weaken the revision triggers or SQL `changes()` lease fences.
+2. Recovery snapshot pages follow the complete immutable payload order and
+   contain at most eight facts. Resolve entity mappings only for that page.
+   Save cursor, counts and phase in one lease-protected checkpoint after
+   all page facts are verified. An interrupted page must be safe to replay.
+3. A source becomes complete only after the final representation-count
+   proof. Incomplete pages do not receive a fabricated failure marker.
+   Existing complete-source readers keep their journal gate; scheduled
+   promotion excludes sources referenced by running or failed V75 jobs.
+4. Migration 0075 preserves old recovery phases, source references,
+   normalization progress and raw facts. A paused snapshot phase begins
+   its new cursor at zero and verifies any prior partial writes.
+5. Print the same closed aggregate coverage report in the Actions log and
+   summary. Report an unfinished pause as a failed recovery step, preserving
+   cleanup on every exit. Successful continuation is progress, and only
+   complete verified official coverage permits a completion claim.
+
 ## V75 recovery pause diagnostics (2026-12-08)
 
 1. A waiting checkpoint is unfinished work, even when GitHub reports a

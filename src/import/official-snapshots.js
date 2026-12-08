@@ -126,9 +126,10 @@ const SNAPSHOT_TABLES = new Set(SNAPSHOT_IMPORT_FAMILIES.map((definition) => def
 // the same source, entity, timestamp, scope and factual content.
 async function verifySnapshotWrite(env, table, snapshotId, expected, writeResult) {
   if (!SNAPSHOT_TABLES.has(table)) throw new Error('unsupported official snapshot table');
-  const changes = Number(writeResult?.meta?.changes);
-  if (changes === 1) return;
-  if (changes !== 0) throw new Error('official snapshot insert outcome is unknown');
+  // D1 reports total_changes(), including revision-fence trigger updates.
+  // One write is the ordinary INSERT fast path; every other or absent value
+  // requires the same exact persisted-row proof as an idempotent retry.
+  if (writeResult?.meta?.changes === 1) return;
   const columns = Object.keys(expected);
   if (!columns.length || columns.some((column) => !/^[a-z_]+$/.test(column))) {
     throw new Error('official snapshot verification columns are invalid');
@@ -168,9 +169,7 @@ async function recordSnapshotObservation(env, source, family, entityKey, scopeKe
       (source_record_id,snapshot_family,entity_key,scope_key,observed_at,snapshot_id,factual_changed)
     VALUES (?,?,?,?,?,?,?)
   `).bind(source.id, family, entityKey, scopeKey, source.fetched_at, snapshotId, factualChanged ? 1 : 0).run();
-  const changes = Number(write?.meta?.changes);
-  if (changes === 1) return;
-  if (changes !== 0) throw new Error('official observation insert outcome is unknown');
+  if (write?.meta?.changes === 1) return;
   const previous = await env.DB.prepare(`
     SELECT observed_at,snapshot_id,factual_changed FROM official_snapshot_observations
     WHERE source_record_id=? AND snapshot_family=? AND entity_key=? AND scope_key=?
@@ -264,7 +263,33 @@ async function mappedId(env, table, idColumn, externalId) {
   return row?.id || null;
 }
 
+// A replay must retain its already verified observation, even if another older
+// capture has since introduced a more recent, identical historical change-point.
+// Re-selecting that new predecessor would incorrectly try to rebind provenance.
+async function existingSnapshotObservation(env, source, family, entityKey, scopeKey, table, expected) {
+  if (!SNAPSHOT_TABLES.has(table)) throw new Error('unsupported official snapshot table');
+  const previous = await env.DB.prepare(`
+    SELECT observation.observed_at AS observation_time,observation.factual_changed,
+      stored.*,julianday(stored.observed_at)<=julianday(?) AS not_future
+    FROM official_snapshot_observations observation
+    LEFT JOIN ${table} stored ON stored.id=observation.snapshot_id
+    WHERE observation.source_record_id=? AND observation.snapshot_family=?
+      AND observation.entity_key=? AND observation.scope_key=? LIMIT 1
+  `).bind(source.fetched_at, source.id, family, entityKey, scopeKey).first();
+  if (!previous) return null;
+  const ownsSnapshot = previous.source_record_id === source.id;
+  if (!previous.id || previous.observation_time !== source.fetched_at || previous.not_future !== 1 ||
+      !sameColumns(previous, expected) || Number(previous.factual_changed) !== (ownsSnapshot ? 1 : 0) ||
+      (ownsSnapshot && (previous.observed_at !== source.fetched_at || previous.quality_status !== SNAPSHOT_QUALITY))) {
+    throw new Error('official observation write was ignored or conflicted');
+  }
+  return { inserted: false, snapshotId: previous.id };
+}
+
 async function insertHorseProfile(env, source, horseId, fact) {
+  const observed = await existingSnapshotObservation(env, source, 'horse_profile', horseId, 'profile',
+    'horse_profile_snapshots', { horse_id: horseId, age_years: fact.ageYears });
+  if (observed) return observed;
   const previous = await env.DB.prepare(`
     SELECT id,age_years,source_record_id FROM horse_profile_snapshots
     WHERE horse_id=? AND julianday(observed_at)<=julianday(?)
@@ -289,18 +314,21 @@ async function insertHorseProfile(env, source, horseId, fact) {
 }
 
 async function insertHorseStat(env, source, horseId, fact) {
-  const previous = await env.DB.prepare(`
-    SELECT id,stat_year,starts,earnings_raw,wins,seconds,thirds,win_percentage_raw,place_percentage_raw,earnings_per_start_raw,start_points,source_record_id
-    FROM horse_stat_snapshots
-    WHERE horse_id=? AND snapshot_scope=? AND julianday(observed_at)<=julianday(?)
-    ORDER BY julianday(observed_at) DESC,id DESC LIMIT 1
-  `).bind(horseId, fact.snapshotScope, source.fetched_at).first();
   const values = {
     stat_year: fact.statYear, starts: fact.starts, earnings_raw: fact.earningsRaw, wins: fact.wins,
     seconds: fact.seconds, thirds: fact.thirds, win_percentage_raw: fact.winPercentageRaw,
     place_percentage_raw: fact.placePercentageRaw, earnings_per_start_raw: fact.earningsPerStartRaw,
     start_points: fact.startPoints
   };
+  const observed = await existingSnapshotObservation(env, source, 'horse_stat', horseId, fact.snapshotScope,
+    'horse_stat_snapshots', { horse_id: horseId, snapshot_scope: fact.snapshotScope, ...values });
+  if (observed) return observed;
+  const previous = await env.DB.prepare(`
+    SELECT id,stat_year,starts,earnings_raw,wins,seconds,thirds,win_percentage_raw,place_percentage_raw,earnings_per_start_raw,start_points,source_record_id
+    FROM horse_stat_snapshots
+    WHERE horse_id=? AND snapshot_scope=? AND julianday(observed_at)<=julianday(?)
+    ORDER BY julianday(observed_at) DESC,id DESC LIMIT 1
+  `).bind(horseId, fact.snapshotScope, source.fetched_at).first();
   if (previous && sameColumns(previous, values)) {
     await recordSnapshotObservation(env, source, 'horse_stat', horseId, fact.snapshotScope, previous.id, previous.source_record_id === source.id);
     return { inserted: false, snapshotId: previous.id };
@@ -331,6 +359,15 @@ async function insertHorseStat(env, source, horseId, fact) {
 async function insertHorseRecord(env, source, horseId, fact) {
   const scopeKey = fact.recordScope === 'year' ? `year:${fact.statYear}` : fact.recordScope;
   const comparisonScope = `${scopeKey}:${fact.ordinal}`;
+  const values = {
+    code: fact.code, start_method: fact.startMethod, distance_group: fact.distanceGroup,
+    time_minutes: fact.timeMinutes, time_seconds: fact.timeSeconds, time_tenths: fact.timeTenths, place: fact.place
+  };
+  const observed = await existingSnapshotObservation(env, source, 'horse_record', horseId, comparisonScope,
+    'horse_record_snapshots', {
+      horse_id: horseId, record_scope: fact.recordScope, stat_year: fact.statYear, record_ordinal: fact.ordinal, ...values
+    });
+  if (observed) return observed;
   const previous = await env.DB.prepare(`
     SELECT id,code,start_method,distance_group,time_minutes,time_seconds,time_tenths,place,source_record_id
     FROM horse_record_snapshots
@@ -338,10 +375,6 @@ async function insertHorseRecord(env, source, horseId, fact) {
       AND julianday(observed_at)<=julianday(?)
     ORDER BY julianday(observed_at) DESC,id DESC LIMIT 1
   `).bind(horseId, fact.recordScope, fact.statYear, fact.ordinal, source.fetched_at).first();
-  const values = {
-    code: fact.code, start_method: fact.startMethod, distance_group: fact.distanceGroup,
-    time_minutes: fact.timeMinutes, time_seconds: fact.timeSeconds, time_tenths: fact.timeTenths, place: fact.place
-  };
   if (previous && sameColumns(previous, values)) {
     await recordSnapshotObservation(env, source, 'horse_record', horseId, comparisonScope, previous.id, previous.source_record_id === source.id);
     return { inserted: false, snapshotId: previous.id };
@@ -371,16 +404,19 @@ async function insertHorseRecord(env, source, horseId, fact) {
 
 async function insertPersonStat(env, source, personId, fact) {
   const entityKey = `${fact.personType}:${personId}`;
+  const values = {
+    starts: fact.starts, earnings_raw: fact.earningsRaw, wins: fact.wins, seconds: fact.seconds,
+    thirds: fact.thirds, win_percentage_raw: fact.winPercentageRaw
+  };
+  const observed = await existingSnapshotObservation(env, source, 'person_stat', entityKey, String(fact.statYear),
+    'person_stat_snapshots', { person_type: fact.personType, person_id: personId, stat_year: fact.statYear, ...values });
+  if (observed) return observed;
   const previous = await env.DB.prepare(`
     SELECT id,starts,earnings_raw,wins,seconds,thirds,win_percentage_raw,source_record_id
     FROM person_stat_snapshots
     WHERE person_type=? AND person_id=? AND stat_year=? AND julianday(observed_at)<=julianday(?)
     ORDER BY julianday(observed_at) DESC,id DESC LIMIT 1
   `).bind(fact.personType, personId, fact.statYear, source.fetched_at).first();
-  const values = {
-    starts: fact.starts, earnings_raw: fact.earningsRaw, wins: fact.wins, seconds: fact.seconds,
-    thirds: fact.thirds, win_percentage_raw: fact.winPercentageRaw
-  };
   if (previous && sameColumns(previous, values)) {
     await recordSnapshotObservation(env, source, 'person_stat', entityKey, String(fact.statYear), previous.id, previous.source_record_id === source.id);
     return { inserted: false, snapshotId: previous.id };
@@ -501,6 +537,128 @@ export async function syncOfficialSnapshotsFromSource(env, sourceRecordId) {
   }
 }
 
+const SNAPSHOT_COUNT_FIELDS = Object.freeze([
+  'horseProfiles', 'horseStats', 'horseRecords', 'personStats', 'skippedUnmapped'
+]);
+const SNAPSHOT_PAGE_MAX_FACTS = 8;
+
+function snapshotPageCounts(value, cursor) {
+  if (value === undefined && cursor === 0) {
+    return Object.fromEntries(SNAPSHOT_COUNT_FIELDS.map((field) => [field, 0]));
+  }
+  if (!value || typeof value !== 'object' || Array.isArray(value) ||
+      Object.keys(value).length !== SNAPSHOT_COUNT_FIELDS.length ||
+      SNAPSHOT_COUNT_FIELDS.some((field) => !Object.hasOwn(value, field) ||
+        !Number.isSafeInteger(value[field]) || value[field] < 0)) {
+    throw new Error('official snapshot page counts are invalid');
+  }
+  return Object.fromEntries(SNAPSHOT_COUNT_FIELDS.map((field) => [field, value[field]]));
+}
+
+function snapshotPageTasks(facts) {
+  const tasks = [];
+  const firstHorseTask = new Map();
+  for (const [field, insert] of [
+    ['horseProfiles', insertHorseProfile], ['horseStats', insertHorseStat],
+    ['horseRecords', insertHorseRecord], ['personStats', insertPersonStat]
+  ]) {
+    for (const fact of facts[field].values()) {
+      if (field !== 'personStats' && !firstHorseTask.has(fact.externalId)) {
+        firstHorseTask.set(fact.externalId, tasks.length);
+      }
+      tasks.push({ field, fact, insert });
+    }
+  }
+  return { tasks, firstHorseTask };
+}
+
+function validateSnapshotPageCheckpoint(tasks, firstHorseTask, cursor, counts) {
+  if (cursor > tasks.length) throw new Error('official snapshot page cursor is beyond the captured facts');
+  const prefix = { horseProfiles: 0, horseStats: 0, horseRecords: 0, personStats: 0 };
+  for (let index = 0; index < cursor; index += 1) prefix[tasks[index].field] += 1;
+  const accepted = Object.keys(prefix).reduce((sum, field) => sum + counts[field], 0);
+  const attemptedEntities = [...firstHorseTask.values()].filter((index) => index < cursor).length + prefix.personStats;
+  if (!Number.isSafeInteger(accepted) ||
+      Object.keys(prefix).some((field) => counts[field] > prefix[field]) ||
+      counts.skippedUnmapped > attemptedEntities || accepted + counts.skippedUnmapped > cursor ||
+      (accepted < cursor && counts.skippedUnmapped === 0)) {
+    throw new Error('official snapshot page counts do not match the cursor');
+  }
+}
+
+// The caller owns a durable cursor/counts checkpoint and an exclusive lease.
+// Replaying a page after a failed write or lost checkpoint is safe: counts are
+// advanced from the caller's prior checkpoint, never from a partial sync row.
+// Task ordering depends only on the immutable captured payload, before any ID
+// lookup. Incomplete pages stay invisible to readers requiring a complete sync.
+export async function syncOfficialSnapshotPage(env, sourceRecordId, { cursor = 0, counts: checkpointCounts, maxFacts = SNAPSHOT_PAGE_MAX_FACTS } = {}) {
+  if (!env.DB) throw new Error('DB is not configured');
+  if (!env.RAW_BUCKET?.get) throw new Error('RAW_BUCKET read access is not configured');
+  const id = String(sourceRecordId || '').trim();
+  if (!id) throw new Error('source_record_id is required');
+  if (!Number.isSafeInteger(cursor) || cursor < 0) throw new Error('official snapshot page cursor is invalid');
+  if (!Number.isSafeInteger(maxFacts) || maxFacts < 1 || maxFacts > SNAPSHOT_PAGE_MAX_FACTS) {
+    throw new Error('official snapshot page size must be between 1 and 8');
+  }
+  const counts = snapshotPageCounts(checkpointCounts, cursor);
+  const existingSync = await env.DB.prepare(`
+    SELECT status,horse_profile_count AS horseProfiles,horse_stat_count AS horseStats,
+      horse_record_count AS horseRecords,person_stat_count AS personStats,
+      skipped_unmapped_count AS skippedUnmapped
+    FROM official_snapshot_source_sync WHERE source_record_id=? LIMIT 1
+  `).bind(id).first();
+  if (existingSync?.status === 'complete') {
+    const completedCounts = snapshotPageCounts(Object.fromEntries(
+      SNAPSHOT_COUNT_FIELDS.map((field) => [field, existingSync[field]])
+    ), 0);
+    await verifySnapshotSourceCounts(env, id, completedCounts);
+    return { sourceRecordId: id, status: 'complete', done: true, nextCursor: cursor, counts: completedCounts, reused: true };
+  }
+  const source = await env.DB.prepare(`
+    SELECT id,source_type,fetched_at,raw_object_key,quality_status
+    FROM source_records WHERE id=? LIMIT 1
+  `).bind(id).first();
+  if (!source || source.source_type !== SOURCE_TYPE || source.quality_status !== NORMALIZED_QUALITY || !source.raw_object_key) {
+    throw new Error('source record is not a normalized official raw capture');
+  }
+  try {
+    const object = await env.RAW_BUCKET.get(source.raw_object_key);
+    if (!object) throw new Error('captured raw object was not found');
+    let payload;
+    try { payload = JSON.parse(await object.text()); }
+    catch (error) { throw new Error(`captured raw object is not valid JSON: ${error.message}`); }
+    const { tasks, firstHorseTask } = snapshotPageTasks(collectOfficialSnapshotFacts(payload));
+    validateSnapshotPageCheckpoint(tasks, firstHorseTask, cursor, counts);
+    const nextCursor = Math.min(tasks.length, cursor + maxFacts);
+    const mappedEntities = new Map();
+    for (let index = cursor; index < nextCursor; index += 1) {
+      const { field, fact, insert } = tasks[index];
+      const personType = field === 'personStats' ? fact.personType : 'horse';
+      const key = `${personType}:${fact.externalId}`;
+      if (!mappedEntities.has(key)) {
+        mappedEntities.set(key, await mappedId(env, `${personType}_external_ids`, `${personType}_id`, fact.externalId));
+      }
+      const entityId = mappedEntities.get(key);
+      if (!entityId) {
+        if (field === 'personStats' || firstHorseTask.get(fact.externalId) === index) counts.skippedUnmapped += 1;
+        continue;
+      }
+      await insert(env, source, entityId, fact);
+      counts[field] += 1;
+    }
+    validateSnapshotPageCheckpoint(tasks, firstHorseTask, nextCursor, counts);
+    const done = nextCursor === tasks.length;
+    if (done) {
+      await verifySnapshotSourceCounts(env, id, counts);
+      await markSource(env, id, 'complete', counts);
+    }
+    return { sourceRecordId: id, status: done ? 'complete' : 'running', done, nextCursor, counts, reused: false };
+  } catch (error) {
+    await markSource(env, id, 'failed', counts, String(error?.message || error).slice(0, 500));
+    throw error;
+  }
+}
+
 export async function syncOnePendingOfficialSnapshotSource(env, options = {}) {
   if (!env.DB || !env.RAW_BUCKET?.get) return { status: 'not_configured' };
   const minFetchedAt = options.minFetchedAt == null ? null : String(options.minFetchedAt);
@@ -514,6 +672,8 @@ export async function syncOnePendingOfficialSnapshotSource(env, options = {}) {
           AND sr.raw_object_key IS NOT NULL
           AND sr.fetched_at >= ?
           AND os.source_record_id IS NULL
+          AND NOT EXISTS (SELECT 1 FROM v75_backfill_jobs recovery
+            WHERE recovery.game_source_record_id=sr.id AND recovery.status IN ('running','failed'))
         ORDER BY sr.fetched_at ASC, sr.id ASC
         LIMIT 1
       `).bind(SOURCE_TYPE, NORMALIZED_QUALITY, minFetchedAt).first()
@@ -525,6 +685,8 @@ export async function syncOnePendingOfficialSnapshotSource(env, options = {}) {
           AND sr.quality_status = ?
           AND sr.raw_object_key IS NOT NULL
           AND os.source_record_id IS NULL
+          AND NOT EXISTS (SELECT 1 FROM v75_backfill_jobs recovery
+            WHERE recovery.game_source_record_id=sr.id AND recovery.status IN ('running','failed'))
         ORDER BY sr.fetched_at ASC, sr.id ASC
         LIMIT 1
       `).bind(SOURCE_TYPE, NORMALIZED_QUALITY).first();
