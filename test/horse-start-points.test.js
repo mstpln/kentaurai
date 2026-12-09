@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createTestEnv } from './helpers/d1.js';
-import { syncHorseStartPointsFromSource, syncOnePendingHorseStartPointSource, verifiedOfficialStartPoints } from '../src/import/official-start-points.js';
+import { syncHorseStartPointsFromSource, syncHorseStartPointsPage, syncOnePendingHorseStartPointSource, verifiedOfficialStartPoints } from '../src/import/official-start-points.js';
 import { getHorseRankings, getHorseDetailStatistics } from '../src/statistics/horses-complete.js';
 
 function putHorse(db, id='horse-a', externalId='100') {
@@ -96,4 +96,31 @@ test('source sync records schema failures without inventing a value', async () =
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM horse_start_points').get().n,0);
   const sync=db.prepare('SELECT status,error_message FROM horse_start_point_source_sync WHERE source_record_id=?').get('source-bad');
   assert.equal(sync.status,'failed');assert.match(sync.error_message,/startPoints/);
+});
+
+test('paged Start Points promotion resumes at immutable cursor and never duplicates previously written rows', async () => {
+  const { db, env } = createTestEnv();
+  for (let i = 1; i <= 3; i++) putHorse(db, 'horse-' + i, String(100 + i));
+  const starts = [1, 2, 3].map(i => ({ horse: { id: String(100 + i),
+    statistics: { life: { startPoints: i * 100 } } } }));
+  env.RAW_BUCKET = rawBucket({ three: { races: [{ id: null, starts }] } });
+  source(db, 'paged-source', '2026-09-11T10:00:00Z', 'three');
+  const first = await syncHorseStartPointsPage(env, 'paged-source', { cursor: 0, maxHorses: 2 });
+  assert.equal(first.done, false);
+  assert.equal(first.nextCursor, 2);
+  assert.equal(db.prepare("SELECT COUNT(*) n FROM horse_start_points").get().n, 2);
+  assert.equal(db.prepare("SELECT status FROM horse_start_point_source_sync WHERE source_record_id='paged-source'").get(), undefined);
+  const replay = await syncHorseStartPointsPage(env, 'paged-source', { cursor: 0, maxHorses: 2 });
+  assert.equal(replay.nextCursor, 2);
+  assert.equal(db.prepare("SELECT COUNT(*) n FROM horse_start_points").get().n, 2);
+  const final = await syncHorseStartPointsPage(env, 'paged-source', { cursor: 2, maxHorses: 2 });
+  assert.equal(final.done, true);
+  assert.equal(final.nextCursor, 3);
+  assert.equal(db.prepare("SELECT COUNT(*) n FROM horse_start_points").get().n, 3);
+  const receipt = db.prepare("SELECT status,horse_observation_count FROM horse_start_point_source_sync WHERE source_record_id='paged-source'").get();
+  assert.equal(receipt.status, 'complete');
+  assert.equal(receipt.horse_observation_count, 3);
+  await syncHorseStartPointsPage(env, 'paged-source', { cursor: 2, maxHorses: 2 });
+  assert.equal(db.prepare("SELECT COUNT(*) n FROM horse_start_points").get().n, 3);
+  await assert.rejects(() => syncHorseStartPointsPage(env, 'paged-source', { cursor: 4 }), /cursor exceeds/);
 });

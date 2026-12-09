@@ -105,6 +105,7 @@ test('V75 snapshot recovery accepts bounded pages before finalization and clears
   const { env, db, d1Metrics } = createTestEnv();
   const { job, state, fetchImpl } = await reachSnapshots(env);
   const sourceId = state.game_source_record_id;
+  assert.equal(state.start_points_cursor, 14);
   assert.equal(state.snapshot_cursor, 0);
   assert.deepEqual(JSON.parse(state.snapshot_counts_json), zeroSnapshotCounts());
   const before = d1Metrics.statements;
@@ -127,6 +128,7 @@ test('V75 snapshot recovery accepts bounded pages before finalization and clears
   assert.equal(db.prepare('SELECT COUNT(*) n FROM official_snapshot_observations WHERE source_record_id=?').get(sourceId).n, 14);
   const completed = await finish(env, job.id, fetchImpl);
   assert.equal(completed.processed_rounds, 1);
+  assert.equal(completed.start_points_cursor, 0);
   assert.equal(completed.snapshot_cursor, 0);
   assert.deepEqual(JSON.parse(completed.snapshot_counts_json), zeroSnapshotCounts());
 });

@@ -6,7 +6,7 @@ import { sourceFailureRetryDelayMs } from '../provider/source-error.js';
 import { activeGameIdsFromCalendar } from './official-live-scheduled.js';
 import { normalizeCapturedOfficialGameSequential } from './official-live-sequential.js';
 import { repairCapturedOfficialClosingMarket, validateOfficialGamePayload } from './official-live.js';
-import { syncHorseStartPointsFromSource } from './official-start-points.js';
+import { syncHorseStartPointsPage } from './official-start-points.js';
 import { syncOfficialSnapshotPage } from './official-snapshots.js';
 import { getFinalGameResult, parseFinalGameResultPayload, persistFinalGameResult } from '../game-final-result-v1.js';
 import { runNextPostRaceSettlement } from '../post-race-settlement-v1.js';
@@ -16,7 +16,7 @@ import { verifiedOfficialRaceResultSql } from '../official-result-provenance.js'
 
 export const V75_BACKFILL_VERSION = 'v75-backfill-v1';
 export const V75_BACKFILL_MAX_DAYS = 366;
-export const V75_BACKFILL_NORMALIZE_STEPS = 8;
+export const V75_BACKFILL_NORMALIZE_STEPS = 4;
 export const V75_BACKFILL_SNAPSHOT_FACTS_PER_STEP = 8;
 const LEASE_MS = 4 * 60_000;
 const RETRY_MS = 5 * 60_000;
@@ -220,7 +220,7 @@ function finalFactsReady(payload) {
 async function refreshFinalFacts(env, job, token, now, reason) {
   await updateCheckpoint(env, job, token, {
     phase: 'game', refresh_game: 1, game_source_record_id: null, normalize_cursor: 0,
-    ...resetSnapshots()
+    start_points_cursor: 0, ...resetSnapshots()
   });
   return waitFor(env, job, token, now, reason);
 }
@@ -260,8 +260,8 @@ async function stepPhase(env, job, token, now, options) {
     if (!finalFactsReady(captured.payload)) return refreshFinalFacts(env, job, token, now, 'official_final_details_pending');
     await captureV75BackfillBaseline(env, { jobId:job.id,sourceRecordId:captured.source.id,payload:captured.payload,now });
     await updateCheckpoint(env, job, token, {
-      game_source_record_id: captured.source.id, normalize_cursor: 0, phase: 'normalize', refresh_game: 0,
-      game_source_reused: captured.reused ? 1 : 0, ...resetSnapshots()
+      game_source_record_id: captured.source.id, normalize_cursor: 0, start_points_cursor: 0,
+      phase: 'normalize', refresh_game: 0, game_source_reused: captured.reused ? 1 : 0, ...resetSnapshots()
     });
     return { status: 'running', reused: captured.reused };
   }
@@ -282,9 +282,21 @@ async function stepPhase(env, job, token, now, options) {
   }
 
   if (job.phase === 'start_points') {
-    await syncHorseStartPointsFromSource(env, job.game_source_record_id);
-    await updateCheckpoint(env, job, token, { phase: 'snapshots' });
-    return { status: 'running' };
+    const progress = await syncHorseStartPointsPage(env, job.game_source_record_id, {
+      cursor: job.start_points_cursor, maxHorses: 8
+    });
+    if (typeof progress.done !== 'boolean'
+      || !Number.isSafeInteger(progress.nextCursor)
+      || progress.nextCursor < job.start_points_cursor
+      || progress.nextCursor - job.start_points_cursor > 8
+      || (!progress.done && progress.nextCursor === job.start_points_cursor)) {
+      throw new Error('V75 startPoints page did not advance safely');
+    }
+    await updateCheckpoint(env, job, token, {
+      start_points_cursor: progress.nextCursor,
+      phase: progress.done ? 'snapshots' : 'start_points'
+    });
+    return { status: 'running', startPointsComplete: progress.done };
   }
   if (job.phase === 'snapshots') {
     const counts = snapshotCounts(job.snapshot_counts_json);
@@ -340,7 +352,7 @@ async function stepPhase(env, job, token, now, options) {
     await updateCheckpoint(env, job, token, {
       next_game_index: nextIndex, processed_rounds: job.processed_rounds + 1,
       reused_rounds: job.reused_rounds + job.game_source_reused, game_source_reused: 0,
-      game_source_record_id: null, normalize_cursor: 0, ...resetSnapshots(),
+      game_source_record_id: null, normalize_cursor: 0, start_points_cursor: 0, ...resetSnapshots(),
       phase: nextIndex < JSON.parse(job.game_ids_json).length ? 'game' : 'xlabs'
     });
     return { status: 'running', recoveredRound: true, coverage };
@@ -384,7 +396,7 @@ async function stepPhase(env, job, token, now, options) {
       next_date: next, phase: 'calendar', status: done ? 'completed' : 'running',
       processed_dates: job.processed_dates + 1, calendar_source_record_id: null,
       game_ids_json: '[]', next_game_index: 0, game_source_record_id: null,
-      normalize_cursor: 0, ...resetSnapshots(), refresh_game: 0, game_source_reused: 0, xlabs_job_id: null, completed_at: done ? now : null
+      normalize_cursor: 0, start_points_cursor: 0, ...resetSnapshots(), refresh_game: 0, game_source_reused: 0, xlabs_job_id: null, completed_at: done ? now : null
     });
     return { status: done ? 'completed' : 'running' };
   }

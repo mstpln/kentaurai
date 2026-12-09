@@ -15,7 +15,7 @@ const RANGE = { startDate: '2026-11-28', endDate: '2026-12-08' };
 const json = (body, status = 200) => new Response(JSON.stringify(body), { status });
 const state = changes => ({ id: 'synthetic-job', status: 'running', phase: 'calendar',
   start_date: RANGE.startDate, end_date: RANGE.endDate, next_date: RANGE.endDate,
-  next_game_index: 0, normalize_cursor: 0, snapshot_cursor: 0, processed_dates: 0, processed_rounds: 0,
+  next_game_index: 0, normalize_cursor: 0, start_points_cursor: 0, snapshot_cursor: 0, processed_dates: 0, processed_rounds: 0,
   consecutive_errors: 0, next_check_at: null, last_error: 'PRIVATE_NOT_FOR_LOGS', ...changes });
 const expected = { rounds: 1, races: 7, legLinks: 7, entries: 14, activeResults: 14, closingMarket: 14, payouts: 3 };
 const zero = Object.fromEntries(Object.keys(expected).map(key => [key, 0]));
