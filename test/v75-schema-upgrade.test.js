@@ -129,7 +129,7 @@ test('Start Points page migration preserves an interrupted V75 job and existing 
   const existing = db.prepare('SELECT * FROM horse_start_points').all();
   db.exec(readFileSync(new URL('0076_v75_start_points_checkpoints.sql', migrationDir), 'utf8'));
   const { start_points_cursor, ...job } = db.prepare('SELECT * FROM v75_backfill_jobs').get();
-  assert.deepEqual(job, original);
+  assert.deepEqual(job, { ...original });
   assert.equal(start_points_cursor, 0);
   assert.deepEqual(db.prepare('SELECT * FROM horse_start_points').all(), existing);
   assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(), []);

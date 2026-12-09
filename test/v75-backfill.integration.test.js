@@ -19,7 +19,7 @@ function race(number) {
     starts: [1, 2].map(start => ({
       id: `${DATE}_7_${number}_${start}`, number: start, postPosition: start, distance: 1000, scratched: false,
       horse: { id: 980000 + number * 10 + start, name: `Synthetic recovery horse ${number}-${start}`,
-        age: 5, sex: 'gelding', money: 120000, statistics: { life: { startPoints: 1500 } },
+        age: 5, sex: 'gelding', money: 120000, startPoints: 1500,
         trainer: { id: 970000 + start, firstName: 'Synthetic', lastName: `Trainer ${start}` } },
       driver: { id: 960000 + start, firstName: 'Synthetic', lastName: `Driver ${start}` },
       pools: { V75: { betDistribution: start === 1 ? 6000 : 4000 }, vinnare: { odds: start === 1 ? 200 : 300 } },
@@ -105,7 +105,7 @@ test('V75 snapshot recovery accepts bounded pages before finalization and clears
   const { env, db, d1Metrics } = createTestEnv();
   const { job, state, fetchImpl } = await reachSnapshots(env);
   const sourceId = state.game_source_record_id;
-  assert.equal(state.start_points_cursor, 14);
+  assert.equal(state.start_points_cursor, 0);
   assert.equal(state.snapshot_cursor, 0);
   assert.deepEqual(JSON.parse(state.snapshot_counts_json), zeroSnapshotCounts());
   const before = d1Metrics.statements;
