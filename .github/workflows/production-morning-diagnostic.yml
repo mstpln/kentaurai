@@ -65,7 +65,7 @@ jobs:
             '| Date | Recorded state | Last active stage | Essential stages / 6 | Stage failures |',
             '|---|---|---|---:|---:|'];
           for(const row of rows) {
-            if(!/^20\\d{2}-\\d{2}-\\d{2}$/.test(row.run_date)
+            if(!/^20\d{2}-\d{2}-\d{2}$/.test(row.run_date)
               || !allowedStatus.has(row.run_status)
               || !allowedStages.has(row.last_active_stage)
               || !safeInt(row.essential_completed)
@@ -74,7 +74,7 @@ jobs:
             body.push(`| ${row.run_date} | ${row.run_status} | ${row.last_active_stage} | ${row.essential_completed}/6 | ${row.failed_stages} |`);
           }
           if(!rows.length) body.push('| No recent orchestrator records | — | — | — | — |');
-          const report=body.join('\\n')+'\\n';
+          const report=body.join('\n')+'\n';
           appendFileSync(process.env.GITHUB_STEP_SUMMARY, report);
           process.stdout.write(report);
           NODE
