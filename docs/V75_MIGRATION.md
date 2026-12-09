@@ -293,3 +293,15 @@ production data has already been imported.
 
 Research and implementation date: 2026-12-08. Future product changes need
 new verified rules; do not infer them from the product name alone.
+
+## Recovery timeout correction (migration 0076)
+
+Start Points promotion now handles at most eight unique horse observations per
+request with a durable `start_points_cursor`. A partial or interrupted page
+is replayed from its last accepted cursor; source/horse uniqueness prevents
+duplicate observations, and the source is marked complete only after the final
+page. Existing recovery jobs resume from cursor zero for this phase, checking
+already saved observations. Normalization performs at most four chunks per
+request, and the Actions client reserves time at the end of each run rather
+than starting a new sixty-second request too close to its deadline. This
+addresses the uncertain transport outcome observed on continuation 3.

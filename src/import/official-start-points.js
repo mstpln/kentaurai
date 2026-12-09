@@ -166,6 +166,49 @@ export async function syncHorseStartPointsFromSource(env, sourceRecordId) {
   }
 }
 
+// The recovery cursor follows immutable source order. A failed page can be
+// replayed without duplicate observations; only the final page marks complete.
+export async function syncHorseStartPointsPage(env, sourceRecordId, { cursor = 0, maxHorses = 8 } = {}) {
+  if (!env.DB) throw new Error('DB is not configured');
+  if (!env.RAW_BUCKET?.get) throw new Error('RAW_BUCKET read access is not configured');
+  if (!Number.isSafeInteger(cursor) || cursor < 0
+    || !Number.isSafeInteger(maxHorses) || maxHorses < 1 || maxHorses > 8) {
+    throw new Error('startPoints page cursor or size is invalid');
+  }
+  const id = String(sourceRecordId || '').trim();
+  if (!id) throw new Error('source_record_id is required');
+  const source = await env.DB.prepare(`
+    SELECT id, source_type, fetched_at, raw_object_key, quality_status
+    FROM source_records WHERE id = ? LIMIT 1
+  `).bind(id).first();
+  if (!source || source.source_type !== SOURCE_TYPE
+    || source.quality_status !== NORMALIZED_QUALITY || !source.raw_object_key) {
+    throw new Error('source record is not a normalized official raw capture');
+  }
+  const object = await env.RAW_BUCKET.get(source.raw_object_key);
+  if (!object) throw new Error('captured raw object was not found');
+  let payload;
+  try { payload = JSON.parse(await object.text()); }
+  catch { throw new Error('captured raw object is not valid JSON'); }
+  const entries = [...collectHorseStartPoints(payload).entries()];
+  if (cursor > entries.length) throw new Error('startPoints cursor exceeds source observations');
+  const nextCursor = Math.min(cursor + maxHorses, entries.length);
+  for (const [externalHorseId, observation] of entries.slice(cursor, nextCursor)) {
+    const horseId = await mapHorseId(env, externalHorseId);
+    if (!horseId) continue;
+    const raceEntryId = await mapRaceEntryId(env, horseId, observation.raceExternalId);
+    await storeObservation(env, source, horseId, observation.points, raceEntryId);
+  }
+  const done = nextCursor === entries.length;
+  if (done) {
+    const row = await env.DB.prepare(
+      'SELECT COUNT(*) AS n FROM horse_start_points WHERE source_record_id=?'
+    ).bind(id).first();
+    await markSource(env, id, 'complete', Number(row?.n ?? 0));
+  }
+  return { sourceRecordId: id, done, nextCursor, total: entries.length };
+}
+
 export async function syncOnePendingHorseStartPointSource(env, options = {}) {
   if (!env.DB || !env.RAW_BUCKET?.get) return { status: 'not_configured' };
   const minFetchedAt = options.minFetchedAt == null ? null : String(options.minFetchedAt);
@@ -179,6 +222,10 @@ export async function syncOnePendingHorseStartPointSource(env, options = {}) {
           AND sr.raw_object_key IS NOT NULL
           AND sr.fetched_at >= ?
           AND hs.source_record_id IS NULL
+          AND NOT EXISTS (
+            SELECT 1 FROM v75_backfill_jobs vb
+            WHERE vb.game_source_record_id = sr.id AND vb.status IN ('running','failed')
+          )
         ORDER BY sr.fetched_at DESC, sr.id DESC
         LIMIT 1
       `).bind(SOURCE_TYPE, NORMALIZED_QUALITY, minFetchedAt).first()
@@ -190,6 +237,10 @@ export async function syncOnePendingHorseStartPointSource(env, options = {}) {
           AND sr.quality_status = ?
           AND sr.raw_object_key IS NOT NULL
           AND hs.source_record_id IS NULL
+          AND NOT EXISTS (
+            SELECT 1 FROM v75_backfill_jobs vb
+            WHERE vb.game_source_record_id = sr.id AND vb.status IN ('running','failed')
+          )
         ORDER BY sr.fetched_at DESC, sr.id DESC
         LIMIT 1
       `).bind(SOURCE_TYPE, NORMALIZED_QUALITY).first();

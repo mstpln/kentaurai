@@ -46,6 +46,7 @@ function checkState(value, range, jobId = null) {
   count(value.consecutive_errors);
   // Older progress responses have no snapshot cursor. New responses expose
   // only the numeric checkpoint, never the private per-family state JSON.
+  if (Object.hasOwn(value, 'start_points_cursor')) count(value.start_points_cursor);
   if (Object.hasOwn(value, 'snapshot_cursor')) {
     count(value.snapshot_cursor);
     if (value.snapshot_cursor > 1_000_000) throw new Error('v75_recovery_response_invalid');
@@ -153,18 +154,22 @@ export async function runProductionV75Recovery({ workerUrl, token, deploymentSha
   }
   let state = null, jobId = null, steps = 0, madeProgress = false, failure = null;
   const started = now();
+  // Never start a potentially 60-second POST at the end of the run window.
+  // Reserve time for the response and for the read-only coverage report.
+  const reserveMs = Math.min(75_000, Math.floor(maxDurationMs / 4));
+  const stopStartingAt = maxDurationMs - reserveMs;
   try {
     state = checkState(await call('start', 'POST', {
       start_date: startDate, end_date: endDate, resume: resumeFailed
     }), range);
     jobId = state.id;
-    while (state.status === 'running' && steps < maxSteps && now() - started < maxDurationMs) {
+    while (state.status === 'running' && steps < maxSteps && now() - started < stopStartingAt) {
       if (state.next_check_at && Date.parse(state.next_check_at) > now()) break;
-      const previous = [state.phase, state.next_date, state.next_game_index, state.normalize_cursor, state.snapshot_cursor ?? 0,
+      const previous = [state.phase, state.next_date, state.next_game_index, state.normalize_cursor, state.start_points_cursor ?? 0, state.snapshot_cursor ?? 0,
         state.processed_dates, state.processed_rounds].join('|');
       state = checkState(await call('step', 'POST', { job_id: jobId }), range, jobId);
       steps++;
-      const current = [state.phase, state.next_date, state.next_game_index, state.normalize_cursor, state.snapshot_cursor ?? 0,
+      const current = [state.phase, state.next_date, state.next_game_index, state.normalize_cursor, state.start_points_cursor ?? 0, state.snapshot_cursor ?? 0,
         state.processed_dates, state.processed_rounds].join('|');
       madeProgress ||= previous !== current;
       emit({ status: state.status, phase: state.phase, processedDates: state.processed_dates,
@@ -190,7 +195,7 @@ export async function runProductionV75Recovery({ workerUrl, token, deploymentSha
   const pending = state.next_check_at && Date.parse(state.next_check_at) > now();
   const shouldContinue = !failure && state.status === 'running' && !pending
     && state.consecutive_errors === 0 && madeProgress
-    && (steps >= maxSteps || now() - started >= maxDurationMs);
+    && (steps >= maxSteps || now() - started >= stopStartingAt);
   const outcome = complete ? 'Complete' : failure ? 'Stopped: ' + failure
     : shouldContinue ? 'Checkpoint saved; continuing in another bounded run'
       : 'Paused; rerun the same date range to continue';

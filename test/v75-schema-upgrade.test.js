@@ -109,3 +109,32 @@ test('snapshot checkpoint migration preserves a paused job and its already persi
   assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(), []);
   db.close();
 });
+
+test('Start Points page migration preserves an interrupted V75 job and existing observations', () => {
+  const db = oldDatabase();
+  for (const name of ['0072_v75_game_support.sql', '0073_v75_backfill_jobs.sql',
+    '0074_v75_backfill_reporting.sql', '0075_v75_snapshot_checkpoints.sql']) {
+    db.exec(readFileSync(new URL(name, migrationDir), 'utf8'));
+  }
+  db.exec(`INSERT INTO source_records(id,source_type,external_id,fetched_at,raw_object_key,quality_status)
+    VALUES('source-sp','official_provider','game:synthetic','2026-12-08T10:00:00Z',
+      'synthetic-only','normalized_verified_subset');
+    INSERT INTO horses(id,canonical_name) VALUES('horse-sp','Synthetic Start Points horse');
+    INSERT INTO horse_start_points(id,horse_id,points,observed_at,source_record_id)
+      VALUES('sp-existing','horse-sp',900,'2026-12-08T10:00:00Z','source-sp');
+    INSERT INTO v75_backfill_jobs(id,start_date,end_date,next_date,phase,status,game_source_record_id,
+      normalize_cursor,snapshot_cursor)
+      VALUES('job-sp','2026-11-28','2026-12-08','2026-12-05','start_points','running','source-sp',90,8);`);
+  const original = db.prepare('SELECT * FROM v75_backfill_jobs').get();
+  const existing = db.prepare('SELECT * FROM horse_start_points').all();
+  db.exec(readFileSync(new URL('0076_v75_start_points_checkpoints.sql', migrationDir), 'utf8'));
+  const { start_points_cursor, ...job } = db.prepare('SELECT * FROM v75_backfill_jobs').get();
+  assert.deepEqual(job, { ...original });
+  assert.equal(start_points_cursor, 0);
+  assert.deepEqual(db.prepare('SELECT * FROM horse_start_points').all(), existing);
+  assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(), []);
+  assert.throws(() => db.prepare('UPDATE v75_backfill_jobs SET start_points_cursor=-1').run(), /CHECK/);
+  assert.throws(() => db.prepare('UPDATE v75_backfill_jobs SET start_points_cursor=0.5').run(), /CHECK/);
+  assert.equal(db.prepare("SELECT COUNT(*) n FROM sqlite_master WHERE type='index' AND name='idx_horse_start_points_source'").get().n, 1);
+  db.close();
+});
