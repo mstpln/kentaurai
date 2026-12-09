@@ -987,7 +987,8 @@ export async function handleScheduled(controller, env, options = {}) {
     const missingEssentials = essential.filter(name => !parts.some(
       part => part.name === name && part.ok === true && !part.skipped
     ));
-    const deferredByWindow = parts.some(part => part.reason === 'morning_time_window');
+    const deferredByWindow = parts.some(part => essential.includes(part.name)
+      && part.reason === 'morning_time_window');
     const terminalRecoveryGap = final && recovery && deferredByWindow && missingEssentials.length > 0;
     const metadata = {
       ...stored, cron:LIVE_MORNING_CRON, scheduledAt:stored.scheduledAt || scheduledAt,
@@ -1001,7 +1002,7 @@ export async function handleScheduled(controller, env, options = {}) {
       WHERE id = ? AND source_type = 'scheduled_orchestrator'
     `).bind(
       final ? (failures.length || terminalRecoveryGap ? 'failed'
-        : deferredByWindow ? 'running' : 'success') : 'running',
+        : deferredByWindow && missingEssentials.length ? 'running' : 'success') : 'running',
       final ? new Date().toISOString() : null,
       failures.length + (terminalRecoveryGap ? missingEssentials.length : 0),
       failures.length || terminalRecoveryGap
