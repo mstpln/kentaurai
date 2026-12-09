@@ -81,9 +81,13 @@ const LIVE_MORNING_CRON = '15 5 * * *';
 const MORNING_RECOVERY_CRON = '45 5 * * *';
 const RECOVERY_INACTIVE_MS = 12 * 60_000;
 const RECOVERY_MIN_PRIMARY_AGE_MS = 18 * 60_000;
-const DAILY_LIVE_NORMALIZE_RUNS = 16;
-const DAILY_OFFICIAL_BATCH_RUNS = 10;
-const DAILY_XLABS_BATCH_RUNS = 3;
+// Each Cron must leave room for the second 05:45 UTC continuation. Cloudflare
+// enforces a finite scheduled-execution window; completing a source chunk and
+// saving its checkpoint is safer than starting unbounded historical work.
+const MORNING_CRON_WORK_WINDOW_MS = 8 * 60_000;
+const DAILY_LIVE_NORMALIZE_RUNS = 4;
+const DAILY_OFFICIAL_BATCH_RUNS = 3;
+const DAILY_XLABS_BATCH_RUNS = 2;
 const MAX_REFERENCE_IMPORT_BYTES = 1024 * 1024;
 const MAX_REFERENCE_MULTIPART_BYTES = MAX_REFERENCE_IMPORT_BYTES + 64 * 1024;
 
@@ -919,7 +923,10 @@ export async function handleScheduled(controller, env, options = {}) {
   const scheduledAt = new Date(controller.scheduledTime || Date.now()).toISOString();
   const day = scheduledAt.slice(0, 10);
   const id = `cron_${day.replaceAll('-', '')}`;
+  const clock = typeof options.clock === 'function' ? options.clock : Date.now;
+  const wallStartMs = clock();
   const startedAt = new Date().toISOString();
+  let activeStage = null;
   let saved = await env.DB.prepare(`
     SELECT id, started_at, status, metadata_json
     FROM import_runs WHERE id = ? AND source_type = 'scheduled_orchestrator'
@@ -977,9 +984,15 @@ export async function handleScheduled(controller, env, options = {}) {
 
   async function checkpoint(final = false) {
     const failures = parts.filter(part => part.ok === false);
+    const missingEssentials = essential.filter(name => !parts.some(
+      part => part.name === name && part.ok === true && !part.skipped
+    ));
+    const deferredByWindow = parts.some(part => part.reason === 'morning_time_window');
+    const terminalRecoveryGap = final && recovery && deferredByWindow && missingEssentials.length > 0;
     const metadata = {
       ...stored, cron:LIVE_MORNING_CRON, scheduledAt:stored.scheduledAt || scheduledAt,
-      checkpointAt:new Date().toISOString(), recoveryAttempted:recovery || Boolean(stored.recoveryAttempted),
+      checkpointAt:new Date().toISOString(), activeStage,
+      recoveryAttempted:recovery || Boolean(stored.recoveryAttempted),
       safety, usagePressure, parts
     };
     await env.DB.prepare(`
@@ -987,10 +1000,17 @@ export async function handleScheduled(controller, env, options = {}) {
       SET status = ?, finished_at = ?, error_count = ?, error_json = ?, metadata_json = ?
       WHERE id = ? AND source_type = 'scheduled_orchestrator'
     `).bind(
-      final ? (failures.length ? 'failed' : 'success') : 'running',
+      final ? (failures.length || terminalRecoveryGap ? 'failed'
+        : deferredByWindow ? 'running' : 'success') : 'running',
       final ? new Date().toISOString() : null,
-      failures.length,
-      failures.length ? JSON.stringify(failures.map(({ name, error }) => ({ name, error }))) : null,
+      failures.length + (terminalRecoveryGap ? missingEssentials.length : 0),
+      failures.length || terminalRecoveryGap
+        ? JSON.stringify([
+          ...failures.map(({ name, error }) => ({ name, error })),
+          ...(terminalRecoveryGap ? missingEssentials.map(name => ({
+            name, error:'morning_window_exhausted_before_essential_stage'
+          })) : [])
+        ]) : null,
       JSON.stringify(metadata), id
     ).run();
     stored = metadata;
@@ -1056,8 +1076,19 @@ export async function handleScheduled(controller, env, options = {}) {
       await record(skippedScheduledPart(name, decision.reason));
       return;
     }
+    // Never start another heavy operation at the end of the run window. The
+    // existing 05:45 UTC recovery Cron resumes essentials not marked complete.
+    // Supporting stages can wait for the next daily pass.
+    if (clock() - wallStartMs >= MORNING_CRON_WORK_WINDOW_MS) {
+      await record(skippedScheduledPart(name, 'morning_time_window'));
+      return;
+    }
     const stageAction = options.stageActions?.[name] || action;
-    await record(await runScheduledPart(name, env, observedEnv => stageAction(observedEnv)));
+    activeStage = name;
+    await checkpoint(); // Durable evidence of the exact stage if runtime terminates.
+    const outcome = await runScheduledPart(name, env, observedEnv => stageAction(observedEnv));
+    activeStage = null;
+    await record(outcome);
   }
 
   const recentPromotionCutoff = new Date(Number(controller.scheduledTime || Date.now()) - 3 * 86_400_000).toISOString();
