@@ -1,0 +1,80 @@
+name: Diagnose morning Cron stage health (read-only)
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - '.github/production-release-v060.trigger'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  diagnose:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Checkout reviewed source
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - name: Read last seven days of sanitized orchestrator counts
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "$CLOUDFLARE_API_TOKEN"
+          test -n "$CLOUDFLARE_ACCOUNT_ID"
+          report="$RUNNER_TEMP/morning-cron-report.json"
+          trap 'rm -f "$report"' EXIT
+          npx --yes wrangler@4.114.0 d1 execute kentaurai --remote --json \
+            --command "
+              SELECT substr(ir.started_at,1,10) AS run_date,
+                ir.status AS run_status,
+                ir.error_count AS recorded_errors,
+                COALESCE(json_extract(ir.metadata_json,'$.activeStage'),'unknown') AS last_active_stage,
+                (SELECT COUNT(*) FROM json_each(ir.metadata_json,'$.parts') part
+                  WHERE json_extract(part.value,'$.ok')=1
+                  AND COALESCE(json_extract(part.value,'$.skipped'),0)=0
+                  AND json_extract(part.value,'$.name') IN
+                    ('live_capture_morning','live_normalize_morning','official_daily_incremental',
+                     'post_race_settlement','manual_system_settlement','xlabs_daily_incremental')
+                ) AS essential_completed,
+                (SELECT COUNT(*) FROM json_each(ir.metadata_json,'$.parts') part
+                  WHERE json_extract(part.value,'$.ok')=0
+                ) AS failed_stages
+              FROM import_runs ir
+              WHERE ir.source_type='scheduled_orchestrator'
+                AND julianday(ir.started_at)>=julianday('now','-7 days')
+              ORDER BY ir.started_at DESC LIMIT 10;
+            " > "$report"
+          REPORT="$report" node --input-type=module <<'NODE'
+          import { readFileSync, appendFileSync } from 'node:fs';
+          const value=JSON.parse(readFileSync(process.env.REPORT,'utf8'));
+          if (!Array.isArray(value)||value.some(x=>x.success!==true)) throw new Error('morning_diagnostic_unavailable');
+          const allowedStages=new Set(['unknown','none','live_capture_morning','live_normalize_morning',
+            'official_daily_incremental','post_race_settlement','manual_system_settlement',
+            'xlabs_daily_incremental','recent_start_points_promotion','recent_official_snapshot_promotion']);
+          const allowedStatus=new Set(['running','success','failed']);
+          const rows=value.flatMap(x=>x.results||[]);
+          const safeInt=n=>Number.isSafeInteger(n)&&n>=0&&n<=1000;
+          const body=['## Morning Cron diagnostic (read-only)','',
+            'Only run dates, stage counts and known stage names are displayed. No race data, credentials, IDs or error messages.','',
+            '| Date | Recorded state | Last active stage | Essential stages / 6 | Stage failures |',
+            '|---|---|---|---:|---:|'];
+          for(const row of rows) {
+            if(!/^20\\d{2}-\\d{2}-\\d{2}$/.test(row.run_date)
+              || !allowedStatus.has(row.run_status)
+              || !allowedStages.has(row.last_active_stage)
+              || !safeInt(row.essential_completed)
+              || !safeInt(row.failed_stages)
+              || !safeInt(row.recorded_errors)) throw new Error('morning_diagnostic_response_unverified');
+            body.push(`| ${row.run_date} | ${row.run_status} | ${row.last_active_stage} | ${row.essential_completed}/6 | ${row.failed_stages} |`);
+          }
+          if(!rows.length) body.push('| No recent orchestrator records | — | — | — | — |');
+          const report=body.join('\\n')+'\\n';
+          appendFileSync(process.env.GITHUB_STEP_SUMMARY, report);
+          process.stdout.write(report);
+          NODE
