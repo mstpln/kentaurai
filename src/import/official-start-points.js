@@ -222,6 +222,10 @@ export async function syncOnePendingHorseStartPointSource(env, options = {}) {
           AND sr.raw_object_key IS NOT NULL
           AND sr.fetched_at >= ?
           AND hs.source_record_id IS NULL
+          AND NOT EXISTS (
+            SELECT 1 FROM v75_backfill_jobs vb
+            WHERE vb.game_source_record_id = sr.id AND vb.status IN ('running','failed')
+          )
         ORDER BY sr.fetched_at DESC, sr.id DESC
         LIMIT 1
       `).bind(SOURCE_TYPE, NORMALIZED_QUALITY, minFetchedAt).first()
@@ -233,6 +237,10 @@ export async function syncOnePendingHorseStartPointSource(env, options = {}) {
           AND sr.quality_status = ?
           AND sr.raw_object_key IS NOT NULL
           AND hs.source_record_id IS NULL
+          AND NOT EXISTS (
+            SELECT 1 FROM v75_backfill_jobs vb
+            WHERE vb.game_source_record_id = sr.id AND vb.status IN ('running','failed')
+          )
         ORDER BY sr.fetched_at DESC, sr.id DESC
         LIMIT 1
       `).bind(SOURCE_TYPE, NORMALIZED_QUALITY).first();
