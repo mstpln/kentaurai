@@ -127,6 +127,9 @@ test('primary Cron stops launching stages at the work window and recovery finish
   assert.equal(JSON.parse(saved.metadata_json).activeStage,null);
   assert.deepEqual(JSON.parse(saved.metadata_json).parts.filter(p=>p.ok&&!p.skipped).map(p=>p.name),
     ['live_capture_morning']);
+  // Simulate the real 30-minute separation between the two Cloudflare triggers.
+  db.prepare("UPDATE import_runs SET started_at=?, metadata_json=json_set(metadata_json,'$.checkpointAt',?) WHERE id=?")
+    .run(day+'T05:15:00.000Z',day+'T05:23:00.000Z',id);
   elapsed=0;
   const second=await handleScheduled(recover,env,{clock:()=>elapsed,stageActions:actions});
   assert.equal(second.recovery,true);
