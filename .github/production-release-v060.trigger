@@ -1,3 +1,3 @@
 release=kentaurai-v0.6.0
-source_main=f420b4b3588f88e6233bd86bbfdb1abfe60c1465
-release_nonce=2026-12-09-v75-start-points-recovery-pr351
+source_main=7204912204bc6d28ab10be1243898727e5a930f3
+release_nonce=2026-12-09-morning-cron-guard-pr352
