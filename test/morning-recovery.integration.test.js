@@ -122,8 +122,9 @@ test('primary Cron stops launching stages at the work window and recovery finish
   assert.deepEqual(seen,['live_capture_morning']);
   assert.equal(first.parts.find(part=>part.name==='live_normalize_morning').reason,'morning_time_window');
   const id='cron_'+day.replaceAll('-','');
-  let saved=db.prepare('SELECT status,metadata_json FROM import_runs WHERE id=?').get(id);
+  let saved=db.prepare('SELECT status,metadata_json,finished_at FROM import_runs WHERE id=?').get(id);
   assert.equal(saved.status,'running');
+  assert.equal(saved.finished_at,null,'deferred work is not marked finished');
   assert.equal(JSON.parse(saved.metadata_json).activeStage,null);
   assert.deepEqual(JSON.parse(saved.metadata_json).parts.filter(p=>p.ok&&!p.skipped).map(p=>p.name),
     ['live_capture_morning']);
