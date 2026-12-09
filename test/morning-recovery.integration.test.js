@@ -102,3 +102,66 @@ test('repeated recovery Cron delivery never repeats failed work', async () => {
   assert.equal(saved.error_count,1);
   assert.equal(JSON.parse(saved.metadata_json).recoveryAttempted,true);
 });
+
+test('primary Cron stops launching stages at the work window and recovery finishes deferred essentials', async () => {
+  const { env, db } = createTestEnv();
+  const day = new Date(Date.now() - 86_400_000).toISOString().slice(0,10);
+  const primary = { cron:PRIMARY.cron,scheduledTime:Date.parse(day+'T05:15:00.000Z') };
+  const recover = { cron:RECOVERY.cron,scheduledTime:Date.parse(day+'T05:45:00.000Z') };
+  let elapsed=0;
+  const seen=[];
+  const actions=Object.fromEntries(ESSENTIAL_MORNING_STAGES.map(name => [
+    name,async () => {
+      seen.push(name);
+      if(name==='live_capture_morning') elapsed=9*60_000;
+      return { status:'done' };
+    }
+  ]));
+  const first=await handleScheduled(primary,env,{clock:()=>elapsed,stageActions:actions});
+  assert.equal(first.recovery,false);
+  assert.deepEqual(seen,['live_capture_morning']);
+  assert.equal(first.parts.find(part=>part.name==='live_normalize_morning').reason,'morning_time_window');
+  const id='cron_'+day.replaceAll('-','');
+  let saved=db.prepare('SELECT status,metadata_json,finished_at FROM import_runs WHERE id=?').get(id);
+  assert.equal(saved.status,'running');
+  assert.equal(saved.finished_at,null,'deferred work is not marked finished');
+  assert.equal(JSON.parse(saved.metadata_json).activeStage,null);
+  assert.deepEqual(JSON.parse(saved.metadata_json).parts.filter(p=>p.ok&&!p.skipped).map(p=>p.name),
+    ['live_capture_morning']);
+  // Simulate the real 30-minute separation between the two Cloudflare triggers.
+  db.prepare("UPDATE import_runs SET started_at=?, metadata_json=json_set(metadata_json,'$.checkpointAt',?) WHERE id=?")
+    .run(day+'T05:15:00.000Z',day+'T05:23:00.000Z',id);
+  elapsed=0;
+  const second=await handleScheduled(recover,env,{clock:()=>elapsed,stageActions:actions});
+  assert.equal(second.recovery,true);
+  assert.equal(second.parts.filter(p=>ESSENTIAL_MORNING_STAGES.includes(p.name)&&p.ok&&!p.skipped).length,6);
+  assert.equal(seen.filter(x=>x==='live_capture_morning').length,1,'completed capture is not replayed');
+  saved=db.prepare('SELECT status,metadata_json FROM import_runs WHERE id=?').get(id);
+  assert.equal(saved.status,'success');
+  assert.equal(JSON.parse(saved.metadata_json).activeStage,null);
+});
+
+test('recovery that exhausts its window preserves a failed, inspectable checkpoint', async () => {
+  const { env, db }=createTestEnv();
+  const day=new Date(Date.now()-86_400_000).toISOString().slice(0,10);
+  const id='cron_'+day.replaceAll('-','');
+  const started=day+'T05:15:00.000Z';
+  db.prepare(`INSERT INTO import_runs(id,source_type,started_at,status,metadata_json)
+    VALUES(?, 'scheduled_orchestrator', ?, 'running', ?)`)
+    .run(id, started, JSON.stringify({cron:PRIMARY.cron,scheduledAt:started,checkpointAt:started,parts:[]}));
+  let elapsed=0;
+  const actions=Object.fromEntries(ESSENTIAL_MORNING_STAGES.map(name=>[
+    name,async()=>{elapsed=9*60_000;return {status:'done'};}
+  ]));
+  const result=await handleScheduled(
+    {cron:RECOVERY.cron,scheduledTime:Date.parse(day+'T05:45:00.000Z')},
+    env,{clock:()=>elapsed,stageActions:actions}
+  );
+  assert.equal(result.parts.some(p=>p.reason==='morning_time_window'),true);
+  const saved=db.prepare('SELECT status,error_count,error_json,metadata_json FROM import_runs WHERE id=?').get(id);
+  assert.equal(saved.status,'failed');
+  assert.ok(saved.error_count>0);
+  assert.match(saved.error_json,/morning_window_exhausted_before_essential_stage/);
+  assert.equal(JSON.parse(saved.metadata_json).recoveryAttempted,true);
+  assert.equal(JSON.parse(saved.metadata_json).activeStage,null);
+});
