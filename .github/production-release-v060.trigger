@@ -1,3 +1,3 @@
 release=kentaurai-v0.6.0
-source_main=7204912204bc6d28ab10be1243898727e5a930f3
-release_nonce=2026-12-09-morning-cron-guard-pr352
+source_main=6cfadb29161182f19a91bd58d0903a5b30ee5d1b
+release_nonce=2026-12-10-trend-defaults-spel-cards-builder
