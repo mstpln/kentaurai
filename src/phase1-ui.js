@@ -268,7 +268,9 @@ function saveRoundDraftSystem(){
 }
 function renderRound(){
  const r=activeRound;if(!r)return;
- appEl.innerHTML='<div class="p1-row" style="justify-content:space-between;margin-bottom:12px"><button class="back" type="button" data-p1-action="back-upcoming">‹ Kommande omgångar</button>'+sourceTag(r.source)+'</div>'+pageHead((r.gameType||'–')+' · '+(r.trackNames||r.legs?.[0]?.trackName||''),date1(r.roundDate)+' · Start '+time1(r.scheduledStartAt)+' · Spelstopp '+time1(r.betStopAt))+'<div id="p1-legs-host"></div><div id="p1-coupon-host"></div><div id="p1-leg-host"><div class="p1-loading-line"></div></div>';
+ const backIcon='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 20v-7a4 4 0 0 0-4-4H4"/><path d="M9 14 4 9l5-5"/></svg>';
+ const heading='<div class="p1-page-head"><div><div class="p1-kicker">Travdata</div><h1 class="p1-round-head-title"><span class="p1-game '+(r.gameType==='V86'?'v86':'')+'">'+esc1(r.gameType||'–')+'</span><span>'+esc1(r.trackNames||r.legs?.[0]?.trackName||'')+'</span></h1><p>'+esc1(date1(r.roundDate)+' · Start '+time1(r.scheduledStartAt)+' · Spelstopp '+time1(r.betStopAt))+'</p></div></div>';
+ appEl.innerHTML='<div class="p1-round-view" data-p1-game-theme="'+esc1(r.gameType||'')+'"><div class="p1-row" style="justify-content:space-between;margin-bottom:12px"><button class="back" type="button" data-p1-action="back-upcoming">'+backIcon+'<span>Kommande omgångar</span></button>'+sourceTag(r.source)+'</div>'+heading+'<div id="p1-legs-host"></div><div id="p1-coupon-host"></div><div id="p1-leg-host"><div class="p1-loading-line"></div></div></div>';
  refreshRoundCouponUi(r);
  if(r.source==='synthetic')renderLeg(r.legs.find(x=>x.number===activeLeg)||r.legs[activeLeg-1],true);
  else loadLiveLeg(r,activeLeg);

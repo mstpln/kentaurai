@@ -3,7 +3,7 @@ import { travdataThemeCss } from './travdata-theme.js';
 import { pwaManifest, pwaServiceWorker } from './pwa.js';
 import { circularTransparentPng } from './travdata-png.js';
 
-const ICON_VERSION = 'travdata-4';
+const ICON_VERSION = 'travdata-7';
 const logoMarkup = `<div class="brand travdata-brand"><img class="travdata-logo-mark" src="/app/brand/td-mark.png?brand=${ICON_VERSION}" width="30" height="30" alt=""><span class="travdata-wordmark" role="img" aria-label="Travdata"><span class="travdata-word-trav">TRAV</span><span class="travdata-word-data">DATA</span></span></div>`;
 const originalBrand = /<div class="brand"><span class="brand-badge">[\s\S]*?<\/span><div class="brand-name">KENTAUR<span>AI<\/span><\/div><\/div>/g;
 
@@ -16,7 +16,7 @@ export function enhanceTravdataHtml(html) {
     .replace('<link rel="manifest" href="/app/manifest.webmanifest">', `<link rel="manifest" href="/app/manifest.webmanifest?brand=${ICON_VERSION}">`)
     .replace('<link rel="icon" href="/app/icon.svg" type="image/svg+xml">', `<link rel="icon" href="/app/icon.svg?brand=${ICON_VERSION}" type="image/svg+xml"><link rel="apple-touch-icon" sizes="512x512" href="/app/apple-touch-icon.png?brand=${ICON_VERSION}">`)
     .replace(/(<meta name="color-scheme" content=")[^"]*(")/g, '$1light$2')
-    .replace(/(<meta name="theme-color" content=")[^"]*(")/g, '$1#010127$2')
+    .replace(/(<meta name="theme-color" content=")[^"]*(")/g, '$1#0A0047$2')
     .replace(/(<meta name="apple-mobile-web-app-status-bar-style" content=")[^"]*(")/g, '$1default$2')
     .replace('</head>', `${travdataThemeCss}</head>`);
 }
@@ -48,8 +48,8 @@ export function travdataManifest() {
       { src: `/app/icon.png?brand=${ICON_VERSION}`, sizes: '512x512', type: 'image/png', purpose: 'any' },
       { src: `/app/icon-maskable.svg?brand=${ICON_VERSION}`, sizes: 'any', type: 'image/svg+xml', purpose: 'maskable' }
     ],
-    background_color: '#F7F7FC',
-    theme_color: '#010127'
+    background_color: '#F5F7FC',
+    theme_color: '#0A0047'
   };
 }
 
@@ -72,7 +72,7 @@ export function travdataAssetResponse(request) {
       let binary = '';
       for (let at = 0; at < bytes.length; at += 8192)
         binary += String.fromCharCode(...bytes.subarray(at, at + 8192));
-      const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512" role="img" aria-label="Travdata">${maskable ? '<rect width="512" height="512" fill="#0001FD"/>' : ''}<image x="${inset}" y="${inset}" width="${size}" height="${size}" href="data:image/png;base64,${btoa(binary)}"/></svg>`;
+      const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512" role="img" aria-label="Travdata">${maskable ? '<rect width="512" height="512" fill="#0B4CE6"/>' : ''}<image x="${inset}" y="${inset}" width="${size}" height="${size}" href="data:image/png;base64,${btoa(binary)}"/></svg>`;
       return staticResponse(svg, 'image/svg+xml; charset=utf-8');
     });
   }

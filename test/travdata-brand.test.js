@@ -53,7 +53,7 @@ test('the unchanged original TD symbol is a valid GET-only image', async () => {
     assert.equal(new DataView(bytes.buffer).getUint32(16), width);
     assert.equal(new DataView(bytes.buffer).getUint32(20), height);
     // New pixels differ from the source only by zeroed transparent corner pixels.
-    assert.notEqual(createHash('sha256').update(bytes).digest('hex'), 'aebac604fa63a40bee5efa52b701f93adc3ebce0a206242c53a0c9c14051711c');
+    assert.notEqual(createHash('sha256').update(bytes).digest('hex'), '874bdf9094e06990e461c9c23bfc9b4e4ea76cf33df28cff14ff51146c6d173e');
     const idat = [];
     for (let offset = 8; offset + 12 < bytes.length;) {
       const size = new DataView(bytes.buffer, bytes.byteOffset).getUint32(offset);
@@ -71,18 +71,18 @@ test('the unchanged original TD symbol is a valid GET-only image', async () => {
   assert.equal(travdataAssetResponse(new Request('https://example.test/app/api/brand')), null);
 });
 
-test('Helvetica body, italic Arial wordmark, navy banners and purple highlights are deliberate', () => {
+test('Helvetica body, italic Arial wordmark, navy banners and electric blue highlights are deliberate', () => {
   const html = enhanceTravdataHtml(renderAppPage());
   assert.match(html, /font-family:Helvetica,Arial,sans-serif/);
   assert.doesNotMatch(html, /@font-face\{font-family:Inter/);
   assert.match(html, /\.trend-category-tabs,\.statistics-category-nav,\.p1-spel-switcher\{\s*background:transparent!important;border:0!important;padding:0!important;box-shadow:none!important/);
   assert.match(html, /\.entity-detail-toolbar,\.trend-scope-line\{background:transparent!important/);
-  assert.match(html, /\.trend-category-tabs \.segment-btn\.active[\s\S]{0,220}background:#0001FD/);
-  assert.match(html, /--accent:#8E31FD;--accent-soft:#6D20C4/);
-  assert.match(html, /font:italic 700 calc\(var\(--travdata-logo-size\)\*\.9605\)\/var\(--travdata-logo-size\) Arial,Helvetica,sans-serif/);
+  assert.match(html, /\.trend-category-tabs \.segment-btn\.active[\s\S]{0,220}background:linear-gradient\(135deg,#0E42C7 0%,#01019C 100%\)/);
+  assert.match(html, /--accent:#1A8CFF;--accent-soft:#0070F3/);
+  assert.match(html, /font:italic 700 calc\(var\(--travdata-logo-size\)\*\.7011\)\/var\(--travdata-logo-size\) Arial,Helvetica,sans-serif/);
   assert.match(html, /\.topbar \.travdata-brand\{gap:4px!important\}/);
-  assert.match(html, /\.topbar #settingsButton svg\{color:#0001FD!important\}/);
-  assert.match(html, /\.nav-item\.active\{color:#6D20C4!important;background:rgba\(142,49,253,.09\)!important\}/);
+  assert.match(html, /\.topbar #settingsButton svg\{color:#2D2280!important\}/);
+  assert.match(html, /\.nav-item\.active\{color:#0070F3!important;background:rgba\(26,140,255,.11\)!important\}/);
   assert.match(html, /\.p1-leg-tab\.active strong,\.p1-leg-tab\.active span\{color:#FFFFFF!important\}/);
   assert.match(html, /\.p1-horse \.p1-expand-btn\{background:transparent!important;border:0!important;box-shadow:none!important/);
 });
@@ -92,11 +92,11 @@ test('Drift/Data segmented tabs match Trend colors in both states', () => {
   // The themed Settings overlay must use the same base / active palette
   // and remove the light outer frame used by the earlier white variant.
   assert.match(html, /\.settings-primary-tabs\{background:transparent!important;border:0!important;padding:0!important;box-shadow:none!important;color:#FFFFFF!important\}/);
-  assert.match(html, /\.settings-primary-tab\{font-family:var\(--font-ui\)!important;background:#010127!important;border-color:rgba\(255,255,255,.20\)!important;color:#FFFFFF!important\}/);
-  assert.match(html, /\.settings-primary-tab:hover\{background:#010127!important;color:#FFFFFF!important\}/);
-  assert.match(html, /\.settings-primary-tab\.active,\.settings-primary-tab\.active:hover\{background:#0001FD!important;border-color:#0001FD!important;color:#FFFFFF!important\}/);
-  assert.match(html, /\.trend-category-tabs \.segment-btn,\.statistics-category-nav \.statistics-category-btn,[\s\S]*?background:#010127!important/);
-  assert.match(html, /\.trend-category-tabs \.segment-btn\.active,\.statistics-category-nav \.statistics-category-btn\.active,[\s\S]*?background:#0001FD!important/);
+  assert.match(html, /\.settings-primary-tab\{font-family:var\(--font-ui\)!important;background:linear-gradient\(180deg,#0E045A 0%,#08003E 100%\)!important;border-color:rgba\(255,255,255,.18\)!important;color:#FFFFFF!important\}/);
+  assert.match(html, /\.settings-primary-tab:hover\{background:linear-gradient\(180deg,#12076B 0%,#0A0047 100%\)!important;color:#FFFFFF!important\}/);
+  assert.match(html, /\.settings-primary-tab\.active,\.settings-primary-tab\.active:hover\{background:linear-gradient\(135deg,#0E42C7 0%,#01019C 100%\)!important;border-color:#01019C!important;color:#FFFFFF!important\}/);
+  assert.match(html, /\.trend-category-tabs \.segment-btn,\.statistics-category-nav \.statistics-category-btn,[\s\S]*?background:linear-gradient\(180deg,#0E045A 0%,#08003E 100%\)!important/);
+  assert.match(html, /\.trend-category-tabs \.segment-btn\.active,\.statistics-category-nav \.statistics-category-btn\.active,[\s\S]*?background:linear-gradient\(135deg,#0E42C7 0%,#01019C 100%\)!important/);
   assert.doesNotMatch(html, /\.settings-primary-tab\{[^}]*background:#FFFFFF!important/);
 });
 
@@ -109,17 +109,17 @@ test('all page-heading families share responsive sizes, weight, line height and 
   assert.match(html, /\.page-heading p,\.start-heading p,\.p1-page-head p\{[\s\S]*?font-size:var\(--travdata-subtitle-size\)!important;[\s\S]*?line-height:1\.4!important;margin:8px 0 0!important/);
 });
 
-test('mobile installation uses the unchanged TD PNG and versioned manifest and Apple icon URLs', async () => {
+test('mobile installation uses the updated TD PNG and versioned manifest and Apple icon URLs', async () => {
   const html = enhanceTravdataHtml(renderLoginPage().replace('</head>', pwaHeadMarkup() + '</head>'));
-  assert.match(html, /rel="apple-touch-icon" sizes="512x512" href="\/app\/apple-touch-icon\.png\?brand=travdata-4"/);
-  assert.match(html, /rel="manifest" href="\/app\/manifest\.webmanifest\?brand=travdata-4"/);
+  assert.match(html, /rel="apple-touch-icon" sizes="512x512" href="\/app\/apple-touch-icon\.png\?brand=travdata-7"/);
+  assert.match(html, /rel="manifest" href="\/app\/manifest\.webmanifest\?brand=travdata-7"/);
   const icon = travdataManifest().icons.find(icon => icon.type === 'image/png');
   assert.equal(icon.sizes, '512x512');
   assert.equal(icon.purpose, 'any');
-  assert.equal(icon.src, '/app/icon.png?brand=travdata-4');
+  assert.equal(icon.src, '/app/icon.png?brand=travdata-7');
   const sw = await travdataAssetResponse(new Request('https://example.test/app/sw.js')).text();
   assert.match(sw, /kentaurai-pwa-v6/);
-  assert.match(sw, /map\(path=>path\+'\?brand=travdata-4'\)/);
+  assert.match(sw, /map\(path=>path\+'\?brand=travdata-7'\)/);
   assert.match(sw, /'\/app\/apple-touch-icon\.png'/);
   assert.doesNotMatch(sw, /kentaurai-pwa-v2/);
   assert.equal(travdataAssetResponse(new Request('https://example.test/app/apple-touch-icon.png', { method: 'POST' })), null);
@@ -133,7 +133,7 @@ test('PWA identity and icons change without changing installed app scope or cach
   assert.equal(manifest.id, '/app/');
   assert.equal(manifest.scope, '/app/');
   assert.equal(manifest.start_url, '/app/');
-  assert.equal(manifest.theme_color, '#010127');
+  assert.equal(manifest.theme_color, '#0A0047');
   const icon = await (await travdataAssetResponse(new Request('https://example.test/app/icon.svg'))).text();
   assert.match(icon, /aria-label="Travdata"/);
   assert.match(icon, /data:image\/png;base64,/);
@@ -211,7 +211,7 @@ test('clean master preserves the TD interior and removes every dark edge pixel',
   for (let y = 0; y < original.height; y++) for (let x = 0; x < original.width; x++) {
     const offset = (y * original.width + x) * 4;
     const distance = Math.hypot(x + .5 - original.width / 2, y + .5 - original.height / 2);
-    const inside = distance < radius - 10;
+    const inside = distance < radius - 6;
     if (inside) {
       for (let channel = 0; channel < 4; channel++)
         assert.equal(transformed.pixels[offset + channel], original.pixels[offset + channel],
@@ -220,11 +220,11 @@ test('clean master preserves the TD interior and removes every dark edge pixel',
     } else {
       // This annulus contains only the blue field in the original, never T or D.
       assert.ok(original.pixels[offset + 3] < 128 ||
-        (original.pixels[offset] < 30 && original.pixels[offset + 1] < 30),
+        (original.pixels[offset] < 35 && original.pixels[offset + 1] < 100),
         `Would overwrite approved artwork at (${x},${y})`);
       const alpha = Math.round(255 * Math.max(0, Math.min(1, radius + .5 - distance)));
       assert.deepEqual([...transformed.pixels.slice(offset, offset + 4)],
-        alpha ? [0, 1, 253, alpha] : [0, 0, 0, 0]);
+        alpha ? [11, 76, 230, alpha] : [0, 0, 0, 0]);
       if (alpha > 0 && alpha < 255) antialiasedPixels++;
       clearedPixels++;
     }
@@ -244,10 +244,10 @@ test('all PNG and SVG icon surfaces use the identical cleaned master', async () 
     const response = await travdataAssetResponse(new Request('https://example.test' + path));
     const svg = await response.text();
     assert.deepEqual(Buffer.from(svg.match(/base64,([^"]+)/)[1], 'base64'), master);
-    if (path.includes('maskable')) assert.match(svg, /<rect[^>]+fill="#0001FD"/);
+    if (path.includes('maskable')) assert.match(svg, /<rect[^>]+fill="#0B4CE6"/);
     else assert.doesNotMatch(svg, /<rect/);
   }
   const html = enhanceTravdataHtml(renderAppPage());
-  assert.match(html, /td-mark\.png\?brand=travdata-4/);
+  assert.match(html, /td-mark\.png\?brand=travdata-7/);
   assert.match(html, /\.travdata-brand,\.travdata-brand img\{background:transparent!important;border:0!important;outline:0!important;box-shadow:none!important;padding:0!important\}/);
 });

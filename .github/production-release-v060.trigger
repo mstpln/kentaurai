@@ -1,3 +1,3 @@
 release=kentaurai-v0.6.0
-source_main=6cfadb29161182f19a91bd58d0903a5b30ee5d1b
-release_nonce=2026-12-10-trend-defaults-spel-cards-builder
+source_main=112b41bea1e4125bccaad837a76597f706d55c36
+release_nonce=2026-12-10-travdata-theme-icon-polish

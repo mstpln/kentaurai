@@ -84,7 +84,7 @@ test('public repository contains no unapproved data-like files', () => {
       const asset = JSON.parse(readFileSync(file, 'utf8'));
       assert.deepEqual(Object.keys(asset).sort(), ['iconPng', 'sources']);
       assert.equal(createHash('sha256').update(Buffer.from(asset.iconPng, 'base64')).digest('hex'),
-        'aebac604fa63a40bee5efa52b701f93adc3ebce0a206242c53a0c9c14051711c');
+        '874bdf9094e06990e461c9c23bfc9b4e4ea76cf33df28cff14ff51146c6d173e');
       assert.deepEqual(asset.sources, {
         logo: 'Original uploaded TD round mark, unchanged. TRAVDATA is rendered separately as Helvetica text.'
       });

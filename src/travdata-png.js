@@ -66,10 +66,10 @@ export async function circularTransparentPng(encoded){
     for(let x=0;x<width;x++){
       const dx=x+.5-centerX,dy=y+.5-centerY;
       const distance=Math.hypot(dx,dy),i=x*4;
-      if(distance>=radius-10){
+      if(distance>=radius-6){
         // A 1px coverage transition antialiases the circle without darkening RGB.
         const alpha=Math.round(255*Math.max(0,Math.min(1,radius+.5-distance)));
-        row[i]=0;row[i+1]=alpha?1:0;row[i+2]=alpha?253:0;row[i+3]=alpha;
+        row[i]=alpha?11:0;row[i+1]=alpha?76:0;row[i+2]=alpha?230:0;row[i+3]=alpha;
       }
     }
     output[start]=0;output.set(row,start+1);

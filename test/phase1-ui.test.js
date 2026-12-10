@@ -348,9 +348,9 @@ test('restored settings keeps all Drift/Data usage sections with TravData light 
   assert.match(html, /data-settings-primary="data"/);
   const theme = html.match(/<style id="travdata-brand-theme">([\s\S]*?)<\/style>/)?.[1];
   assert.ok(theme);
-  assert.match(theme, /\.settings-primary-tab\.active,\.settings-primary-tab\.active:hover\{background:#0001FD!important;border-color:#0001FD!important;color:#FFFFFF!important/);
+  assert.match(theme, /\.settings-primary-tab\.active,\.settings-primary-tab\.active:hover\{background:linear-gradient\(135deg,#0E42C7 0%,#01019C 100%\)!important;border-color:#01019C!important;color:#FFFFFF!important/);
   assert.match(theme, /\.settings-usage-row[^}]*background:#FFFFFF!important/);
-  assert.match(theme, /\.settings-usage-progress\{background:#ECECF4!important/);
+  assert.match(theme, /\.settings-usage-progress\{background:#E8EDF7!important/);
   assert.match(theme, /\.settings-switch\{background:#28784B!important/);
   assert.match(theme, /font-family:Helvetica,Arial,sans-serif/);
 });

@@ -236,13 +236,14 @@ document.addEventListener('click',event=>{
   const target=event.target instanceof Element?event.target:null;
   const back=target?.closest('.back');
   const current=history.state;
-  if(back&&current&&current.marker===NAV_MARKER&&Number(current.depth||0)>0){
+  if(back&&!back.hasAttribute('data-p1-action')&&current&&current.marker===NAV_MARKER&&Number(current.depth||0)>0){
     event.preventDefault();
     event.stopPropagation();
     event.stopImmediatePropagation();
     history.back();
     return;
   }
+  if(target?.closest('[data-p1-action],[data-p1-round],[data-p1-leg],[data-p1-horse-select],[data-p1-spel-view],[data-p1-filter]'))return;
   if(target?.closest('[data-history-replace]')){scheduleReplace();return}
   scheduleCommit();
 },true);
