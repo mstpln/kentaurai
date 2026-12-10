@@ -191,6 +191,7 @@ test('05:45 recovery continues a successful-but-unfinished 05:15 normalization w
     'only unfinished normalization may run again after successful capture/results/X-Labs');
   const final=db.prepare('SELECT status,metadata_json FROM import_runs WHERE id=?').get(id);
   assert.equal(final.status,'success');
-  assert.equal(JSON.parse(final.metadata_json).parts.length,ESSENTIAL_MORNING_STAGES.length);
+  assert.equal(JSON.parse(final.metadata_json).parts.filter(p=>ESSENTIAL_MORNING_STAGES.includes(p.name)).length,
+    ESSENTIAL_MORNING_STAGES.length,'supporting-stage skip receipts remain separate');
   assert.equal(JSON.parse(final.metadata_json).parts.find(p=>p.name==='live_normalize_morning').result.finalStatus,'idle');
 });
