@@ -800,7 +800,7 @@ export async function runLiveNormalizationMorning(env, options = {}) {
   for (let index = 0; index < DAILY_LIVE_NORMALIZE_RUNS; index += 1) {
     // Don't start another 12-entry chunk near the Cloudflare Cron deadline.
     // The 05:45 recovery can resume exactly where this bounded batch stopped.
-    if (index > 0 && clock() >= deadlineMs - MORNING_NORMALIZE_DEADLINE_RESERVE_MS) {
+    if (clock() >= deadlineMs - MORNING_NORMALIZE_DEADLINE_RESERVE_MS) {
       pausedByBudget = true;
       break;
     }

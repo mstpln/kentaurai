@@ -500,11 +500,70 @@ test('a standard 105-starter V75 completes in one bounded morning normalization 
     asOfNow:`${PREVIOUS_DAY}T06:00:00Z`})).items.length,1);
 });
 
-test('one morning chunk stops at the deadline margin rather than overrunning the scheduled Worker', async () => {
+test('normalization refuses to start new chunks once Cron deadline reserve is reached', async () => {
   const {env}=createTestEnv();
-  // Empty queue, so any real work would only happen if the deadline guard is ignored.
-  let now=0;
-  const work=await runLiveNormalizationMorning(env,{clock:()=>now,deadlineMs:1});
-  assert.equal(work.finalStatus,'idle','a single bounded attempt remains allowed');
-  assert.equal(work.runCount,1);
+  const work=await runLiveNormalizationMorning(env,{clock:()=>0,deadlineMs:1});
+  assert.equal(work.finalStatus,'idle');
+  assert.equal(work.runCount,0,'no work starts without a safe run window');
+  assert.equal(work.pausedByBudget,true,'recovery sees the deferred normalizer');
+});
+
+test('V75 normalization keeps horse identities, individual racing facts and all source observations', async () => {
+  const {env,db}=createTestEnv();
+  const game=syntheticGame();
+  for(const race of game.races){
+    const first=race.starts[0];
+    race.starts=Array.from({length:15},(_,index)=>{
+      const number=index+1;
+      return {...structuredClone(first),id:`${race.id}_${number}`,
+        number,postPosition:number,
+        horse:{...first.horse,id:990000+race.number*100+number,name:`Synthetic ${race.number}/${number}`},
+        driver:{...first.driver,id:970000+race.number*100+number},
+        pools:{...first.pools,V75:{betDistribution:number===15?676:666}}
+      };
+    });
+  }
+  const captured=await captureGame(env,game.id,{fetchImpl:async()=>response(game)});
+  const normalized=await runLiveNormalizationMorning(env);
+  assert.equal(normalized.finalStatus,'idle');
+  const scalar=(sql,...args)=>db.prepare(sql).get(...args).n;
+  assert.equal(scalar('SELECT COUNT(*) AS n FROM horses'),105);
+  assert.equal(scalar("SELECT COUNT(*) AS n FROM horse_external_ids WHERE source_type='official'"),105);
+  assert.equal(scalar('SELECT COUNT(*) AS n FROM race_entries WHERE horse_id IS NOT NULL AND driver_id IS NOT NULL AND trainer_id IS NOT NULL'),105);
+  assert.equal(scalar('SELECT COUNT(*) AS n FROM equipment WHERE source_record_id=?',captured.sourceRecordId),105);
+  assert.equal(scalar('SELECT COUNT(*) AS n FROM betting_snapshots WHERE source_record_id=?',captured.sourceRecordId),105);
+  assert.equal(scalar("SELECT COUNT(*) AS n FROM normalized_observations WHERE entity_type='race_entry' AND source_record_id=?",captured.sourceRecordId),105);
+  assert.equal(scalar("SELECT COUNT(*) AS n FROM normalized_observations WHERE entity_type='horse' AND source_record_id=?",captured.sourceRecordId),105);
+  assert.equal(scalar("SELECT COUNT(*) AS n FROM normalized_observations WHERE entity_type='race' AND source_record_id=?",captured.sourceRecordId),7);
+  assert.equal(scalar("SELECT COUNT(*) AS n FROM normalized_observations WHERE entity_type='game_round' AND source_record_id=?",captured.sourceRecordId),1);
+});
+
+test('V86 still fully imports all horses and per-horse statistics from the same shared collector', async () => {
+  const {env,db}=createTestEnv();
+  const game=syntheticGame('V86');
+  for(const race of game.races){
+    const first=race.starts[0];
+    race.starts=Array.from({length:15},(_,index)=>{
+      const number=index+1;
+      return {...structuredClone(first),
+        id:`${race.id}_${number}`,number,postPosition:number,
+        horse:{...first.horse,id:990000+race.number*100+number,name:`Synthetic ${race.number}/${number}`},
+        driver:{...first.driver,id:970000+race.number*100+number},
+        pools:{...first.pools,V86:{betDistribution:number===15?676:666}}
+      };
+    });
+  }
+  const captured=await captureGame(env,game.id,{fetchImpl:async()=>response(game)});
+  const normalized=await runLiveNormalizationMorning(env);
+  assert.equal(normalized.finalStatus,'idle');
+  assert.equal(normalized.completedSources,1);
+  const scalar=(sql,...args)=>db.prepare(sql).get(...args).n;
+  assert.equal(scalar('SELECT COUNT(*) AS n FROM game_legs WHERE game_round_id=?',game.id),8);
+  assert.equal(scalar('SELECT COUNT(*) AS n FROM horses'),120);
+  assert.equal(scalar('SELECT COUNT(*) AS n FROM race_entries WHERE horse_id IS NOT NULL'),120);
+  assert.equal(scalar('SELECT COUNT(*) AS n FROM betting_snapshots WHERE source_record_id=?',captured.sourceRecordId),120);
+  assert.equal(scalar("SELECT COUNT(*) AS n FROM normalized_observations WHERE entity_type='horse' AND source_record_id=?",captured.sourceRecordId),120);
+  assert.equal(scalar("SELECT COUNT(*) AS n FROM normalized_observations WHERE entity_type='race' AND source_record_id=?",captured.sourceRecordId),8);
+  assert.equal((await listUpcomingGames(env,{gameType:'V86',asOfDate:PREVIOUS_DAY,
+    asOfNow:`${PREVIOUS_DAY}T06:00:00Z`})).items.length,1);
 });
