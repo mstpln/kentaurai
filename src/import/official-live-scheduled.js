@@ -312,15 +312,21 @@ export async function selectPendingOfficialGameSource(env) {
       -- round can remain permanently partial and invisible in Spel.
       CASE WHEN COALESCE(ns.next_cursor,0) > 0 THEN 0 ELSE 1 END,
       CASE WHEN substr(sr.external_id, 10, 10) >= date('now') THEN 0 ELSE 1 END,
-      -- An already created game_rounds row is not evidence that all seven
-      -- (or eight) legs have been mapped. Keep incomplete rounds ahead of
-      -- fully linked rounds.
-      CASE WHEN EXISTS (
-        SELECT 1 FROM game_rounds gr
-        WHERE gr.id = substr(sr.external_id, 6)
-          AND (SELECT COUNT(*) FROM game_legs gl WHERE gl.game_round_id = gr.id)
-            = CASE gr.game_type WHEN 'V75' THEN 7 WHEN 'V86' THEN 8 ELSE 0 END
-      ) THEN 1 ELSE 0 END,
+      -- First create new rounds, then finish incomplete rounds, then refresh
+      -- already complete rounds. Existing partial sources with a cursor take
+      -- precedence over all three categories (including newer captures).
+      CASE
+        WHEN NOT EXISTS (
+          SELECT 1 FROM game_rounds gr WHERE gr.id = substr(sr.external_id, 6)
+        ) THEN 0
+        WHEN EXISTS (
+          SELECT 1 FROM game_rounds gr
+          WHERE gr.id = substr(sr.external_id, 6)
+            AND (SELECT COUNT(*) FROM game_legs gl WHERE gl.game_round_id = gr.id)
+              = CASE gr.game_type WHEN 'V75' THEN 7 WHEN 'V86' THEN 8 ELSE 0 END
+        ) THEN 2
+        ELSE 1
+      END,
       CASE WHEN substr(sr.external_id, 10, 10) >= date('now') THEN substr(sr.external_id, 10, 10) END ASC,
       CASE WHEN substr(sr.external_id, 10, 10) < date('now') THEN substr(sr.external_id, 10, 10) END DESC,
       CASE WHEN COALESCE(ns.next_cursor,0)>0 THEN sr.fetched_at END ASC,
