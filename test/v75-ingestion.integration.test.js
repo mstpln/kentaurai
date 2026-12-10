@@ -406,3 +406,52 @@ test('a newly ambiguous V75 first-leg time clears the canonical time without cha
   const raw = db.prepare("SELECT fields_json FROM normalized_observations WHERE source_record_id=? AND entity_type='race' AND entity_id=?").get(second.sourceRecordId, game.races[0].id);
   assert.equal(JSON.parse(raw.fields_json).scheduledStartAt, '2027-10-31T02:30:00');
 });
+
+test('full-size upcoming V75 keeps earlier checkpoint across a refreshed game capture and reaches Spel', async () => {
+  const {env,db}=createTestEnv();
+  const game=syntheticGame();
+  for (const race of game.races) {
+    const original=race.starts[0];
+    race.starts=Array.from({length:15},(_,index)=>{
+      const number=index+1;
+      return {
+        ...structuredClone(original),
+        id:`${race.id}_${number}`,number,postPosition:number,
+        horse:{...original.horse,id:990000+race.number*100+number,name:`Synthetic ${race.number}/${number}`},
+        driver:{...original.driver,id:970000+race.number*100+number}
+      };
+    });
+  }
+  const original=await captureGame(env,game.id,{fetchImpl:async()=>response(game)});
+  db.prepare("UPDATE source_records SET fetched_at='2099-06-17T05:15:00Z' WHERE id=?")
+    .run(original.sourceRecordId);
+  for(let i=0;i<2;i++) await normalizeNextPendingOfficialGame(env,{maxSteps:12});
+  const checkpoint=db.prepare('SELECT next_cursor FROM official_live_normalization_state WHERE source_record_id=?')
+    .get(original.sourceRecordId);
+  assert.equal(checkpoint.next_cursor,24);
+  assert.equal((await listUpcomingGames(env,{asOfDate:PREVIOUS_DAY,asOfNow:`${PREVIOUS_DAY}T06:00:00Z`})).items.length,0);
+
+  const changed=structuredClone(game);
+  changed.pools.V75.turnover+=100;
+  changed.pools.V75.timestamp='2099-06-18 07:00:00';
+  const refreshed=await captureGame(env,game.id,{fetchImpl:async()=>response(changed)});
+  assert.notEqual(refreshed.sourceRecordId,original.sourceRecordId);
+  db.prepare("UPDATE source_records SET fetched_at='2099-06-18T05:15:00Z' WHERE id=?")
+    .run(refreshed.sourceRecordId);
+  assert.equal((await selectPendingOfficialGameSource(env)).id,original.sourceRecordId,
+    'new ATG capture must not abandon the mapped 24 starts from the prior morning');
+
+  let complete=null;
+  for(let i=0;i<12;i++){
+    const progress=await normalizeNextPendingOfficialGame(env,{maxSteps:12});
+    if(progress.status==='completed_source'){complete=progress;break}
+  }
+  assert.ok(complete,'full-size V75 finishes from its original source');
+  assert.equal(complete.sourceRecordId,original.sourceRecordId);
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM game_legs WHERE game_round_id=?').get(game.id).n,7);
+  const upcoming=await listUpcomingGames(env,{gameType:'V75',asOfDate:PREVIOUS_DAY,asOfNow:`${PREVIOUS_DAY}T06:00:00Z`});
+  assert.equal(upcoming.items.length,1);
+  assert.equal(upcoming.items[0].legCount,7);
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM race_entries').get().n,105);
+  assert.equal((await selectPendingOfficialGameSource(env)).id,refreshed.sourceRecordId);
+});
