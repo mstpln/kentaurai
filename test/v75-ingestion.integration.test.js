@@ -455,4 +455,18 @@ test('full-size upcoming V75 keeps earlier checkpoint across a refreshed game ca
   assert.equal(upcoming.items[0].legCount,7);
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM race_entries').get().n,105);
   assert.equal((await selectPendingOfficialGameSource(env)).id,refreshed.sourceRecordId);
+  let latestComplete=false;
+  for(let i=0;i<12;i++){
+    const progress=await normalizeNextPendingOfficialGame(env,{maxSteps:12});
+    if(progress.status==='completed_source'&&progress.sourceRecordId===refreshed.sourceRecordId){
+      latestComplete=true;
+      break;
+    }
+  }
+  assert.equal(latestComplete,true,'the fresh official pool snapshot still catches up after the older source');
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM race_entries').get().n,105,
+    'reprocessing the newer official source cannot duplicate canonical entries');
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM game_rounds WHERE id=?').get(game.id).n,1);
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM game_legs WHERE game_round_id=?').get(game.id).n,7);
+  assert.equal((await selectPendingOfficialGameSource(env)),null,'no pending duplicate game capture remains');
 });
