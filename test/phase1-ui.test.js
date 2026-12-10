@@ -256,7 +256,7 @@ test('upcoming horse cards present scratch and handicap states without hiding th
   assert.match(html, /p1-handicap-badge/);
   assert.match(html, /m tillägg/);
   assert.match(html, /Spår: /);
-  assert.match(html, /Form: /);
+  assert.match(html, /p1-horse-metric-sub/);
   assert.match(html, /Kusk: /);
   assert.match(html, /Skor: /);
   assert.match(html, /Vagn: /);
@@ -284,7 +284,7 @@ test('starter cards render verified scratch, handicap and equipment states rathe
   const normal = context.card(example, {}, {}, false);
   assert.match(normal, /Luna Lane/);
   assert.match(normal, /s6 \(Test Trainer\)/);
-  assert.match(normal, /Form:/);
+  assert.match(normal, /p1-horse-metric-sub" data-p1-form-sequence="horse-1"/);
   assert.match(normal, /Spår: 3/);
   assert.match(normal, /Skor: –/);
   assert.match(normal, /Vagn: –/);
@@ -303,7 +303,7 @@ test('starter cards render verified scratch, handicap and equipment states rathe
   assert.match(verified, /aria-label="Barfota"/);
   assert.match(verified, /aria-label="Skor på"/);
   assert.match(verified, /p1-equipment-changed/);
-  assert.match(html, /sequenceHost.innerHTML='Form: '/);
+  assert.match(html, /sequenceHost\.innerHTML=formHtml/);
 });
 
 
@@ -353,4 +353,39 @@ test('restored settings keeps all Drift/Data usage sections with TravData light 
   assert.match(theme, /\.settings-usage-progress\{background:#ECECF4!important/);
   assert.match(theme, /\.settings-switch\{background:#28784B!important/);
   assert.match(theme, /font-family:Helvetica,Arial,sans-serif/);
+});
+
+test('upcoming horse cards group Streck and Seger in header, show Pengar, yearly stats, Rekord, and allow direct system selection', () => {
+  const html = enhancePhase1Html('<html><head></head><body></body></html>', { asOfDate: '2026-12-10' });
+  const code = html.match(/function shoeMark[\s\S]*?(?=function metric\()/)?.[0];
+  assert.ok(code);
+  const context = {
+    expandedHorses: new Set(), formScores: new Map(), profiles: new Map(),
+    localData: { notes: [] }, esc1: (value) => String(value),
+    formSequence: () => [], formHtml: () => '<span>–</span>',
+    metric: (label, value) => '<div>' + label + ':' + value + '</div>',
+    pace1: (value) => value ?? '–', pct1: (value) => `${(Number(value) * 100).toFixed(1)}%`
+  };
+  vm.runInNewContext(code + ';globalThis.card=horseCard;', context);
+  const rendered = context.card({
+    raceEntryId: 'entry-1', horseId: 'horse-1', startNumber: 4, horseName: 'Norrsken',
+    sex: 'hingst', age: 5, trainerName: 'Tränare A', driverName: 'Kusk A', lane: 4,
+    betPercent: 12.5, careerWinRate: 0.25, careerEarningsSek: 425000,
+    yearStats: {
+      prevYear: { year: 2025, starts: 14, wins: 5, seconds: 2, thirds: 0 },
+      currentYear: { year: 2026, starts: 7, wins: 1, seconds: 3, thirds: 0 }
+    },
+    matchingRecord: { value: '1.12,4', distanceGroup: '2140', startMethod: 'auto' }
+  }, { id: 'round-1', gameType: 'V75', roundDate: '2026-12-12' }, { startMethod: 'auto' }, false);
+
+  assert.match(rendered, /data-p1-horse-select="4"/);
+  assert.match(rendered, /<small>Streck<\/small><strong>12\.5%<\/strong>/);
+  assert.match(rendered, /<small>Seger<\/small><strong>25 %<\/strong>/);
+  assert.match(rendered, /Pengar: 425000 kr/);
+  assert.match(rendered, /2025: 14 \(5-2-0\)/);
+  assert.match(rendered, /2026: 7 \(1-3-0\)/);
+  assert.match(rendered, /<div>Rekord:1\.12,4<\/div>/);
+  assert.match(html, /Bygg .*?-system/);
+  assert.match(html, /'save-round-draft'/);
+  assert.match(html, /'clear-round-draft'/);
 });

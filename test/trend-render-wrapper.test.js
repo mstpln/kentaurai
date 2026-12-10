@@ -40,9 +40,10 @@ test('Trend opens with the requested period and filter defaults', () => {
   const script = match[1];
 
   assert.match(script, /state\.trendRange=state\.trendCategory==='horses'\?'3m':'2w';/);
-  assert.match(script, /state\.trendRaceScope=state\.trendRaceScope\|\|'high_prize';/);
+  assert.match(script, /state\.trendRaceScope=state\.trendRaceScope\|\|\(state\.trendCategory==='horses'\?'high_prize':'all'\);/);
   assert.match(script, /state\.trendDetailFilters=\{trackId:'all',raceType:'all',breedType:'all',startMethod:'all',minStarts:state\.trendCategory==='horses'\?'3':'10',\.\.\.\(state\.trendDetailFilters\|\|\{\}\)\};/);
   assert.match(script, /state\.trendRange=next==='horses'\?'3m':'2w'/);
+  assert.match(script, /state\.trendRaceScope=next==='horses'\?'high_prize':'all'/);
   assert.match(script, /state\.trendDetailFilters\.minStarts=next==='horses'\?'3':'10'/);
   assert.match(script, /period:state\.trendRange/);
   assert.match(script, /race_scope:state\.trendRaceScope/);
@@ -79,7 +80,7 @@ test('Trend reset restores category-specific canonical defaults', () => {
   const script = match[1];
 
   assert.match(html, />Återställ filter<\/button>/);
-  assert.match(script, /reset\.onclick=\(\)=>\{state\.trendRaceScope='high_prize';state\.trendDetailFilters=\{trackId:'all',raceType:'all',breedType:'all',startMethod:'all',minStarts:state\.trendCategory==='horses'\?'3':'10'\};renderTrendBuildA\(\)\}/);
+  assert.match(script, /reset\.onclick=\(\)=>\{state\.trendRaceScope=state\.trendCategory==='horses'\?'high_prize':'all';state\.trendDetailFilters=\{trackId:'all',raceType:'all',breedType:'all',startMethod:'all',minStarts:state\.trendCategory==='horses'\?'3':'10'\};renderTrendBuildA\(\)\}/);
 });
 
 test('Trend ranking rows remove repeated win label and preserve full prize-money space', () => {

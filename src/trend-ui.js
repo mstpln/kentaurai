@@ -53,7 +53,7 @@ const TREND_MIN_STARTS=[['all','Alla'],['3','Minst 3'],['5','Minst 5'],['10','Mi
 const SLIDERS_ICON='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h10M18 7h2M14 4v6M4 17h2M10 17h10M10 14v6"/></svg>';
 const TREND_SORT_ICON='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 5v14M4 8l3-3 3 3"/><path d="M17 19V5M14 16l3 3 3-3"/></svg>';
 state.trendRange=state.trendCategory==='horses'?'3m':'2w';
-state.trendRaceScope=state.trendRaceScope||'high_prize';
+state.trendRaceScope=state.trendRaceScope||(state.trendCategory==='horses'?'high_prize':'all');
 state.trendDetailFilters={trackId:'all',raceType:'all',breedType:'all',startMethod:'all',minStarts:state.trendCategory==='horses'?'3':'10',...(state.trendDetailFilters||{})};
 state.trendFilterOpen=Boolean(state.trendFilterOpen);
 state.trendFilterOptions=state.trendFilterOptions||null;
@@ -93,12 +93,12 @@ async function renderTrendBuildA(){
   }
 }
 function bindTrendBuildA(){
-  document.querySelectorAll('[data-trend-category]').forEach(button=>button.onclick=()=>{const next=button.dataset.trendCategory;if(next!==state.trendCategory){state.trendCategory=next;state.trendRange=next==='horses'?'3m':'2w';state.trendDetailFilters.minStarts=next==='horses'?'3':'10';state.trendSortOpen=false}renderTrendBuildA()});
+  document.querySelectorAll('[data-trend-category]').forEach(button=>button.onclick=()=>{const next=button.dataset.trendCategory;if(next!==state.trendCategory){state.trendCategory=next;state.trendRange=next==='horses'?'3m':'2w';state.trendRaceScope=next==='horses'?'high_prize':'all';state.trendDetailFilters.minStarts=next==='horses'?'3':'10';state.trendSortOpen=false}renderTrendBuildA()});
   const period=document.getElementById('trendPeriodSelect');if(period)period.onchange=()=>{state.trendRange=period.value;renderTrendBuildA()};
   const scope=document.getElementById('trendRaceScopeSelect');if(scope)scope.onchange=()=>{state.trendRaceScope=scope.value;renderTrendBuildA()};
   const toggle=document.getElementById('trendFilterToggle');if(toggle)toggle.onclick=async()=>{state.trendFilterOpen=!state.trendFilterOpen;if(state.trendFilterOpen&&!state.trendFilterOptions)await loadTrendFilterOptions();renderTrendBuildA()};
   document.querySelectorAll('[data-trend-detail]').forEach(select=>select.onchange=()=>{state.trendDetailFilters[select.dataset.trendDetail]=select.value;renderTrendBuildA()});
-  const reset=document.getElementById('trendReset');if(reset)reset.onclick=()=>{state.trendRaceScope='high_prize';state.trendDetailFilters={trackId:'all',raceType:'all',breedType:'all',startMethod:'all',minStarts:state.trendCategory==='horses'?'3':'10'};renderTrendBuildA()};
+  const reset=document.getElementById('trendReset');if(reset)reset.onclick=()=>{state.trendRaceScope=state.trendCategory==='horses'?'high_prize':'all';state.trendDetailFilters={trackId:'all',raceType:'all',breedType:'all',startMethod:'all',minStarts:state.trendCategory==='horses'?'3':'10'};renderTrendBuildA()};
   const sortToggle=document.getElementById('trendSortToggle');if(sortToggle)sortToggle.onclick=(event)=>{event.stopPropagation();state.trendSortOpen=!state.trendSortOpen;renderTrendBuildA()};
   document.querySelectorAll('[data-trend-sort]').forEach(button=>button.onclick=(event)=>{event.stopPropagation();state.trendWinSort=button.dataset.trendSort;state.trendSortOpen=false;renderTrendBuildA()});
   document.querySelectorAll('[data-trend-id]').forEach(button=>button.onclick=()=>openDetail(state.trendCategory,button.dataset.trendId));

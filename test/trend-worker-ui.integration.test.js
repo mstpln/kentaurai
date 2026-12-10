@@ -80,7 +80,7 @@ test('actual Worker app HTML contains the canonical Trend Build A enhancement', 
   assert.match(html, /id="trendPeriodSelect"/);
   assert.match(html, /class="trend-period-chevron"/);
   assert.match(html, /state\.trendRange=state\.trendCategory==='horses'\?'3m':'2w'/);
-  assert.match(html, /state\.trendRaceScope=state\.trendRaceScope\|\|'high_prize'/);
+  assert.match(html, /state\.trendRaceScope=state\.trendRaceScope\|\|\(state\.trendCategory==='horses'\?'high_prize':'all'\)/);
   assert.match(html, /minStarts:state\.trendCategory==='horses'\?'3':'10'/);
   assert.match(html, /id="trendRaceScopeSelect"/);
   assert.match(html, /Starkast form/);

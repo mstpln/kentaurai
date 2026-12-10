@@ -99,6 +99,25 @@ function gallopMetric(starts, gallops) {
   return { starts:s, gallops:g, gallopRate:s ? g / s : null };
 }
 
+function formatRecordSnapshotTime(minutes, seconds, tenths) {
+  if (minutes == null || seconds == null || tenths == null) return null;
+  const m = Number(minutes), s = Number(seconds), t = Number(tenths);
+  if (!Number.isInteger(m) || !Number.isInteger(s) || !Number.isInteger(t)) return null;
+  if (m < 0 || s < 0 || s > 59 || t < 0 || t > 9) return null;
+  return `${m}.${String(s).padStart(2, '0')},${t}`;
+}
+
+function recordSnapshotMatchesDistanceGroup(recordGroup, legGroupKey) {
+  if (!legGroupKey || legGroupKey === 'unknown') return false;
+  const key = String(recordGroup || '').trim().toLowerCase();
+  if (!key) return false;
+  if (key === legGroupKey) return true;
+  if (key === 'short') return legGroupKey === '1640';
+  if (key === 'medium') return legGroupKey === '2140';
+  if (key === 'long') return legGroupKey === '2640' || legGroupKey === '3140';
+  return false;
+}
+
 function formatBest(rows, field, predicate = () => true) {
   let best = null;
   let count = 0;
@@ -312,7 +331,7 @@ export async function getUpcomingGameLeg(env, roundId, legNumber) {
 
   const { results:entries } = await env.DB.prepare(`
     SELECT re.id race_entry_id,re.horse_id,re.driver_id,re.trainer_id,re.start_number,re.actual_lane,re.start_tier,
-      re.handicap_m,re.scratched,h.canonical_name horse_name,h.sex,h.birth_year,
+      re.handicap_m,re.scratched,h.canonical_name horse_name,h.sex,h.birth_year,h.career_earnings_sek,
       d.canonical_name driver_name,tr.canonical_name trainer_name,
       (
         SELECT hp.age_years
@@ -388,11 +407,148 @@ export async function getUpcomingGameLeg(env, roundId, legNumber) {
     byEntry.get(row.current_entry_id).push(row);
   }
 
+  const currentYear = Number(round.roundDate.slice(0, 4));
+  const prevYear = currentYear - 1;
+  const currentYearScope = `year:${currentYear}`;
+  const prevYearScope = `year:${prevYear}`;
+
+  // Batched official stat snapshots (life + current/previous year) and life records.
+  const [{ results:statSnapshots }, { results:recordSnapshots }, { results:priorResults }] = await Promise.all([
+    env.DB.prepare(`
+      SELECT cur.horse_id,hss.snapshot_scope,hss.starts,hss.wins,hss.seconds,hss.thirds,
+        hss.earnings_raw,hss.win_percentage_raw
+      FROM race_entries cur
+      JOIN horse_stat_snapshots hss ON hss.horse_id=cur.horse_id
+      WHERE cur.race_id=?
+        AND hss.quality_status='verified_official_snapshot'
+        AND hss.snapshot_scope IN ('life', ?, ?)
+        AND datetime(hss.observed_at)<=datetime(?)
+      ORDER BY cur.horse_id,hss.snapshot_scope,datetime(hss.observed_at) DESC,hss.id DESC
+    `).bind(leg.raceId, prevYearScope, currentYearScope, targetStart).all(),
+    env.DB.prepare(`
+      SELECT cur.horse_id,hrs.start_method,hrs.distance_group,hrs.time_minutes,hrs.time_seconds,hrs.time_tenths
+      FROM race_entries cur
+      JOIN horse_record_snapshots hrs ON hrs.horse_id=cur.horse_id
+      WHERE cur.race_id=?
+        AND hrs.quality_status='verified_official_snapshot'
+        AND hrs.record_scope='life'
+        AND datetime(hrs.observed_at)<=datetime(?)
+      ORDER BY cur.horse_id,datetime(hrs.observed_at) DESC,hrs.record_ordinal ASC,hrs.id DESC
+    `).bind(leg.raceId, targetStart).all(),
+    env.DB.prepare(`
+      SELECT cur.id current_entry_id,cur.horse_id,hr.race_date,hr.distance_m,hr.start_method,
+        hre.handicap_m,rr.placing,rr.prize_sek,rr.km_time,rr.disqualified
+      FROM race_entries cur
+      JOIN race_entries hre ON hre.horse_id=cur.horse_id AND hre.id<>cur.id AND COALESCE(hre.scratched,0)=0
+      JOIN races hr ON hr.id=hre.race_id
+      JOIN race_results rr ON rr.race_entry_id=hre.id
+      WHERE cur.race_id=?
+        AND ${priorRaceCondition('hr')}
+    `).bind(leg.raceId, targetStart, round.roundDate).all()
+  ]);
+
+  const statsByHorse = new Map();
+  for (const snap of statSnapshots || []) {
+    if (!statsByHorse.has(snap.horse_id)) statsByHorse.set(snap.horse_id, new Map());
+    const scopes = statsByHorse.get(snap.horse_id);
+    if (!scopes.has(snap.snapshot_scope)) scopes.set(snap.snapshot_scope, snap);
+  }
+
+  const recordsByHorse = new Map();
+  for (const rec of recordSnapshots || []) {
+    if (!recordsByHorse.has(rec.horse_id)) recordsByHorse.set(rec.horse_id, []);
+    recordsByHorse.get(rec.horse_id).push(rec);
+  }
+
+  const priorByEntry = new Map();
+  for (const pr of priorResults || []) {
+    if (!priorByEntry.has(pr.current_entry_id)) priorByEntry.set(pr.current_entry_id, []);
+    priorByEntry.get(pr.current_entry_id).push(pr);
+  }
+
+  const legDistanceGroup = distanceGroupForMeters(leg.distanceM);
+
   return {
     round:{ id:round.id, gameType:round.gameType, roundDate:round.roundDate, betStopAt:round.betStopAt },
     leg,
     entries:(entries || []).map((row) => {
       const rows = byEntry.get(row.race_entry_id) || [];
+      const scopes = statsByHorse.get(row.horse_id) || new Map();
+      const lifeSnap = scopes.get('life') || null;
+      const prevSnap = scopes.get(prevYearScope) || null;
+      const currSnap = scopes.get(currentYearScope) || null;
+      const prior = priorByEntry.get(row.race_entry_id) || [];
+
+      // Aggregate prior completed race results as verified fallback.
+      let totalStarts = 0, totalWins = 0, totalPrize = 0, prizeCount = 0;
+      const byYear = {
+        [prevYear]: { year:prevYear, starts:0, wins:0, seconds:0, thirds:0 },
+        [currentYear]: { year:currentYear, starts:0, wins:0, seconds:0, thirds:0 }
+      };
+      let bestRecord = null;
+      for (const item of prior) {
+        totalStarts += 1;
+        const placing = item.placing == null ? null : Number(item.placing);
+        if (placing === 1) totalWins += 1;
+        if (item.prize_sek != null && Number.isFinite(Number(item.prize_sek))) {
+          totalPrize += Number(item.prize_sek);
+          prizeCount += 1;
+        }
+        const yr = Number(String(item.race_date || '').slice(0, 4));
+        if (byYear[yr]) {
+          byYear[yr].starts += 1;
+          if (placing === 1) byYear[yr].wins += 1;
+          else if (placing === 2) byYear[yr].seconds += 1;
+          else if (placing === 3) byYear[yr].thirds += 1;
+        }
+        if (Number(item.disqualified) !== 1 && item.km_time) {
+          const itemMethod = canonicalStartMethod(item.start_method);
+          const effectiveDist = Number(item.distance_m) + Number(item.handicap_m || 0);
+          if (itemMethod === leg.startMethod && distanceGroupForMeters(effectiveDist).key === legDistanceGroup.key && legDistanceGroup.key !== 'unknown') {
+            const sec = parsePaceSeconds(item.km_time);
+            if (sec != null && (!bestRecord || sec < bestRecord.seconds)) {
+              bestRecord = { seconds:sec, value:item.km_time };
+            }
+          }
+        }
+      }
+
+      for (const rec of recordsByHorse.get(row.horse_id) || []) {
+        if (canonicalStartMethod(rec.start_method) !== leg.startMethod) continue;
+        if (!recordSnapshotMatchesDistanceGroup(rec.distance_group, legDistanceGroup.key)) continue;
+        const formatted = formatRecordSnapshotTime(rec.time_minutes, rec.time_seconds, rec.time_tenths);
+        const sec = formatted ? parsePaceSeconds(formatted) : null;
+        if (sec != null && (!bestRecord || sec < bestRecord.seconds)) {
+          bestRecord = { seconds:sec, value:formatted };
+        }
+      }
+
+      let careerWinRate = null;
+      if (lifeSnap && lifeSnap.starts != null && Number(lifeSnap.starts) > 0 && lifeSnap.wins != null) {
+        careerWinRate = Number(lifeSnap.wins) / Number(lifeSnap.starts);
+      } else if (lifeSnap && lifeSnap.win_percentage_raw != null) {
+        careerWinRate = Number(lifeSnap.win_percentage_raw) / 10000;
+      } else if (totalStarts > 0) {
+        careerWinRate = totalWins / totalStarts;
+      }
+
+      const careerEarningsSek = row.career_earnings_sek != null
+        ? Number(row.career_earnings_sek)
+        : (lifeSnap && lifeSnap.earnings_raw != null ? Number(lifeSnap.earnings_raw) : (prizeCount > 0 ? totalPrize : null));
+
+      const buildYearSummary = (year, snap) => {
+        if (snap && snap.starts != null) {
+          return {
+            year,
+            starts:Number(snap.starts),
+            wins:snap.wins == null ? 0 : Number(snap.wins),
+            seconds:snap.seconds == null ? 0 : Number(snap.seconds),
+            thirds:snap.thirds == null ? 0 : Number(snap.thirds)
+          };
+        }
+        return totalStarts > 0 ? byYear[year] : null;
+      };
+
       return {
         raceEntryId:row.race_entry_id,
         horseId:row.horse_id,
@@ -410,6 +566,17 @@ export async function getUpcomingGameLeg(env, roundId, legNumber) {
         handicapM:row.handicap_m == null ? 0 : Number(row.handicap_m),
         scratched:Number(row.scratched) === 1,
         betPercent:numeric(row.bet_percent),
+        careerWinRate,
+        careerEarningsSek,
+        yearStats:{
+          prevYear:buildYearSummary(prevYear, prevSnap),
+          currentYear:buildYearSummary(currentYear, currSnap)
+        },
+        matchingRecord:{
+          value:bestRecord?.value || null,
+          distanceGroup:legDistanceGroup.key,
+          startMethod:leg.startMethod
+        },
         fastestFirst200:formatBest(rows, 'first_200_time', (item) => canonicalStartMethod(item.start_method) === leg.startMethod),
         fastestLast400:formatBest(rows, 'last_400_time')
       };

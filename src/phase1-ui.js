@@ -51,7 +51,10 @@ const demoFlagKey='kentaurai.phase1.demo-visible.v1';
 const esc1=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const num1=value=>formatSwedishNumber(value);
 const money1=value=>value==null?'–':formatSwedishMoney(value,{currency:true});
+const moneyWhole1=value=>value==null?'–':formatSwedishNumber(Math.round(Number(value)))+' kr';
 const pct1=value=>value==null?'–':new Intl.NumberFormat('sv-SE',{style:'percent',maximumFractionDigits:1}).format(Number(value));
+const pctWhole1=value=>value==null?'–':new Intl.NumberFormat('sv-SE',{style:'percent',maximumFractionDigits:0}).format(Number(value));
+const yearStatText=(stat,year)=>stat&&stat.starts!=null?year+': '+num1(stat.starts)+' ('+num1(stat.wins??0)+'-'+num1(stat.seconds??0)+'-'+num1(stat.thirds??0)+')':year+': –';
 const date1=value=>{if(!value)return '–';const d=new Date(String(value).length===10?value+'T12:00:00Z':value);return Number.isNaN(d.getTime())?String(value):new Intl.DateTimeFormat('sv-SE',{day:'numeric',month:'short',year:'numeric',timeZone:'Europe/Stockholm'}).format(d)};
 const time1=value=>{if(!value)return '–';const d=new Date(value);return Number.isNaN(d.getTime())?String(value):new Intl.DateTimeFormat('sv-SE',{hour:'2-digit',minute:'2-digit',timeZone:'Europe/Stockholm'}).format(d)};
 const method1=value=>{const key=String(value||'').toLowerCase();if(['auto','autostart'].includes(key))return 'Auto';if(['volt','voltstart','volte'].includes(key))return 'Volt';if(key==='monte'||key==='monté')return 'Monté';return value||'–'};
@@ -145,6 +148,7 @@ let demoVisible=demoEnabled&&(()=>{try{return localStorage.getItem(demoFlagKey)=
 let currentRoute='trend',spelView='upcoming',roundFilter='all',activeRound=null,activeLeg=1,roundToken=0,upcomingRequestToken=0,formLoadIssue='';
 let upcomingItems=[],historyRounds=[],builderType='V75',builderRoundId='',builderRound=null,builderLegs=emptyBuilderLegs();
 let builderName='',builderDemo=false,expandedSystems=new Set(),expandedHorses=new Set();
+let roundDrafts=new Map();
 let profiles=new Map(),facts=new Map(),formScores=new Map(),activeNoteDraft=null,deleteTarget=null,groupFilter='all';
 let builderRoundsCache={};
 function persist(next){
@@ -210,10 +214,62 @@ async function openRound(id,isDemo=false){
  try{activeRound=found||await phase1Api.upcomingRound(id);if(token!==roundToken||!activeRound)return;activeRound.gameType=activeRound.gameType||activeRound.game_type;activeRound.roundDate=activeRound.roundDate||activeRound.round_date;activeRound.source=isDemo?'synthetic':'live';activeRound.legs=(activeRound.legs||[]).map((leg,index)=>({...leg,number:leg.number||leg.legNumber||index+1,startMethod:leg.startMethod||leg.start_method,trackName:leg.trackName||leg.track_name}));renderRound()}
  catch(error){const host=document.getElementById('p1-upcoming-host');if(host)host.innerHTML=errorBox('Omgången kunde inte öppnas: '+error.message,'retry-upcoming')}
 }
+function roundDraft(round){
+ const key=String(round?.id||''),count=legCount1(round?.gameType);
+ if(!roundDrafts.has(key)||roundDrafts.get(key).legs.length!==count){
+  roundDrafts.set(key,{legs:Array.from({length:count},()=>[]),name:'',message:''});
+ }
+ return roundDrafts.get(key);
+}
+function renderLegTabsMarkup(r){
+ const draft=roundDraft(r),count=legCount1(r.gameType);
+ return '<div class="p1-legs" data-leg-count="'+count+'">'+Array.from({length:count},(_,i)=>{
+  const l=(r.legs||[]).find(x=>Number(x.number||x.legNumber)===i+1)||{};
+  const picks=draft.legs[i]||[];
+  const pickText=picks.length===1?'1 · SPIK':picks.length>1?picks.length+' valda':'';
+  return '<button type="button" class="p1-leg-tab '+(activeLeg===i+1?'active':'')+'" data-p1-leg="'+(i+1)+'"><strong>'+esc1(r.gameType)+'-'+(i+1)+'</strong><span>'+esc1((l.distanceM||l.distance_m||'–')+' m · '+method1(l.startMethod))+'</span>'+(pickText?'<span class="p1-leg-pick">'+esc1(pickText)+'</span>':'')+'</button>';
+ }).join('')+'</div>';
+}
+function couponBarMarkup(r){
+ const draft=roundDraft(r),calc=calculateSystem(draft.legs,r.gameType),totalLegs=legCount1(r.gameType),pickedLegs=draft.legs.filter(l=>l.length>0).length,hasAny=pickedLegs>0;
+ const liveRows=hasAny?draft.legs.reduce((acc,l)=>acc*(l.length||1),1):0;
+ const liveCost=hasAny?Math.round(liveRows*calc.linePrice*100)/100:0;
+ return '<section class="p1-card p1-coupon-bar'+(hasAny?' has-picks':'')+'" id="p1-coupon-bar"><div class="p1-coupon-top"><div class="p1-coupon-title"><strong>Bygg '+esc1(r.gameType)+'-system</strong><span class="p1-chip'+(calc.complete?' demo':'')+'">'+pickedLegs+'/'+totalLegs+' avd'+(calc.complete?' · Komplett':'')+'</span></div><div class="p1-coupon-figures"><div class="p1-coupon-fig"><small>Rader</small><strong>'+(hasAny?num1(liveRows):'–')+'</strong></div><div class="p1-coupon-fig"><small>Spikar</small><strong>'+num1(calc.spikes)+'</strong></div><div class="p1-coupon-fig"><small>Kostnad</small><strong>'+(hasAny?money1(liveCost):'–')+'</strong></div></div></div>'+(hasAny?'<div class="p1-coupon-actions"><input class="p1-input" data-p1-round-system-name maxlength="60" placeholder="Systemnamn (valfritt)" value="'+esc1(draft.name)+'">'+button('Rensa','clear-round-draft')+button('Spara system','save-round-draft','primary')+'</div>':'<div class="p1-small" style="margin-top:6px">Klicka på hästnamn eller startnummer för att välja hästar och bygga ditt system.</div>')+(draft.message?'<div class="p1-coupon-msg" role="status">'+draft.message+'</div>':'')+'</section>';
+}
+function refreshRoundCouponUi(r){
+ const tabsHost=document.getElementById('p1-legs-host');
+ if(tabsHost){tabsHost.innerHTML=renderLegTabsMarkup(r);tabsHost.querySelectorAll('[data-p1-leg]').forEach(b=>b.onclick=()=>{activeLeg=Number(b.dataset.p1Leg);expandedHorses.clear();renderRound()})}
+ const barHost=document.getElementById('p1-coupon-host');
+ if(barHost){barHost.innerHTML=couponBarMarkup(r);const nameInput=barHost.querySelector('[data-p1-round-system-name]');if(nameInput)nameInput.oninput=e=>{roundDraft(r).name=e.target.value}}
+}
+function toggleRoundHorse(startNumber,cardEl){
+ if(!activeRound)return;
+ const num=Number(startNumber);if(!Number.isInteger(num)||num<1)return;
+ const draft=roundDraft(activeRound),idx=activeLeg-1;if(!draft.legs[idx])return;
+ const set=new Set(draft.legs[idx]);
+ if(set.has(num))set.delete(num);else set.add(num);
+ draft.legs[idx]=[...set].sort((a,b)=>a-b);draft.message='';
+ const isSelected=set.has(num);
+ if(cardEl){cardEl.classList.toggle('p1-horse-selected',isSelected);const btn=cardEl.querySelector('[data-p1-horse-select]');if(btn)btn.setAttribute('aria-pressed',String(isSelected))}
+ refreshRoundCouponUi(activeRound);
+}
+function saveRoundDraftSystem(){
+ if(!activeRound)return;
+ const r=activeRound,draft=roundDraft(r),calc=calculateSystem(draft.legs,r.gameType);
+ if(!calc.complete){draft.message='<span class="p1-result-dq">Välj minst en häst i alla '+legCount1(r.gameType)+' avdelningar för att spara.</span>';refreshRoundCouponUi(r);return}
+ const system={roundId:String(r.id),gameType:r.gameType,roundDate:r.roundDate,trackNames:r.trackNames||r.legs?.[0]?.trackName||'',systemName:draft.name.trim()||(r.gameType+' · '+(r.trackNames||'System')),legs:draft.legs.map(leg=>[...leg]),rowCount:calc.rows,stakeSek:calc.cost,settlementState:'pending',payoutSek:null,netSek:null,winnerNumbers:null,createdAt:new Date().toISOString(),source:'local',historical:Boolean(r.historical||new Date(r.roundDate+'T23:59:59')<new Date())};
+ const resultId=globalThis.crypto?.randomUUID?.()||Date.now()+'-'+Math.random().toString(36).slice(2);
+ const next={...localData,systems:[{...system,id:'system-'+resultId},...localData.systems]};
+ if(!persist(next)){draft.message='<span class="p1-result-dq">Systemet sparades inte: '+esc1(storageError)+'</span>';refreshRoundCouponUi(r);return}
+ draft.legs=Array.from({length:legCount1(r.gameType)},()=>[]);draft.name='';
+ draft.message='<span>Systemet är sparat i Mina system.</span>'+button('Visa Mina system','open-systems');
+ document.querySelectorAll('.p1-horse-selected').forEach(el=>{el.classList.remove('p1-horse-selected');const btn=el.querySelector('[data-p1-horse-select]');if(btn)btn.setAttribute('aria-pressed','false')});
+ refreshRoundCouponUi(r);
+}
 function renderRound(){
  const r=activeRound;if(!r)return;
- appEl.innerHTML='<div class="p1-row" style="justify-content:space-between;margin-bottom:12px"><button class="back" type="button" data-p1-action="back-upcoming">‹ Kommande omgångar</button>'+sourceTag(r.source)+'</div>'+pageHead((r.gameType||'–')+' · '+(r.trackNames||r.legs?.[0]?.trackName||''),date1(r.roundDate)+' · Start '+time1(r.scheduledStartAt)+' · Spelstopp '+time1(r.betStopAt))+'<div class="p1-legs">'+Array.from({length:legCount1(r.gameType)},(_,i)=>{const l=(r.legs||[]).find(x=>Number(x.number||x.legNumber)===i+1)||{};return '<button type="button" class="p1-leg-tab '+(activeLeg===i+1?'active':'')+'" data-p1-leg="'+(i+1)+'"><strong>'+esc1(r.gameType)+'-'+(i+1)+'</strong><span>'+esc1((l.distanceM||l.distance_m||'–')+' m · '+method1(l.startMethod))+'</span></button>'}).join('')+'</div><div id="p1-leg-host"><div class="p1-loading-line"></div></div>';
-  appEl.querySelectorAll('[data-p1-leg]').forEach(b=>b.onclick=()=>{activeLeg=Number(b.dataset.p1Leg);expandedHorses.clear();renderRound()});
+ appEl.innerHTML='<div class="p1-row" style="justify-content:space-between;margin-bottom:12px"><button class="back" type="button" data-p1-action="back-upcoming">‹ Kommande omgångar</button>'+sourceTag(r.source)+'</div>'+pageHead((r.gameType||'–')+' · '+(r.trackNames||r.legs?.[0]?.trackName||''),date1(r.roundDate)+' · Start '+time1(r.scheduledStartAt)+' · Spelstopp '+time1(r.betStopAt))+'<div id="p1-legs-host"></div><div id="p1-coupon-host"></div><div id="p1-leg-host"><div class="p1-loading-line"></div></div>';
+ refreshRoundCouponUi(r);
  if(r.source==='synthetic')renderLeg(r.legs.find(x=>x.number===activeLeg)||r.legs[activeLeg-1],true);
  else loadLiveLeg(r,activeLeg);
 }
@@ -225,13 +281,14 @@ async function loadLiveLeg(round,leg){
 }
 async function loadLiveHorseProfiles(entries,token){
  const ids=[...new Set(entries.map(entry=>String(entry.horseId||'')).filter(Boolean))];let next=0;
- async function worker(){while(next<ids.length){const id=ids[next++];try{const profile=profiles.get(id)||await phase1Api.horseProfile(id);if(token!==roundToken)return;profiles.set(id,profile);const sequenceHost=appEl.querySelector('[data-p1-form-sequence="'+CSS.escape(id)+'"]');if(sequenceHost)sequenceHost.innerHTML='Form: '+formHtml(formSequence(profile.starts||[]));const noteDot=appEl.querySelector('[data-p1-note-indicator="'+CSS.escape(id)+'"]');if(noteDot&&localData.notes.some(note=>String(note.horseId)===id))noteDot.hidden=false}catch{}}}
+ async function worker(){while(next<ids.length){const id=ids[next++];try{const profile=profiles.get(id)||await phase1Api.horseProfile(id);if(token!==roundToken)return;profiles.set(id,profile);const sequenceHost=appEl.querySelector('[data-p1-form-sequence="'+CSS.escape(id)+'"]');if(sequenceHost)sequenceHost.innerHTML=formHtml(formSequence(profile.starts||[]));const noteDot=appEl.querySelector('[data-p1-note-indicator="'+CSS.escape(id)+'"]');if(noteDot&&localData.notes.some(note=>String(note.horseId)===id))noteDot.hidden=false}catch{}}}
  await Promise.all(Array.from({length:Math.min(3,ids.length)},worker));
 }
 function renderLeg(leg,isDemo){
  const host=document.getElementById('p1-leg-host');if(!host||!leg)return;
  const round=activeRound, entries=leg.entries||[];
  host.innerHTML='<div class="p1-leg-head"><div><h2>'+esc1(round.gameType)+'-'+activeLeg+' · '+esc1(leg.distanceM||leg.distance_m||'–')+' m · '+esc1(method1(leg.startMethod))+'</h2><p>'+esc1(leg.trackName||'')+' · '+(isDemo?'Syntetisk startlista':num1(leg.activeEntries??entries.length)+' startande')+'</p></div>'+sourceTag(isDemo?'synthetic':'live')+'</div>'+(formLoadIssue&&!isDemo?'<div class="p1-small" role="status">Formpoäng kunde inte läsas just nu; okända värden visas som –.</div>':'')+(!entries.length?'<div class="p1-card p1-empty"><strong>Ingen startlista</strong>Verifierade häststarter saknas för avdelningen.</div>':'<div class="p1-horses">'+entries.map(entry=>horseCard(entry,round,leg,isDemo)).join('')+'</div>');
+ host.querySelectorAll('[data-p1-horse-select]').forEach(b=>b.onclick=()=>toggleRoundHorse(b.dataset.p1HorseSelect,b.closest('.p1-horse')));
  host.querySelectorAll('[data-p1-horse-open]').forEach(b=>b.onclick=()=>toggleHorse(b.dataset.p1HorseOpen,b.dataset.p1Entry,b.dataset.p1Source==='synthetic',leg));
 }
 function shoeMark(barefoot,shoes,changed){
@@ -253,11 +310,13 @@ function equipmentLine(e){
 function horseCard(e,round,leg,isDemo){
  const entryId=e.raceEntryId||e.race_entry_id||e.horseId||e.horse_id;
  const horseId=e.horseId||e.horse_id||e.horse?.id||entryId;
+ const startNumber=e.startNumber??e.start_number??null;
  const opened=expandedHorses.has(String(entryId));
  const score=isDemo?e.formScore:formScores.get(String(entryId));
  const sequence=isDemo?e.form:formSequence((profiles.get(String(horseId))?.starts)||[]);
  const noteCount=localData.notes.filter(n=>String(n.horseId)===String(horseId)).length;
  const scratched=e.scratched===true||e.scratched===1;
+ const selected=!scratched&&startNumber!=null&&typeof roundDraft==='function'&&typeof activeLeg==='number'&&Boolean(roundDraft(round).legs[activeLeg-1]?.includes(Number(startNumber)));
  const handicap=Number(e.handicapM??e.handicap_m);
  const hasHandicap=Number.isFinite(handicap)&&handicap>0;
  const sex=String(e.sex||'').toLowerCase();
@@ -267,12 +326,21 @@ function horseCard(e,round,leg,isDemo){
  const trainer=e.trainerName||e.trainer_name;
  const meta=[description,trainer?'('+trainer+')':null].filter(Boolean).join(' ');
  const name=esc1(e.horseName||e.horse_name||'Okänd häst');
- const label='<div class="p1-horse-main"><span class="p1-horse-num">'+esc1(e.startNumber??e.start_number??'–')+'</span><span class="p1-horse-name" title="'+name+'">'+name+'</span>'+(meta?'<span class="p1-horse-meta" title="'+esc1(meta)+'">'+esc1(meta)+'</span>':'')+(scratched?'<span class="p1-scratched-label">STRUKEN</span>':'')+(noteCount?'<span class="p1-note-dot" data-p1-note-indicator="'+esc1(horseId)+'">Anteckning</span>':'<span class="p1-note-dot" data-p1-note-indicator="'+esc1(horseId)+'" hidden>Anteckning</span>')+'</div>';
+ const selectAttrs=!scratched&&startNumber!=null?'data-p1-horse-select="'+esc1(startNumber)+'" aria-pressed="'+selected+'"':'disabled';
+ const label='<button type="button" class="p1-horse-select" '+selectAttrs+'><span class="p1-horse-num">'+esc1(startNumber??'–')+'</span><span class="p1-horse-name" title="'+name+'">'+name+'</span>'+(meta?'<span class="p1-horse-meta" title="'+esc1(meta)+'">'+esc1(meta)+'</span>':'')+(scratched?'<span class="p1-scratched-label">STRUKEN</span>':'')+(noteCount?'<span class="p1-note-dot" data-p1-note-indicator="'+esc1(horseId)+'">Anteckning</span>':'<span class="p1-note-dot" data-p1-note-indicator="'+esc1(horseId)+'" hidden>Anteckning</span>')+'</button>';
+ const streckVal=e.betPercent==null&&e.bet_percent==null?'–':pct1(Number(e.betPercent??e.bet_percent)/100);
+ const segerVal=e.careerWinRate==null?'–':(typeof pctWhole1==='function'?pctWhole1(e.careerWinRate):Math.round(Number(e.careerWinRate)*100)+' %');
+ const topRight='<div class="p1-horse-top-right"><div class="p1-horse-headline-metrics"><div class="p1-horse-headline-metric seger"><small>Seger</small><strong>'+esc1(segerVal)+'</strong></div><div class="p1-horse-headline-metric streck"><small>Streck</small><strong>'+esc1(streckVal)+'</strong></div></div><button type="button" class="p1-expand-btn" aria-label="'+(opened?'Dölj':'Visa')+' häststatistik" data-p1-horse-open="'+esc1(entryId)+'" data-p1-entry="'+esc1(horseId)+'" data-p1-source="'+(isDemo?'synthetic':'live')+'">'+(opened?'⌃':'⌄')+'</button></div>';
  const lane=esc1(e.lane??e.actual_lane??'–');
+ const pengarVal=e.careerEarningsSek==null?'–':(typeof moneyWhole1==='function'?moneyWhole1(e.careerEarningsSek):Math.round(Number(e.careerEarningsSek))+' kr');
  const line2='<div class="p1-horse-info"><span class="p1-info-unit">Kusk: '+esc1(e.driverName||e.driver_name||e.driver?.name||'Okänd kusk')+'</span>'+equipmentLine(e)+'</div>';
- const line3='<div class="p1-horse-info"><span class="p1-info-unit p1-form" data-p1-form-sequence="'+esc1(horseId)+'">Form: '+formHtml(sequence)+'</span><span class="p1-info-unit">Spår: '+lane+'</span>'+(hasHandicap?'<span class="p1-handicap-badge">+'+esc1(handicap)+' m tillägg</span>':'')+'</div>';
- const stats='<div class="p1-horse-stats">'+metric('Formpoäng',score==null?'–':score)+metric('Första 200',pace1(e.first200??e.fastestFirst200?.value))+metric('Sista 400',pace1(e.last400??e.fastestLast400?.value))+metric('Streck',e.betPercent==null&&e.bet_percent==null?'–':pct1(Number(e.betPercent??e.bet_percent)/100))+'</div>';
- return '<article class="p1-horse'+(scratched?' p1-horse-scratched':'')+'"><div class="p1-horse-grid"><div class="p1-horse-top">'+label+'<button type="button" class="p1-expand-btn" aria-label="'+(opened?'Dölj':'Visa')+' häststatistik" data-p1-horse-open="'+esc1(entryId)+'" data-p1-entry="'+esc1(horseId)+'" data-p1-source="'+(isDemo?'synthetic':'live')+'">'+(opened?'⌃':'⌄')+'</button></div>'+line2+line3+'<div class="p1-horse-separator" aria-hidden="true"></div>'+stats+'</div><div class="p1-expanded-host" data-p1-expanded="'+esc1(entryId)+'" '+(opened?'':'hidden')+'>'+(opened?'<div class="p1-loading-line"></div>':'')+'</div></article>';
+ const line3='<div class="p1-horse-info"><span class="p1-info-unit">Spår: '+lane+'</span><span class="p1-info-unit">Pengar: '+esc1(pengarVal)+'</span>'+(hasHandicap?'<span class="p1-handicap-badge">+'+esc1(handicap)+' m tillägg</span>':'')+'</div>';
+ const roundYear=Number(String(round?.roundDate||'').slice(0,4))||new Date().getFullYear();
+ const fmtYr=(stat,yr)=>typeof yearStatText==='function'?yearStatText(stat,yr):(stat&&stat.starts!=null?yr+': '+stat.starts+' ('+(stat.wins??0)+'-'+(stat.seconds??0)+'-'+(stat.thirds??0)+')':yr+': –');
+ const line4='<div class="p1-horse-info p1-horse-years"><span class="p1-info-unit">'+esc1(fmtYr(e.yearStats?.prevYear,roundYear-1))+'</span><span class="p1-info-unit">'+esc1(fmtYr(e.yearStats?.currentYear,roundYear))+'</span></div>';
+ const formMetric='<div class="p1-horse-metric"><small>Formpoäng</small><strong>'+esc1(score==null?'–':score)+'</strong><div class="p1-form p1-horse-metric-sub" data-p1-form-sequence="'+esc1(horseId)+'">'+formHtml(sequence)+'</div></div>';
+ const stats='<div class="p1-horse-stats">'+formMetric+metric('Första 200',pace1(e.first200??e.fastestFirst200?.value))+metric('Sista 400',pace1(e.last400??e.fastestLast400?.value))+metric('Rekord',pace1(e.matchingRecord?.value??e.matchingRecord))+'</div>';
+ return '<article class="p1-horse'+(scratched?' p1-horse-scratched':'')+(selected?' p1-horse-selected':'')+'"><div class="p1-horse-grid"><div class="p1-horse-top">'+label+topRight+'</div>'+line2+line3+line4+'<div class="p1-horse-separator" aria-hidden="true"></div>'+stats+'</div><div class="p1-expanded-host" data-p1-expanded="'+esc1(entryId)+'" '+(opened?'':'hidden')+'>'+(opened?'<div class="p1-loading-line"></div>':'')+'</div></article>';
 }
 function metric(label,value){return '<div class="p1-horse-metric"><small>'+label+'</small><strong>'+esc1(value)+'</strong></div>'}
 function formHtml(values){if(!Array.isArray(values)||!values.length)return '<span>–</span>';return values.map((value,index)=>{const segs=resultFormSegments(value);const result=segs.map(seg=>'<span class="p1-result '+(seg.kind==='win'?'p1-result-win':seg.kind==='gallop'?'p1-gallop':seg.kind==='disqualified'?'p1-result-dq':'')+'">'+esc1(seg.text)+'</span>').join('');return (index?'<span>-</span>':'')+result}).join('')}
@@ -468,6 +536,9 @@ function bindNotePanel(){}
 function noteDraftFor(host){let starts=[];try{starts=JSON.parse(decodeURIComponent(host.dataset.p1Starts||'%5B%5D'))}catch{}return starts}
 function handleAction(action,element){
   if(action==='back-upcoming'){activeRound=null;roundToken++;renderUpcoming()}
+ else if(action==='clear-round-draft'&&activeRound){const d=roundDraft(activeRound);d.legs=Array.from({length:legCount1(activeRound.gameType)},()=>[]);d.name='';d.message='';document.querySelectorAll('.p1-horse-selected').forEach(el=>{el.classList.remove('p1-horse-selected');const btn=el.querySelector('[data-p1-horse-select]');if(btn)btn.setAttribute('aria-pressed','false')});refreshRoundCouponUi(activeRound)}
+ else if(action==='save-round-draft'){saveRoundDraftSystem()}
+ else if(action==='open-systems'){activeRound=null;roundToken++;renderSystems()}
  else if(action==='retry-upcoming')renderUpcoming()
  else if(action==='retry-leg')renderRound()
  else if(action==='toggle-upcoming-demo'&&demoEnabled){saveDemoVisibility(!demoVisible);renderUpcoming()}

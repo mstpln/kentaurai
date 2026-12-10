@@ -140,6 +140,14 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
   background:#8E31FD!important;border-color:#8E31FD!important;color:#FFFFFF!important
 }
 .p1-leg-tab.active strong,.p1-leg-tab.active span{color:#FFFFFF!important}
+.p1-leg-tab.active .p1-leg-pick{color:#FFFFFF!important}
+.p1-leg-pick{color:#6D20C4!important}
+.p1-horse-selected{background:#F7F2FF!important;border-color:#8E31FD!important;box-shadow:0 0 0 1px rgba(142,49,253,.18)!important}
+.p1-horse-selected .p1-horse-num{background:#8E31FD!important;color:#FFFFFF!important}
+.p1-horse-headline-metric small,.p1-coupon-fig small{color:#62627B!important}
+.p1-horse-headline-metric strong,.p1-coupon-fig strong{color:#010127!important}
+.p1-horse-headline-metric.streck strong{color:#6D20C4!important}
+.p1-coupon-bar.has-picks{border-color:#8E31FD!important}
 .p1-button.primary,.settings-primary{background:#8E31FD!important;border-color:#8E31FD!important;color:#FFFFFF!important}
 .p1-button:hover,.p1-filter:hover,.segment-btn:hover,.range-btn:hover,.sort-btn:hover,.system-btn:hover,
 .pager-btn:hover,.settings-secondary:hover{border-color:#8E31FD!important}
