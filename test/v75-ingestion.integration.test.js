@@ -418,7 +418,8 @@ test('full-size upcoming V75 keeps earlier checkpoint across a refreshed game ca
         ...structuredClone(original),
         id:`${race.id}_${number}`,number,postPosition:number,
         horse:{...original.horse,id:990000+race.number*100+number,name:`Synthetic ${race.number}/${number}`},
-        driver:{...original.driver,id:970000+race.number*100+number}
+        driver:{...original.driver,id:970000+race.number*100+number},
+        pools:{...original.pools,V75:{betDistribution:number===15?676:666}}
       };
     });
   }
