@@ -247,3 +247,42 @@ test('live normalization checkpoints fail closed when successful cursors are not
     /checkpoints are not contiguous/
   );
 });
+
+test('a started V75 normalization keeps its source despite the next morning\'s newer pool snapshot', async () => {
+  const {env,db}=createTestEnv();
+  const id='V75_2099-01-16_998_5';
+  const insert=db.prepare(`INSERT INTO source_records
+    (id,source_type,external_id,fetched_at,quality_status)
+    VALUES (?,'official_provider',?,?,'captured_unmapped')`);
+  insert.run('v75_started',`game:${id}`,'2099-01-13T05:15:00Z');
+  db.prepare(`INSERT INTO official_live_normalization_state
+    (source_record_id,external_id,next_cursor,status)
+    VALUES ('v75_started',?,24,'running')`).run(`game:${id}`);
+  insert.run('v75_newer',`game:${id}`,'2099-01-14T05:15:00Z');
+  assert.equal((await selectPendingOfficialGameSource(env)).id,'v75_started',
+    'older captured source with a durable cursor must not be stranded');
+  db.prepare("UPDATE source_records SET quality_status='normalized_verified_subset' WHERE id='v75_started'").run();
+  assert.equal((await selectPendingOfficialGameSource(env)).id,'v75_newer',
+    'newest source remains available after the started one finishes');
+});
+
+test('incomplete seven-leg V75 round remains prioritized over fully linked V86 updates', async () => {
+  const {env,db}=createTestEnv();
+  const v75='V75_2099-01-16_998_5';
+  const v86='V86_2099-01-16_998_6';
+  db.prepare(`INSERT INTO game_rounds (id,game_type,round_date) VALUES
+    (?, 'V75','2099-01-16'),(?, 'V86','2099-01-16')`).run(v75,v86);
+  db.prepare("INSERT INTO races(id,race_date,race_number) VALUES ('partial_race','2099-01-16',5)").run();
+  db.prepare("INSERT INTO game_legs(game_round_id,leg_number,race_id) VALUES (? ,1,'partial_race')").run(v75);
+  for(let leg=1;leg<=8;leg++){
+    const race='full_race_'+leg;
+    db.prepare("INSERT INTO races(id,race_date,race_number) VALUES (?,'2099-01-16',?)").run(race,leg+6);
+    db.prepare("INSERT INTO game_legs(game_round_id,leg_number,race_id) VALUES (?,?,?)").run(v86,leg,race);
+  }
+  db.prepare(`INSERT INTO source_records
+    (id,source_type,external_id,fetched_at,quality_status)
+    VALUES ('v75_partial','official_provider',?,'2099-01-15T05:15:00Z','captured_unmapped'),
+      ('v86_complete','official_provider',?,'2099-01-15T05:15:01Z','captured_unmapped')`)
+    .run(`game:${v75}`,`game:${v86}`);
+  assert.equal((await selectPendingOfficialGameSource(env)).id,'v75_partial');
+});

@@ -277,7 +277,9 @@ export async function selectPendingOfficialGameSource(env) {
       AND substr(sr.external_id,1,9) IN ('game:V75_','game:V86_')
       AND substr(sr.external_id,10,10) >= date('now','-3 day')
       AND COALESCE(json_extract(sr.metadata_json, '$.normalizationOwner'),'') NOT IN ('post_race_settlement_final','v75_backfill')
-      AND NOT EXISTS (
+      AND (
+        COALESCE(ns.next_cursor,0) > 0
+        OR NOT EXISTS (
         SELECT 1
         FROM source_records newer
         WHERE newer.source_type = sr.source_type
@@ -287,6 +289,7 @@ export async function selectPendingOfficialGameSource(env) {
             newer.fetched_at > sr.fetched_at
             OR (newer.fetched_at = sr.fetched_at AND newer.id > sr.id)
           )
+        )
       )
       AND COALESCE(ns.status, 'running') <> 'source_gap'
       AND (
@@ -304,12 +307,29 @@ export async function selectPendingOfficialGameSource(env) {
         ) < ?
       )
     ORDER BY
+      -- A source that already mapped starts must finish before the next
+      -- day's changing ATG pool snapshot supersedes it. Otherwise a 7-leg
+      -- round can remain permanently partial and invisible in Spel.
+      CASE WHEN COALESCE(ns.next_cursor,0) > 0 THEN 0 ELSE 1 END,
       CASE WHEN substr(sr.external_id, 10, 10) >= date('now') THEN 0 ELSE 1 END,
-      CASE WHEN EXISTS (
-        SELECT 1 FROM game_rounds gr WHERE gr.id = substr(sr.external_id, 6)
-      ) THEN 1 ELSE 0 END,
+      -- First create new rounds, then finish incomplete rounds, then refresh
+      -- already complete rounds. Existing partial sources with a cursor take
+      -- precedence over all three categories (including newer captures).
+      CASE
+        WHEN NOT EXISTS (
+          SELECT 1 FROM game_rounds gr WHERE gr.id = substr(sr.external_id, 6)
+        ) THEN 0
+        WHEN EXISTS (
+          SELECT 1 FROM game_rounds gr
+          WHERE gr.id = substr(sr.external_id, 6)
+            AND (SELECT COUNT(*) FROM game_legs gl WHERE gl.game_round_id = gr.id)
+              = CASE gr.game_type WHEN 'V75' THEN 7 WHEN 'V86' THEN 8 ELSE 0 END
+        ) THEN 2
+        ELSE 1
+      END,
       CASE WHEN substr(sr.external_id, 10, 10) >= date('now') THEN substr(sr.external_id, 10, 10) END ASC,
       CASE WHEN substr(sr.external_id, 10, 10) < date('now') THEN substr(sr.external_id, 10, 10) END DESC,
+      CASE WHEN COALESCE(ns.next_cursor,0)>0 THEN sr.fetched_at END ASC,
       sr.fetched_at DESC,
       sr.id DESC
     LIMIT 1

@@ -41,6 +41,20 @@ jobs:
                   AND json_extract(part.value,'$.name') IN
                     ('live_capture_morning','live_normalize_morning','official_daily_incremental',
                      'post_race_settlement','manual_system_settlement','xlabs_daily_incremental')
+                  AND NOT (
+                    json_extract(part.value,'$.name')='live_normalize_morning'
+                    AND (
+                      json_extract(part.value,'$.result.finalStatus')='running_source'
+                      OR json_extract(part.value,'$.result.pausedByBudget')=1
+                      OR (
+                        json_extract(part.value,'$.result.runCount') IS NOT NULL
+                        AND json_extract(part.value,'$.result.maxRuns') IS NOT NULL
+                        AND json_extract(part.value,'$.result.runCount')
+                          >= json_extract(part.value,'$.result.maxRuns')
+                        AND COALESCE(json_extract(part.value,'$.result.finalStatus'),'')<>'idle'
+                      )
+                    )
+                  )
                 ) AS essential_completed,
                 (SELECT COUNT(*) FROM json_each(ir.metadata_json,'$.parts') part
                   WHERE json_extract(part.value,'$.ok')=0
@@ -77,4 +91,79 @@ jobs:
           const report=body.join('\n')+'\n';
           appendFileSync(process.env.GITHUB_STEP_SUMMARY, report);
           process.stdout.write(report);
+          NODE
+      - name: Summarize upcoming V75 discovery and normalization (read-only)
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "$CLOUDFLARE_API_TOKEN"
+          test -n "$CLOUDFLARE_ACCOUNT_ID"
+          report="$RUNNER_TEMP/upcoming-v75-coverage.json"
+          trap 'rm -f "$report"' EXIT
+          # Aggregate source/round counts only. No raw game payload, source
+          # identity, horse name or provider endpoint is printed.
+          npx --yes wrangler@4.114.0 d1 execute kentaurai --remote --json \
+            --command "
+              SELECT 'calendar_dates_captured' AS metric, COUNT(DISTINCT substr(external_id,10,10)) AS value
+                FROM source_records WHERE source_type='official_provider'
+                  AND external_id LIKE 'calendar:%'
+                  AND substr(external_id,10,10) BETWEEN date('now') AND date('now','+6 days');
+              SELECT 'v75_game_snapshots' AS metric, COUNT(*) AS value
+                FROM source_records WHERE source_type='official_provider'
+                  AND external_id LIKE 'game:V75_%'
+                  AND substr(external_id,10,10) BETWEEN date('now') AND date('now','+6 days');
+              SELECT 'v75_pending_snapshots' AS metric, COUNT(*) AS value
+                FROM source_records WHERE source_type='official_provider'
+                  AND quality_status IN ('captured_unmapped','captured_source_gap')
+                  AND external_id LIKE 'game:V75_%'
+                  AND substr(external_id,10,10) BETWEEN date('now') AND date('now','+6 days');
+              SELECT 'v75_started_snapshots' AS metric, COUNT(*) AS value
+                FROM official_live_normalization_state ns JOIN source_records sr ON sr.id=ns.source_record_id
+                WHERE sr.source_type='official_provider' AND sr.external_id LIKE 'game:V75_%'
+                  AND substr(sr.external_id,10,10) BETWEEN date('now') AND date('now','+6 days')
+                  AND ns.next_cursor>0;
+              SELECT 'v75_max_normalized_entries' AS metric, COALESCE(MAX(ns.next_cursor),0) AS value
+                FROM official_live_normalization_state ns JOIN source_records sr ON sr.id=ns.source_record_id
+                WHERE sr.source_type='official_provider' AND sr.external_id LIKE 'game:V75_%'
+                  AND substr(sr.external_id,10,10) BETWEEN date('now') AND date('now','+6 days');
+              SELECT 'v75_rounds' AS metric, COUNT(*) AS value FROM game_rounds
+                WHERE game_type='V75' AND round_date BETWEEN date('now') AND date('now','+6 days');
+              SELECT 'v75_ready_seven_legs' AS metric, COUNT(*) AS value FROM game_rounds gr
+                WHERE gr.game_type='V75' AND gr.round_date BETWEEN date('now') AND date('now','+6 days')
+                  AND (SELECT COUNT(*) FROM game_legs gl WHERE gl.game_round_id=gr.id)=7;
+              SELECT 'v75_max_mapped_legs' AS metric, COALESCE(MAX(leg_count),0) AS value
+                FROM (SELECT COUNT(gl.leg_number) AS leg_count FROM game_rounds gr
+                  LEFT JOIN game_legs gl ON gl.game_round_id=gr.id
+                  WHERE gr.game_type='V75' AND gr.round_date BETWEEN date('now') AND date('now','+6 days')
+                  GROUP BY gr.id);
+            " > "$report"
+          REPORT="$report" node --input-type=module <<'NODE'
+          import { readFileSync, appendFileSync } from 'node:fs';
+          const value=JSON.parse(readFileSync(process.env.REPORT,'utf8'));
+          if (!Array.isArray(value)||value.some(x=>x.success!==true))
+            throw new Error('upcoming_coverage_query_failed');
+          const expected=['calendar_dates_captured','v75_game_snapshots',
+            'v75_pending_snapshots','v75_started_snapshots','v75_max_normalized_entries',
+            'v75_rounds','v75_ready_seven_legs','v75_max_mapped_legs'];
+          const rows=value.flatMap(x=>x.results||[]);
+          const counts=new Map();
+          for(const row of rows){
+            if(!expected.includes(row.metric)||counts.has(row.metric)
+              ||!Number.isSafeInteger(row.value)||row.value<0||row.value>1000000)
+              throw new Error('upcoming_coverage_response_unverified');
+            counts.set(row.metric,row.value);
+          }
+          if(expected.some(name=>!counts.has(name)))throw new Error('upcoming_coverage_response_incomplete');
+          const body=['## Upcoming V75 source-to-Spel coverage (read-only)','',
+            'Aggregate counts for today and the next six UTC dates. No racing facts or private identifiers.','',
+            '| Check | Count |','|---|---:|',
+            ...expected.map(key=>`| ${key.replaceAll('_',' ')} | ${counts.get(key)} |`)];
+          if(counts.get('v75_game_snapshots')>0&&counts.get('v75_ready_seven_legs')===0)
+            body.push('','Warning: V75 source exists but no complete seven-leg V75 round is available for Spel.');
+          const text=body.join('\n')+'\n';
+          appendFileSync(process.env.GITHUB_STEP_SUMMARY,text);
+          process.stdout.write(text);
           NODE

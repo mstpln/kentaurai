@@ -165,3 +165,33 @@ test('recovery that exhausts its window preserves a failed, inspectable checkpoi
   assert.equal(JSON.parse(saved.metadata_json).recoveryAttempted,true);
   assert.equal(JSON.parse(saved.metadata_json).activeStage,null);
 });
+
+test('05:45 recovery continues a successful-but-unfinished 05:15 normalization without repeating other stages', async () => {
+  const {env,db}=createTestEnv();
+  const day=new Date(Date.now()-86_400_000).toISOString().slice(0,10);
+  const started=day+'T05:15:00Z';
+  const id='cron_'+day.replaceAll('-','');
+  const parts=ESSENTIAL_MORNING_STAGES.map(name=>({
+    name,ok:true,skipped:false,
+    result:name==='live_normalize_morning'
+      ? {runCount:4,maxRuns:4,finalStatus:'running_source',pausedByBudget:false}
+      : {status:'done'}
+  }));
+  db.prepare(`INSERT INTO import_runs(id,source_type,started_at,status,metadata_json)
+    VALUES (?,'scheduled_orchestrator',?,'success',?)`)
+    .run(id,started,JSON.stringify({cron:PRIMARY.cron,scheduledAt:started,checkpointAt:started,parts}));
+  const seen=[];
+  const actions=Object.fromEntries(ESSENTIAL_MORNING_STAGES.map(name=>[
+    name,async()=>{seen.push(name);return {runCount:1,maxRuns:4,finalStatus:'idle',pausedByBudget:false}}
+  ]));
+  const result=await handleScheduled({cron:RECOVERY.cron,
+    scheduledTime:Date.parse(day+'T05:45:00Z')},env,{stageActions:actions});
+  assert.equal(result.recovery,true);
+  assert.deepEqual(seen,['live_normalize_morning'],
+    'only unfinished normalization may run again after successful capture/results/X-Labs');
+  const final=db.prepare('SELECT status,metadata_json FROM import_runs WHERE id=?').get(id);
+  assert.equal(final.status,'success');
+  assert.equal(JSON.parse(final.metadata_json).parts.filter(p=>ESSENTIAL_MORNING_STAGES.includes(p.name)).length,
+    ESSENTIAL_MORNING_STAGES.length,'supporting-stage skip receipts remain separate');
+  assert.equal(JSON.parse(final.metadata_json).parts.find(p=>p.name==='live_normalize_morning').result.finalStatus,'idle');
+});

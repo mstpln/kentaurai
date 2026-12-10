@@ -959,8 +959,21 @@ export async function handleScheduled(controller, env, options = {}) {
   const essential = ['live_capture_morning','live_normalize_morning',
     'official_daily_incremental','post_race_settlement',
     'manual_system_settlement','xlabs_daily_incremental'];
-  const completed = new Set(parts.filter(part => part.ok === true && !part.skipped)
-    .map(part => part.name));
+  // A bounded live-normalization invocation may return successfully while its
+  // current game still has unmapped entries. Such progress must NOT suppress
+  // the 05:45 UTC continuation merely because the stage did not throw.
+  const normalizationStillPending = part => part.name === 'live_normalize_morning' && (
+    part.result?.finalStatus === 'running_source'
+    || part.result?.pausedByBudget === true
+    || (
+      Number.isInteger(part.result?.runCount)
+      && Number.isInteger(part.result?.maxRuns)
+      && part.result.runCount >= part.result.maxRuns
+      && part.result.finalStatus !== 'idle'
+    )
+  );
+  const completed = new Set(parts.filter(part => part.ok === true && !part.skipped
+    && !normalizationStillPending(part)).map(part => part.name));
   if (recovery && essential.every(name => completed.has(name))) {
     return { skipped:true, reason:'morning_essentials_complete' };
   }
