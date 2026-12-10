@@ -52,7 +52,19 @@ test('one scheduled live normalization call processes a bounded batch of entries
   const { env, db, objects } = createTestEnv();
   const sourceId = seedSource(db, objects);
 
+  let r2Reads = 0;
+  const get = env.RAW_BUCKET.get.bind(env.RAW_BUCKET);
+  env.RAW_BUCKET.get = async (...args) => { r2Reads += 1; return get(...args); };
+  let roundUpserts = 0;
+  const prepare = env.DB.prepare.bind(env.DB);
+  env.DB.prepare = (sql) => {
+    if (typeof sql === 'string' && sql.includes('INSERT INTO game_rounds')) roundUpserts += 1;
+    return prepare(sql);
+  };
+
   const first = await normalizeNextPendingOfficialGame(env);
+  assert.equal(r2Reads, 1, 'one raw R2 read per batch, not per horse');
+  assert.equal(roundUpserts, 7, 'each race is mapped once per source rather than once per horse');
   assert.equal(first.status, 'running_source');
   assert.equal(first.steps, 8);
   assert.equal(first.cursor, 0);

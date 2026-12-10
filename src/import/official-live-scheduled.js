@@ -1,5 +1,6 @@
 import { captureCalendar, captureGame, validateGameId, validateIsoDate } from '../provider/official.js';
 import { normalizeCapturedOfficialGameSequential } from './official-live-sequential.js';
+import { loadCapturedOfficialGameNormalizationContext } from './official-live-chunked.js';
 import { markOfficialRaceSourceGap, officialGameSourceGap } from './official-source-gap.js';
 import { finishImportRun, startImportRun } from './common.js';
 import { ACTIVE_GAME_TYPES, SUPPORTED_GAME_TYPES, getGameLegCount } from '../game-types.js';
@@ -355,6 +356,7 @@ export async function normalizeNextPendingOfficialGame(env, options = {}) {
   let cursor = initialCursor;
   let normalized = null;
   let steps = 0;
+  let loadedContext = null;
 
   while (steps < maxSteps) {
     const run = await startImportRun(env, AUTO_NORMALIZE_SOURCE_TYPE, {
@@ -364,7 +366,8 @@ export async function normalizeNextPendingOfficialGame(env, options = {}) {
     });
     const counts = { inserted: 0, updated: 0, skipped: 0, errors: 0 };
     try {
-      normalized = await normalizeCapturedOfficialGameSequential(env, source.id, cursor);
+      if (!loadedContext) loadedContext = await loadCapturedOfficialGameNormalizationContext(env, source.id);
+      normalized = await normalizeCapturedOfficialGameSequential(env, source.id, cursor, loadedContext);
       await finishImportRun(env, run.id, counts);
       steps += 1;
 

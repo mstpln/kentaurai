@@ -6,7 +6,7 @@ function parseCursor(value) {
   return cursor;
 }
 
-export async function normalizeCapturedOfficialGameSequential(env, sourceRecordId, cursorValue = 0) {
+export async function normalizeCapturedOfficialGameSequential(env, sourceRecordId, cursorValue = 0, loadedContext = null) {
   if (!env.DB) throw new Error('DB is not configured');
   const sourceId = String(sourceRecordId || '').trim();
   if (!sourceId) throw new Error('source_record_id is required');
@@ -23,5 +23,5 @@ export async function normalizeCapturedOfficialGameSequential(env, sourceRecordI
     throw new Error(`cursor cannot skip unfinished entries; highest safe cursor is ${completedEntries}`);
   }
 
-  return normalizeCapturedOfficialGameChunk(env, sourceId, cursor);
+  return normalizeCapturedOfficialGameChunk(env, sourceId, cursor, loadedContext);
 }

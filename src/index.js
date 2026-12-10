@@ -85,7 +85,11 @@ const RECOVERY_MIN_PRIMARY_AGE_MS = 18 * 60_000;
 // enforces a finite scheduled-execution window; completing a source chunk and
 // saving its checkpoint is safer than starting unbounded historical work.
 const MORNING_CRON_WORK_WINDOW_MS = 8 * 60_000;
-const DAILY_LIVE_NORMALIZE_RUNS = 4;
+// A normal 7-/8-leg game (typically ~100 starters) must be normalized in
+// one collection cycle, not spread across days because of a fixed 48-start
+// ceiling. Each source chunk still owns strict D1 cost checks and cursors.
+const DAILY_LIVE_NORMALIZE_RUNS = 12;
+const MORNING_NORMALIZE_DEADLINE_RESERVE_MS = 75_000;
 const DAILY_OFFICIAL_BATCH_RUNS = 3;
 const DAILY_XLABS_BATCH_RUNS = 2;
 const MAX_REFERENCE_IMPORT_BYTES = 1024 * 1024;
@@ -780,7 +784,9 @@ function skippedScheduledPart(name, reason) {
   return { name, ok: true, skipped: true, reason };
 }
 
-async function runLiveNormalizationMorning(env) {
+export async function runLiveNormalizationMorning(env, options = {}) {
+  const clock = typeof options.clock === 'function' ? options.clock : Date.now;
+  const deadlineMs = Number(options.deadlineMs ?? Infinity);
   let runCount = 0;
   let completedSources = 0;
   let sourceGaps = 0;
@@ -792,6 +798,12 @@ async function runLiveNormalizationMorning(env) {
   // A bounded source chunk is the smallest safe restart boundary. Never stop
   // in the middle of a source's database writes or its durable cursor update.
   for (let index = 0; index < DAILY_LIVE_NORMALIZE_RUNS; index += 1) {
+    // Don't start another 12-entry chunk near the Cloudflare Cron deadline.
+    // The 05:45 recovery can resume exactly where this bounded batch stopped.
+    if (index > 0 && clock() >= deadlineMs - MORNING_NORMALIZE_DEADLINE_RESERVE_MS) {
+      pausedByBudget = true;
+      break;
+    }
     const observed = await observeD1Operation(
       env, 'morning_cron:live_normalize_chunk',
       (chunkEnv) => normalizeNextPendingOfficialGame(chunkEnv, { maxSteps:12 }),
@@ -1119,12 +1131,16 @@ export async function handleScheduled(controller, env, options = {}) {
     await runStage('live_capture_morning', observedEnv => captureUpcomingOfficialGames(observedEnv, controller.scheduledTime, {
       includeToday:true, daysAhead: 6
     }));
-    await runStage('live_normalize_morning', observedEnv => runLiveNormalizationMorning(observedEnv));
+    await runStage('live_normalize_morning', observedEnv => runLiveNormalizationMorning(observedEnv, {
+      clock, deadlineMs: wallStartMs + MORNING_CRON_WORK_WINDOW_MS
+    }));
   } else {
     await runStage('live_capture_morning', observedEnv => captureUpcomingOfficialGames(observedEnv, controller.scheduledTime, {
       includeToday:true, daysAhead: 6
     }));
-    await runStage('live_normalize_morning', observedEnv => runLiveNormalizationMorning(observedEnv));
+    await runStage('live_normalize_morning', observedEnv => runLiveNormalizationMorning(observedEnv, {
+      clock, deadlineMs: wallStartMs + MORNING_CRON_WORK_WINDOW_MS
+    }));
     await runStage('official_daily_incremental', observedEnv => runDailyOfficialIncremental(observedEnv, controller.scheduledTime));
     await runStage('post_race_settlement', observedEnv => runPostRaceSettlementBatch(observedEnv));
     await runStage('manual_system_settlement', observedEnv => settleNextTravdataManualSystems(observedEnv));

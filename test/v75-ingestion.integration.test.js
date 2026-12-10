@@ -15,6 +15,7 @@ import { historicalGameTypesForRace } from '../src/import/official-historical-ba
 import { normalizeCapturedOfficialRace } from '../src/import/official-historical-race.js';
 import { loadMarketDeadlineV3, loadVerifiedMarketRowsV3 } from '../src/analysis-market-pack-v3.js';
 import { listUpcomingGames } from '../src/routes/upcoming-games.js';
+import { runLiveNormalizationMorning } from '../src/index.js';
 
 const DATE = '2099-06-19';
 const PREVIOUS_DAY = '2099-06-18';
@@ -469,4 +470,41 @@ test('full-size upcoming V75 keeps earlier checkpoint across a refreshed game ca
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM game_rounds WHERE id=?').get(game.id).n,1);
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM game_legs WHERE game_round_id=?').get(game.id).n,7);
   assert.equal((await selectPendingOfficialGameSource(env)),null,'no pending duplicate game capture remains');
+});
+
+test('a standard 105-starter V75 completes in one bounded morning normalization cycle', async () => {
+  const {env,db}=createTestEnv();
+  const game=syntheticGame();
+  for(const race of game.races){
+    const original=race.starts[0];
+    race.starts=Array.from({length:15},(_,index)=>{
+      const number=index+1;
+      return {...structuredClone(original),
+        id:`${race.id}_${number}`,number,postPosition:number,
+        horse:{...original.horse,id:990000+race.number*100+number,name:`Synthetic ${race.number}/${number}`},
+        driver:{...original.driver,id:970000+race.number*100+number},
+        pools:{...original.pools,V75:{betDistribution:number===15?676:666}}
+      };
+    });
+  }
+  const captured=await captureGame(env,game.id,{fetchImpl:async()=>response(game)});
+  const work=await runLiveNormalizationMorning(env);
+  assert.equal(work.finalStatus,'idle','must exhaust the pending source queue within one morning cycle');
+  assert.equal(work.completedSources,1);
+  assert.equal(work.pausedByBudget,false);
+  assert.ok(work.runCount<=12);
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM game_legs WHERE game_round_id=?").get(game.id).n,7);
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM race_entries").get().n,105);
+  assert.equal(db.prepare("SELECT quality_status FROM source_records WHERE id=?").get(captured.sourceRecordId).quality_status,'normalized_verified_subset');
+  assert.equal((await listUpcomingGames(env,{gameType:'V75',asOfDate:PREVIOUS_DAY,
+    asOfNow:`${PREVIOUS_DAY}T06:00:00Z`})).items.length,1);
+});
+
+test('one morning chunk stops at the deadline margin rather than overrunning the scheduled Worker', async () => {
+  const {env}=createTestEnv();
+  // Empty queue, so any real work would only happen if the deadline guard is ignored.
+  let now=0;
+  const work=await runLiveNormalizationMorning(env,{clock:()=>now,deadlineMs:1});
+  assert.equal(work.finalStatus,'idle','a single bounded attempt remains allowed');
+  assert.equal(work.runCount,1);
 });

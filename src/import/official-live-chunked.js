@@ -642,7 +642,7 @@ async function finalizeNormalization(env, payload, validated, source, sourceReco
   }
 }
 
-export async function normalizeCapturedOfficialGameChunk(env, sourceRecordId, cursorValue = 0) {
+export async function loadCapturedOfficialGameNormalizationContext(env, sourceRecordId) {
   if (!env.DB) throw new Error('DB is not configured');
   if (!env.RAW_BUCKET?.get) throw new Error('RAW_BUCKET read access is not configured');
   const id = String(sourceRecordId || '').trim();
@@ -668,6 +668,18 @@ export async function normalizeCapturedOfficialGameChunk(env, sourceRecordId, cu
   const validated = validateOfficialGamePayload(payload);
   if (source.external_id !== `game:${validated.gameId}`) throw new Error('source record does not match the official game payload');
   const items = workItems(validated.races);
+  // One R2 read + validation per bounded normalization batch instead of per
+  // horse. All entry checkpoints, source provenance and retries stay intact.
+  return { sourceRecordId: id, source, payload, validated, items };
+}
+
+export async function normalizeCapturedOfficialGameChunk(env, sourceRecordId, cursorValue = 0, loadedContext = null) {
+  if (!env.DB) throw new Error('DB is not configured');
+  const id = String(sourceRecordId || '').trim();
+  if (!id) throw new Error('source_record_id is required');
+  const context = loadedContext || await loadCapturedOfficialGameNormalizationContext(env, id);
+  if (context.sourceRecordId !== id) throw new Error('normalization context does not match the source id');
+  const { source, payload, validated, items } = context;
   const cursor = parseCursor(cursorValue, items.length);
 
   if (source.quality_status === NORMALIZED_QUALITY) {
@@ -710,7 +722,13 @@ export async function normalizeCapturedOfficialGameChunk(env, sourceRecordId, cu
   };
 
   try {
-    await ensureRoundAndRace(env, payload, item.race, item.legNumber, ctx);
+    // The verified race/leg row is established by its first entry. Rewriting
+    // the same race and track for every horse causes many unnecessary D1
+    // operations. A resumed cursor after that first entry is safe because
+    // checkpoints advance only after the entry and race writes succeeded.
+    if (item.startIndex === 0) {
+      await ensureRoundAndRace(env, payload, item.race, item.legNumber, ctx);
+    }
     await mapOneStart(env, payload, item.race, item.legNumber, item.start, ctx);
     await finishImportRun(env, run.id, counts);
     return {
