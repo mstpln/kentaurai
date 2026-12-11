@@ -16,3 +16,12 @@ test('CI uses immutable vetted checkout and setup-node actions', () => {
   assert.doesNotMatch(workflow, /uses: actions\/(?:checkout|setup-node)@v[0-9]+\b/);
   assert.match(workflow, /node-version: 22/);
 });
+
+test('native Worker login limiter is explicitly scoped with a bounded policy', () => {
+  const config = JSON.parse(readFileSync(new URL('../wrangler.jsonc', import.meta.url), 'utf8'));
+  const limiters = config.ratelimits || [];
+  assert.equal(limiters.length, 1);
+  assert.equal(limiters[0].name, 'APP_LOGIN_RATE_LIMITER');
+  assert.match(limiters[0].namespace_id, /^[0-9]+$/);
+  assert.deepEqual(limiters[0].simple, { limit: 8, period: 60 });
+});
