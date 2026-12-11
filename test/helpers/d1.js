@@ -178,6 +178,7 @@ export function createTestEnv() {
     env: {
       DB: new D1Adapter(db, d1Metrics, d1Faults),
       ADMIN_TOKEN: 'synthetic-test-admin-token',
+      APP_LOGIN_RATE_LIMITER: { async limit() { return { success: true }; } },
       V75_LINE_PRICE_SEK: '0.60',
       V85_LINE_PRICE_SEK: '0.50',
       V86_LINE_PRICE_SEK: '0.25',
