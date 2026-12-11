@@ -88,6 +88,7 @@ const MORNING_CRON_WORK_WINDOW_MS = 8 * 60_000;
 const DAILY_LIVE_NORMALIZE_RUNS = 4;
 const DAILY_OFFICIAL_BATCH_RUNS = 3;
 const DAILY_XLABS_BATCH_RUNS = 2;
+const MAX_LOGIN_FORM_BYTES = 8 * 1024;
 const MAX_REFERENCE_IMPORT_BYTES = 1024 * 1024;
 const MAX_REFERENCE_MULTIPART_BYTES = MAX_REFERENCE_IMPORT_BYTES + 64 * 1024;
 
@@ -134,6 +135,70 @@ async function readJsonLimited(request, maxBytes) {
   const text = await request.text();
   if (new TextEncoder().encode(text).byteLength > maxBytes) throw new Error('reference round payload exceeds 1 MB limit');
   return JSON.parse(text);
+}
+
+// The login endpoint is public. Read no more than a small bounded request
+// before parsing URL-encoded or multipart credentials; do not buffer an
+// attacker-supplied large form in request.formData().
+// Per-Cloudflare-location request throttling reduces online guessing against
+// this single-user password login. Cloudflare supplies cf-connecting-ip; an
+// unavailable binding must not silently disable the production protection.
+async function loginRateLimitDenied(request, env) {
+  const limiter = env.APP_LOGIN_RATE_LIMITER;
+  if (typeof limiter?.limit !== 'function') {
+    if (env.PREVIEW_DATA_MODE === 'synthetic') return null;
+    return htmlResponse(renderLoginPage({ error: true }), 503);
+  }
+  const suppliedIp = String(request.headers.get('cf-connecting-ip') || '').trim();
+  const clientKey = suppliedIp.length <= 80 && /^[0-9a-fA-F.:]+$/.test(suppliedIp)
+    ? suppliedIp : 'unknown-client';
+  try {
+    const decision = await limiter.limit({ key: 'kentaurai-login:' + clientKey });
+    return decision?.success === true
+      ? null
+      : htmlResponse(renderLoginPage({ error: true }), 429);
+  } catch {
+    return htmlResponse(renderLoginPage({ error: true }), 503);
+  }
+}
+
+async function readBoundedLoginForm(request) {
+  const claimed = request.headers.get('content-length');
+  if (claimed != null) {
+    const length = Number(claimed);
+    if (!Number.isSafeInteger(length) || length < 0 || length > MAX_LOGIN_FORM_BYTES) return null;
+  }
+  if (!request.body) return new FormData();
+
+  const reader = request.body.getReader();
+  const chunks = [];
+  let length = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      length += value.byteLength;
+      if (length > MAX_LOGIN_FORM_BYTES) {
+        await reader.cancel();
+        return null;
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  const bytes = new Uint8Array(length);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  const parsed = new Request(request.url, {
+    method: 'POST',
+    headers: { 'content-type': request.headers.get('content-type') },
+    body: bytes
+  });
+  return parsed.formData();
 }
 
 async function readReferenceRoundUpload(request) {
@@ -243,9 +308,12 @@ async function handleApp(request, env, url) {
     return htmlResponse(renderLoginPage({ error: url.searchParams.get('error') === '1' }));
   }
   if (request.method === 'POST' && path === '/app/login') {
+    const rateLimitDenied = await loginRateLimitDenied(request, env);
+    if (rateLimitDenied) return rateLimitDenied;
     const type = request.headers.get('content-type') || '';
     if (!type.includes('application/x-www-form-urlencoded') && !type.includes('multipart/form-data')) return htmlResponse(renderLoginPage({ error: true }), 400);
-    const form = await request.formData();
+    const form = await readBoundedLoginForm(request);
+    if (!form) return htmlResponse(renderLoginPage({ error: true }), 413);
     if (!appPasswordMatches(env, form.get('password'))) return redirectResponse('/app/login?error=1');
     return redirectResponse('/app', { 'set-cookie': await createAppSessionCookie(env) });
   }

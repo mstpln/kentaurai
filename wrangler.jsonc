@@ -33,6 +33,16 @@
       "bucket_name": "kentaurai-raw"
     }
   ],
+  "ratelimits": [
+    {
+      "name": "APP_LOGIN_RATE_LIMITER",
+      "namespace_id": "69421126",
+      "simple": {
+        "limit": 8,
+        "period": 60
+      }
+    }
+  ],
   "triggers": {
     "crons": [
       "15 5 * * *",

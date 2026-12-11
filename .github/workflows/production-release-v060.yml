@@ -451,6 +451,33 @@ jobs:
           test "$status" = '200' || { echo "Expected /app/login 200, got $status"; exit 1; }
           test -s /tmp/login.html
 
+      - name: Verify production login throttle binding without authenticating
+        shell: bash
+        env:
+          WORKER_URL: ${{ steps.deploy.outputs.worker_url }}
+        run: |
+          set -euo pipefail
+          # A deliberately invalid password proves that the public POST login
+          # can use its rate-limit binding after deployment. Missing bindings
+          # return 503 and fail release instead of leaving login broken.
+          probe="invalid-release-login-${GITHUB_SHA}"
+          response_headers="$RUNNER_TEMP/kentaurai-login-negative-headers.txt"
+          status="$(curl --silent --show-error --max-time 12 \
+            --dump-header "$response_headers" --output /dev/null \
+            --write-out '%{http_code}' \
+            --header 'content-type: application/x-www-form-urlencoded' \
+            --data-urlencode "password=$probe" "$WORKER_URL/app/login")"
+          test "$status" = '303' || {
+            echo "::error::Production login throttle not verified; invalid login returned $status."
+            exit 1
+          }
+          grep -Fiq 'location: /app/login?error=1' "$response_headers"
+          if grep -Eiq '^set-cookie:' "$response_headers"; then
+            echo "::error::Invalid login must not create an authenticated session."
+            exit 1
+          fi
+          echo 'Production negative login probe passed.'
+
       - name: Verify deployed entity-detail app structure
         shell: bash
         env:

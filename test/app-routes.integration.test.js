@@ -102,3 +102,100 @@ test('game history routes are private and return round-based structures', async 
   assert.equal(data.round.id, 'round_x');
   assert.equal(data.systems.length, 1);
 });
+
+
+test('valid app login still grants an HttpOnly Secure SameSite=Strict session', async () => {
+  const { env } = createTestEnv();
+  env.APP_PASSWORD = 'synthetic-app-password-with-high-entropy';
+  const response = await worker.fetch(new Request('https://example.test/app/login', {
+    method:'POST',
+    body:new URLSearchParams({ password:env.APP_PASSWORD })
+  }), env);
+  assert.equal(response.status, 303);
+  assert.equal(response.headers.get('location'), '/app');
+  assert.match(response.headers.get('set-cookie'), /HttpOnly; Secure; SameSite=Strict/);
+});
+
+test('public app login rejects a declared oversized body before parsing it', async () => {
+  const { env } = createTestEnv();
+  env.APP_PASSWORD = 'synthetic-app-password-with-high-entropy';
+  const response = await worker.fetch(new Request('https://example.test/app/login', {
+    method:'POST',
+    headers: {
+      'content-type':'application/x-www-form-urlencoded',
+      'content-length':'8193'
+    },
+    body:new URLSearchParams({ password:env.APP_PASSWORD })
+  }), env);
+  assert.equal(response.status, 413);
+  assert.equal(response.headers.get('set-cookie'), null);
+});
+
+test('public app login rejects oversized bodies even without a trusted length header', async () => {
+  const { env } = createTestEnv();
+  env.APP_PASSWORD = 'synthetic-app-password-with-high-entropy';
+  const response = await worker.fetch(new Request('https://example.test/app/login', {
+    method:'POST',
+    body:new URLSearchParams({ password:env.APP_PASSWORD, padding:'x'.repeat(8193) })
+  }), env);
+  assert.equal(response.status, 413);
+  assert.equal(response.headers.get('set-cookie'), null);
+});
+
+test('public app login accepts small multipart forms without bypassing the size cap', async () => {
+  const { env } = createTestEnv();
+  env.APP_PASSWORD = 'synthetic-app-password-with-high-entropy';
+  const form = new FormData();
+  form.set('password', env.APP_PASSWORD);
+  const response = await worker.fetch(new Request('https://example.test/app/login', {
+    method:'POST',
+    body:form
+  }), env);
+  assert.equal(response.status, 303);
+  assert.match(response.headers.get('set-cookie'), /HttpOnly/);
+});
+
+test('public login uses the Cloudflare location rate limiter before checking the password', async () => {
+  const { env } = createTestEnv();
+  env.APP_PASSWORD = 'synthetic-app-password-with-high-entropy';
+  const observed = [];
+  env.APP_LOGIN_RATE_LIMITER = {
+    async limit(input) { observed.push(input.key); return { success:false }; }
+  };
+  const response = await worker.fetch(new Request('https://example.test/app/login', {
+    method:'POST',
+    headers:{ 'cf-connecting-ip':'192.0.2.11' },
+    body:new URLSearchParams({ password:env.APP_PASSWORD })
+  }), env);
+  assert.equal(response.status, 429);
+  assert.equal(response.headers.get('set-cookie'), null);
+  assert.deepEqual(observed, ['kentaurai-login:192.0.2.11']);
+});
+
+test('public login fails closed if the rate-limit binding is missing or fails', async () => {
+  const { env } = createTestEnv();
+  env.APP_PASSWORD = 'synthetic-app-password-with-high-entropy';
+  delete env.APP_LOGIN_RATE_LIMITER;
+  const makeRequest = () => new Request('https://example.test/app/login', {
+    method:'POST', body:new URLSearchParams({ password:env.APP_PASSWORD })
+  });
+  let response = await worker.fetch(makeRequest(), env);
+  assert.equal(response.status, 503);
+  assert.equal(response.headers.get('set-cookie'), null);
+
+  env.APP_LOGIN_RATE_LIMITER = { async limit() { throw new Error('simulated outage'); } };
+  response = await worker.fetch(makeRequest(), env);
+  assert.equal(response.status, 503);
+  assert.equal(response.headers.get('set-cookie'), null);
+});
+
+test('synthetic preview may authenticate without production rate limiting', async () => {
+  const { env } = createTestEnv();
+  env.APP_PASSWORD = 'synthetic-app-password-with-high-entropy';
+  env.PREVIEW_DATA_MODE = 'synthetic';
+  delete env.APP_LOGIN_RATE_LIMITER;
+  const response = await worker.fetch(new Request('https://example.test/app/login', {
+    method:'POST', body:new URLSearchParams({ password:env.APP_PASSWORD })
+  }), env);
+  assert.equal(response.status, 303);
+});
