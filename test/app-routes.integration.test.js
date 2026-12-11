@@ -102,3 +102,55 @@ test('game history routes are private and return round-based structures', async 
   assert.equal(data.round.id, 'round_x');
   assert.equal(data.systems.length, 1);
 });
+
+
+test('valid app login still grants an HttpOnly Secure SameSite=Strict session', async () => {
+  const { env } = createTestEnv();
+  env.APP_PASSWORD = 'synthetic-app-password-with-high-entropy';
+  const response = await worker.fetch(new Request('https://example.test/app/login', {
+    method:'POST',
+    body:new URLSearchParams({ password:env.APP_PASSWORD })
+  }), env);
+  assert.equal(response.status, 303);
+  assert.equal(response.headers.get('location'), '/app');
+  assert.match(response.headers.get('set-cookie'), /HttpOnly; Secure; SameSite=Strict/);
+});
+
+test('public app login rejects a declared oversized body before parsing it', async () => {
+  const { env } = createTestEnv();
+  env.APP_PASSWORD = 'synthetic-app-password-with-high-entropy';
+  const response = await worker.fetch(new Request('https://example.test/app/login', {
+    method:'POST',
+    headers: {
+      'content-type':'application/x-www-form-urlencoded',
+      'content-length':'8193'
+    },
+    body:new URLSearchParams({ password:env.APP_PASSWORD })
+  }), env);
+  assert.equal(response.status, 413);
+  assert.equal(response.headers.get('set-cookie'), null);
+});
+
+test('public app login rejects oversized bodies even without a trusted length header', async () => {
+  const { env } = createTestEnv();
+  env.APP_PASSWORD = 'synthetic-app-password-with-high-entropy';
+  const response = await worker.fetch(new Request('https://example.test/app/login', {
+    method:'POST',
+    body:new URLSearchParams({ password:env.APP_PASSWORD, padding:'x'.repeat(8193) })
+  }), env);
+  assert.equal(response.status, 413);
+  assert.equal(response.headers.get('set-cookie'), null);
+});
+
+test('public app login accepts small multipart forms without bypassing the size cap', async () => {
+  const { env } = createTestEnv();
+  env.APP_PASSWORD = 'synthetic-app-password-with-high-entropy';
+  const form = new FormData();
+  form.set('password', env.APP_PASSWORD);
+  const response = await worker.fetch(new Request('https://example.test/app/login', {
+    method:'POST',
+    body:form
+  }), env);
+  assert.equal(response.status, 303);
+  assert.match(response.headers.get('set-cookie'), /HttpOnly/);
+});
