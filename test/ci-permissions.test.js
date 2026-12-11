@@ -25,3 +25,14 @@ test('native Worker login limiter is explicitly scoped with a bounded policy', (
   assert.match(limiters[0].namespace_id, /^[0-9]+$/);
   assert.deepEqual(limiters[0].simple, { limit: 8, period: 60 });
 });
+
+test('production release probes rate-limited login before declaring success', () => {
+  const release = readFileSync(new URL('../.github/workflows/production-release-v060.yml', import.meta.url), 'utf8');
+  const throttle = release.indexOf('Verify production login throttle binding without authenticating');
+  const detail = release.indexOf('Verify deployed entity-detail app structure');
+  assert.ok(throttle > 0 && detail > throttle);
+  assert.ok(release.includes('invalid-release-login-'));
+  assert.ok(release.includes('--data-urlencode'));
+  assert.ok(release.includes('location: /app/login?error=1'));
+  assert.ok(release.includes('Invalid login must not create an authenticated session'));
+});
