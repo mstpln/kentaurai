@@ -364,13 +364,15 @@ test('upcoming horse cards group Streck and Seger in header, show Pengar, yearly
     localData: { notes: [] }, esc1: (value) => String(value),
     formSequence: () => [], formHtml: () => '<span>–</span>',
     metric: (label, value) => '<div>' + label + ':' + value + '</div>',
-    pace1: (value) => value ?? '–', pct1: (value) => `${(Number(value) * 100).toFixed(1)}%`
+    pace1: (value) => value ?? '–', pct1: (value) => `${(Number(value) * 100).toFixed(1)}%`,
+    moneyWhole1: (value) => `${Math.round(Number(value))} kr`
   };
   vm.runInNewContext(code + ';globalThis.card=horseCard;', context);
   const rendered = context.card({
     raceEntryId: 'entry-1', horseId: 'horse-1', startNumber: 4, horseName: 'Norrsken',
     sex: 'hingst', age: 5, trainerName: 'Tränare A', driverName: 'Kusk A', lane: 4,
     betPercent: 12.5, careerWinRate: 0.25, careerEarningsSek: 425000,
+    averageFirstPrizeSek: 60000, averageEarningsPerStartSek: 8500,
     yearStats: {
       prevYear: { year: 2025, starts: 14, wins: 5, seconds: 2, thirds: 0 },
       currentYear: { year: 2026, starts: 7, wins: 1, seconds: 3, thirds: 0 }
@@ -382,6 +384,7 @@ test('upcoming horse cards group Streck and Seger in header, show Pengar, yearly
   assert.match(rendered, /<small>Streck<\/small><strong>12\.5%<\/strong>/);
   assert.match(rendered, /<small>Seger<\/small><strong>25 %<\/strong>/);
   assert.match(rendered, /Pengar: 425000 kr/);
+  assert.match(rendered, /Pengar: 425000 kr<\/span><span class="p1-info-unit">Förstapris snitt: 60000 kr<\/span><span class="p1-info-unit">Intjänat snitt: 8500 kr/);
   assert.match(rendered, /2025: 14 \(5-2-0\)/);
   assert.match(rendered, /2026: 7 \(1-3-0\)/);
   assert.match(rendered, /<div>Rekord:1\.12,4<\/div>/);

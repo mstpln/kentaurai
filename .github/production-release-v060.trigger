@@ -1,3 +1,3 @@
 release=kentaurai-v0.6.0
-source_main=2e58b3a851360702b5c98584671faf2f6b1f6a40
-release_nonce=2026-12-11-login-ci-hardening-pr355
+source_main=cae80d7ca8ccafee0a08b2fc8d82af78b1586942
+release_nonce=2026-12-11T101859Z-avg-horse-metrics

@@ -168,6 +168,23 @@ test('upcoming leg uses fastest first 200 from matching start method and fastest
   assert.equal(horse.betPercent, 21);
 });
 
+test('upcoming leg reports average first prize across stored prior races and career earnings per start', async () => {
+  const { env, db } = createTestEnv();
+  seedUpcoming(db);
+  db.prepare("INSERT INTO horse_stat_snapshots (id,horse_id,observed_at,snapshot_scope,starts,earnings_raw,source_record_id) VALUES ('life_stats','horse_1','2099-09-19T09:05:00Z','life',30,900000,'src_current')").run();
+  db.prepare("INSERT INTO race_entries (id,race_id,horse_id,start_number,scratched) VALUES ('entry_no_history','race_1','horse_2',9,0)").run();
+
+  const data = await getUpcomingGameLeg(env, 'round_up', 1);
+  const horse = data.entries.find(entry => entry.horseId === 'horse_1');
+  assert.equal(horse.averageFirstPrizeSek, 60000,
+    'all three stored prior races with known first prize are averaged');
+  assert.equal(horse.averageEarningsPerStartSek, 30000,
+    'lifetime earnings are divided by verified lifetime starts');
+  const horseWithoutHistory = data.entries.find(entry => entry.horseId === 'horse_2');
+  assert.equal(horseWithoutHistory.averageFirstPrizeSek, null);
+  assert.equal(horseWithoutHistory.averageEarningsPerStartSek, null);
+});
+
 test('expanded facts use rolling 12 months, canonical distance group, lane type and canonical prize scopes', async () => {
   const { env, db } = createTestEnv();
   seedUpcoming(db);

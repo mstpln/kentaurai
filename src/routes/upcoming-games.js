@@ -437,7 +437,7 @@ export async function getUpcomingGameLeg(env, roundId, legNumber) {
     `).bind(leg.raceId, targetStart).all(),
     env.DB.prepare(`
       SELECT cur.id current_entry_id,cur.horse_id,hr.race_date,hr.distance_m,hr.start_method,
-        hre.handicap_m,rr.placing,rr.prize_sek,rr.km_time,rr.disqualified
+        hr.first_prize_sek,hre.handicap_m,rr.placing,rr.prize_sek,rr.km_time,rr.disqualified
       FROM race_entries cur
       JOIN race_entries hre ON hre.horse_id=cur.horse_id AND hre.id<>cur.id AND COALESCE(hre.scratched,0)=0
       JOIN races hr ON hr.id=hre.race_id
@@ -481,6 +481,7 @@ export async function getUpcomingGameLeg(env, roundId, legNumber) {
 
       // Aggregate prior completed race results as verified fallback.
       let totalStarts = 0, totalWins = 0, totalPrize = 0, prizeCount = 0;
+      let totalFirstPrize = 0, firstPrizeCount = 0;
       const byYear = {
         [prevYear]: { year:prevYear, starts:0, wins:0, seconds:0, thirds:0 },
         [currentYear]: { year:currentYear, starts:0, wins:0, seconds:0, thirds:0 }
@@ -493,6 +494,10 @@ export async function getUpcomingGameLeg(env, roundId, legNumber) {
         if (item.prize_sek != null && Number.isFinite(Number(item.prize_sek))) {
           totalPrize += Number(item.prize_sek);
           prizeCount += 1;
+        }
+        if (item.first_prize_sek != null && Number.isFinite(Number(item.first_prize_sek))) {
+          totalFirstPrize += Number(item.first_prize_sek);
+          firstPrizeCount += 1;
         }
         const yr = Number(String(item.race_date || '').slice(0, 4));
         if (byYear[yr]) {
@@ -535,6 +540,19 @@ export async function getUpcomingGameLeg(env, roundId, legNumber) {
       const careerEarningsSek = row.career_earnings_sek != null
         ? Number(row.career_earnings_sek)
         : (lifeSnap && lifeSnap.earnings_raw != null ? Number(lifeSnap.earnings_raw) : (prizeCount > 0 ? totalPrize : null));
+      const lifeStarts = lifeSnap?.starts != null && Number(lifeSnap.starts) > 0
+        ? Number(lifeSnap.starts)
+        : null;
+      const completeLocalEarnings = totalStarts > 0 && prizeCount === totalStarts;
+      const lifeEarnings = lifeSnap?.earnings_raw != null
+        ? Number(lifeSnap.earnings_raw)
+        : (row.career_earnings_sek == null ? null : Number(row.career_earnings_sek));
+      const averageEarningsPerStartSek = lifeStarts != null && lifeEarnings != null
+        ? lifeEarnings / lifeStarts
+        : (completeLocalEarnings ? totalPrize / totalStarts : null);
+      const averageFirstPrizeSek = firstPrizeCount > 0
+        ? totalFirstPrize / firstPrizeCount
+        : null;
 
       const buildYearSummary = (year, snap) => {
         if (snap && snap.starts != null) {
@@ -568,6 +586,8 @@ export async function getUpcomingGameLeg(env, roundId, legNumber) {
         betPercent:numeric(row.bet_percent),
         careerWinRate,
         careerEarningsSek,
+        averageFirstPrizeSek,
+        averageEarningsPerStartSek,
         yearStats:{
           prevYear:buildYearSummary(prevYear, prevSnap),
           currentYear:buildYearSummary(currentYear, currSnap)
