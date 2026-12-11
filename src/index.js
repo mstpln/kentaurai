@@ -140,6 +140,28 @@ async function readJsonLimited(request, maxBytes) {
 // The login endpoint is public. Read no more than a small bounded request
 // before parsing URL-encoded or multipart credentials; do not buffer an
 // attacker-supplied large form in request.formData().
+// Per-Cloudflare-location request throttling reduces online guessing against
+// this single-user password login. Cloudflare supplies cf-connecting-ip; an
+// unavailable binding must not silently disable the production protection.
+async function loginRateLimitDenied(request, env) {
+  const limiter = env.APP_LOGIN_RATE_LIMITER;
+  if (typeof limiter?.limit !== 'function') {
+    if (env.PREVIEW_DATA_MODE === 'synthetic') return null;
+    return htmlResponse(renderLoginPage({ error: true }), 503);
+  }
+  const suppliedIp = String(request.headers.get('cf-connecting-ip') || '').trim();
+  const clientKey = suppliedIp.length <= 80 && /^[0-9a-fA-F.:]+$/.test(suppliedIp)
+    ? suppliedIp : 'unknown-client';
+  try {
+    const decision = await limiter.limit({ key: 'kentaurai-login:' + clientKey });
+    return decision?.success === true
+      ? null
+      : htmlResponse(renderLoginPage({ error: true }), 429);
+  } catch {
+    return htmlResponse(renderLoginPage({ error: true }), 503);
+  }
+}
+
 async function readBoundedLoginForm(request) {
   const claimed = request.headers.get('content-length');
   if (claimed != null) {
@@ -286,6 +308,8 @@ async function handleApp(request, env, url) {
     return htmlResponse(renderLoginPage({ error: url.searchParams.get('error') === '1' }));
   }
   if (request.method === 'POST' && path === '/app/login') {
+    const rateLimitDenied = await loginRateLimitDenied(request, env);
+    if (rateLimitDenied) return rateLimitDenied;
     const type = request.headers.get('content-type') || '';
     if (!type.includes('application/x-www-form-urlencoded') && !type.includes('multipart/form-data')) return htmlResponse(renderLoginPage({ error: true }), 400);
     const form = await readBoundedLoginForm(request);
