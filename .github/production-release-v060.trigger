@@ -1,3 +1,3 @@
 release=kentaurai-v0.6.0
-source_main=cae80d7ca8ccafee0a08b2fc8d82af78b1586942
-release_nonce=2026-12-11T101859Z-avg-horse-metrics
+source_main=e1a6b79948196099fbeadaa55797e5e95a253ae4
+release_nonce=2026-12-11-average-horse-metrics
