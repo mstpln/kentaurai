@@ -514,8 +514,40 @@ export async function getUpcomingGameLeg(env, roundId, legNumber) {
     value.cumulativeMaxSek = Math.max(value.cumulativeMaxSek, moneySek);
   }
 
+  const priorByEntry = new Map();
+  const knownFinalByHorse = new Map();
+  const knownFinalByHorseYear = new Map();
+  for (const prior of priorResults || []) {
+    if (!priorByEntry.has(prior.current_entry_id)) priorByEntry.set(prior.current_entry_id, []);
+    priorByEntry.get(prior.current_entry_id).push(prior);
+    if (prior.result_status !== 'official' && prior.result_status !== 'final') continue;
+    knownFinalByHorse.set(prior.horse_id, (knownFinalByHorse.get(prior.horse_id) || 0) + 1);
+    const year = Number(String(prior.race_date || '').slice(0,4));
+    if (!Number.isSafeInteger(year)) continue;
+    if (!knownFinalByHorseYear.has(prior.horse_id)) knownFinalByHorseYear.set(prior.horse_id, new Map());
+    const years = knownFinalByHorseYear.get(prior.horse_id);
+    const counts = years.get(year) || {starts:0,wins:0,seconds:0,thirds:0};
+    counts.starts += 1;
+    const placing = prior.placing == null ? null : Number(prior.placing);
+    if (placing === 1) counts.wins += 1;
+    else if (placing === 2) counts.seconds += 1;
+    else if (placing === 3) counts.thirds += 1;
+    years.set(year, counts);
+  }
+
+  // A newer contradicted aggregate must not hide an older credible
+  // completed-source snapshot. Select the most recent *consistent* row.
   const statsByHorse = new Map();
   for (const snap of statSnapshots || []) {
+    const starts = snap.starts == null ? null : Number(snap.starts);
+    if (!Number.isSafeInteger(starts) || starts < 0) continue;
+    const known = snap.snapshot_scope === 'life'
+      ? (knownFinalByHorse.get(snap.horse_id) || 0)
+      : (knownFinalByHorseYear.get(snap.horse_id)?.get(Number(snap.snapshot_scope.slice(5)))?.starts || 0);
+    if (starts < known) continue;
+    const places = [snap.wins,snap.seconds,snap.thirds].filter(x=>x!=null).map(Number);
+    if (places.some(x=>!Number.isSafeInteger(x)||x<0)
+      || places.reduce((sum,value)=>sum+value,0)>starts) continue;
     if (!statsByHorse.has(snap.horse_id)) statsByHorse.set(snap.horse_id, new Map());
     const scopes = statsByHorse.get(snap.horse_id);
     if (!scopes.has(snap.snapshot_scope)) scopes.set(snap.snapshot_scope, snap);
@@ -525,12 +557,6 @@ export async function getUpcomingGameLeg(env, roundId, legNumber) {
   for (const rec of recordSnapshots || []) {
     if (!recordsByHorse.has(rec.horse_id)) recordsByHorse.set(rec.horse_id, []);
     recordsByHorse.get(rec.horse_id).push(rec);
-  }
-
-  const priorByEntry = new Map();
-  for (const pr of priorResults || []) {
-    if (!priorByEntry.has(pr.current_entry_id)) priorByEntry.set(pr.current_entry_id, []);
-    priorByEntry.get(pr.current_entry_id).push(pr);
   }
 
   const legDistanceGroup = distanceGroupForMeters(leg.distanceM);
@@ -641,7 +667,10 @@ export async function getUpcomingGameLeg(env, roundId, legNumber) {
             thirds:snap.thirds == null ? null : Number(snap.thirds)
           };
         }
-        // A missing official year snapshot is unknown, not zero starts.
+        // Own finalized races are a trustworthy *lower bound*, not a
+        // complete official year total. Mark this explicitly as partial.
+        const known = knownFinalByHorseYear.get(row.horse_id)?.get(year);
+        if (known?.starts > 0) return { year, ...known, partial:true };
         return null;
       };
 
