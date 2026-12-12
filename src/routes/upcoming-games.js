@@ -344,6 +344,18 @@ export async function getUpcomingGameLeg(env, roundId, legNumber) {
         ORDER BY datetime(hp.observed_at) DESC,hp.id DESC LIMIT 1
       ) verified_profile_age,
       (
+        SELECT CAST(json_extract(no.fields_json,'$.ageYears') AS INTEGER)
+        FROM normalized_observations no
+        JOIN source_records sr ON sr.id=no.source_record_id
+        WHERE no.entity_type='horse' AND no.entity_id=re.horse_id
+          AND no.quality_status='normalized_verified_subset'
+          AND sr.source_type='official_provider'
+          AND datetime(no.observed_at)<=datetime(?)
+          AND json_type(no.fields_json,'$.ageYears')='integer'
+          AND CAST(json_extract(no.fields_json,'$.ageYears') AS INTEGER) BETWEEN 1 AND 30
+        ORDER BY datetime(no.observed_at) DESC,no.id DESC LIMIT 1
+      ) verified_live_age,
+      (
         SELECT bs.bet_percent
         FROM betting_snapshots bs
         WHERE bs.game_round_id=? AND bs.leg_number=? AND bs.race_entry_id=re.id
@@ -355,7 +367,7 @@ export async function getUpcomingGameLeg(env, roundId, legNumber) {
     LEFT JOIN trainers tr ON tr.id=re.trainer_id
     WHERE re.race_id=?
     ORDER BY re.start_number ASC,re.id ASC
-  `).bind(round.roundDate.slice(0,4), targetStart, round.id, leg.legNumber, leg.raceId).all();
+  `).bind(round.roundDate.slice(0,4), targetStart, targetStart, round.id, leg.legNumber, leg.raceId).all();
 
   // One batched equipment read for the leg, never one query per horse. Only verified
   // equipment observations can appear on the card; absent data stays unknown.
@@ -573,9 +585,10 @@ export async function getUpcomingGameLeg(env, roundId, legNumber) {
         horseId:row.horse_id,
         horseName:row.horse_name,
         sex:row.sex || null,
-        // Direct verified official age wins over an older/conflicting birth-year inference.
-        age:row.verified_profile_age != null ? Number(row.verified_profile_age)
-          : (row.birth_year == null ? null : Number(round.roundDate.slice(0, 4)) - Number(row.birth_year)),
+        // Latest verified official age outranks a stale or conflicting birth-year inference.
+        age:row.verified_live_age != null ? Number(row.verified_live_age)
+          : (row.verified_profile_age != null ? Number(row.verified_profile_age)
+            : (row.birth_year == null ? null : Number(round.roundDate.slice(0, 4)) - Number(row.birth_year))),
         equipment:equipmentByEntry.get(row.race_entry_id) || null,
         driverId:row.driver_id || null,
         driverName:row.driver_name || null,
