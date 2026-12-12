@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import worker from '../src/worker-settings.js';
+import releaseWorker from '../src/worker-v064.js';
 import { createAppSessionCookie } from '../src/app-auth.js';
 import {
   getTrackDetail,
@@ -293,4 +294,30 @@ test('deferred coverage matches full track facts with exact official result deno
   assert.equal(deferred.coverage.resultStarts,full.coverage.resultStarts);
   assert.deepEqual(deferred.distanceGroups,full.distanceGroups);
   assert.equal(await getTrackCoverage(env,'missing-track'),null);
+});
+
+
+test('authenticated production track endpoints split instant shell and deferred coverage',async()=>{
+  const {env,db}=createTestEnv();seedTrackData(db);
+  env.APP_PASSWORD='synthetic-app-password-with-high-entropy';
+  const base='https://example.test/app/api/tracks/track-a';
+  const unauth=await releaseWorker.fetch(new Request(base),env);
+  assert.equal(unauth.status,401);
+  const unauthCoverage=await releaseWorker.fetch(new Request(base+'/coverage'),env);
+  assert.equal(unauthCoverage.status,401);
+  const cookie=(await createAppSessionCookie(env)).split(';')[0];
+  const shellResponse=await releaseWorker.fetch(new Request(base,{headers:{cookie}}),env);
+  assert.equal(shellResponse.status,200);
+  const shell=await shellResponse.json();
+  assert.equal(shell.name,'Synthetic Track');
+  assert.equal(shell.profile.lapLengthM,1000);
+  assert.equal(shell.coverageReady,false);
+  assert.equal(shell.coverage.races,null);
+  const coverageResponse=await releaseWorker.fetch(new Request(base+'/coverage',{headers:{cookie}}),env);
+  assert.equal(coverageResponse.status,200);
+  const stats=await coverageResponse.json();
+  assert.equal(stats.coverage.races,6);
+  assert.equal(stats.coverage.starts,8);
+  assert.equal(stats.coverage.resultStarts,8);
+  assert.ok(stats.distanceGroups.some(x=>x.key==='2140'));
 });
