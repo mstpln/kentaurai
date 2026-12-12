@@ -418,6 +418,19 @@ test('upcoming horse cards group Streck and Seger in header, show Pengar, yearly
     'a source that knows year starts but not individual placings must not fabricate zero placements');
   assert.match(rendered, /2025: 14 \(5-2-0\)/);
   assert.match(rendered, /2026: 7 \(1-3-0\)/);
+  const restored = context.card({
+    raceEntryId:'entry-restored',horseId:'horse-restored',startNumber:6,horseName:'Synthetic Horse Restored',
+    careerEarningsSek:328900,careerMoneySourceConflict:true,careerWinRate:null,
+    averageFirstPrizeSek:null,averageEarningsPerStartSek:null,
+    firstPrizeCoverage:{knownStarts:3,careerStarts:null,complete:false},
+    yearStats:{prevYear:null,currentYear:{year:2026,starts:4,wins:1,seconds:1,thirds:0,partial:true}}
+  }, {id:'round-1',gameType:'V75',roundDate:'2026-12-12'}, {startMethod:'volt'}, false);
+  assert.match(restored, /Pengar: 328900 kr/);
+  assert.match(restored, /Motstridiga officiella belopp/);
+  assert.match(restored, /2026: minst 4 \(1-1-0\)/);
+  assert.match(restored, /Intjänat snitt: –/);
+  assert.doesNotMatch(restored, /3\/null lopp kända/);
+
   assert.match(rendered, /<div>Rekord:1\.12,4<\/div>/);
   assert.match(html, /Bygg .*?-system/);
   assert.match(html, /'save-round-draft'/);
