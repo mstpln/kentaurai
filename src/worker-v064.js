@@ -16,6 +16,7 @@ import {
 } from './analysis-workflow-v2.js';
 import { importStrictCombinedAnalysisUpload } from './analysis-workflow-v2-strict.js';
 import { getTrackDetailV064, getTrackLaneStatsV064 } from './routes/tracks-v064.js';
+import { getTrackCoverage } from './routes/tracks.js';
 import { applyTrackContactEnrichment, listTrackContactTargets } from './track-contact-enrichment.js';
 import { applyTrackProfileEnrichment, listTrackProfileTargets } from './track-profile-enrichment.js';
 import { getHorseDetailStatistics, getHorseRankings } from './statistics/horses-complete.js';
@@ -222,10 +223,21 @@ export default {
       } catch (error) { console.error(error); return json({ error: 'request_failed', message: error.message }, 400); }
     }
 
+    // Load the historical numbers after the track profile is already visible.
+    // This private endpoint cannot block the core track-detail page.
+    const trackCoverageMatch = path.match(/^\/app\/api\/tracks\/([^/]+)\/coverage$/);
+    if(request.method==='GET' && trackCoverageMatch){
+      const denied=await requireSession(request,env);if(denied)return denied;
+      try{
+        const data=await getTrackCoverage(env,decodeURIComponent(trackCoverageMatch[1]));
+        return data?json(data):json({error:'not_found'},404);
+      }catch(error){console.error(error);return json({error:'request_failed'},503)}
+    }
+
     const trackDetailMatch = path.match(/^\/app\/api\/tracks\/([^/]+)$/);
     if (request.method === 'GET' && trackDetailMatch) {
       const denied = await requireSession(request, env); if (denied) return denied;
-      try { const data = await getTrackDetailV064(env, decodeURIComponent(trackDetailMatch[1]), { includeHomeTrainerCount: false }); return data ? json(data) : json({ error: 'not_found' }, 404); }
+      try { const data = await getTrackDetailV064(env, decodeURIComponent(trackDetailMatch[1]), { includeHomeTrainerCount: false, includeCoverage: false }); return data ? json(data) : json({ error: 'not_found' }, 404); }
       catch (error) { console.error(error); return json({ error: 'request_failed', message: error.message }, 400); }
     }
 
