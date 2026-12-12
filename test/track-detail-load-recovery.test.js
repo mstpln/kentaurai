@@ -86,3 +86,12 @@ test('track list uses bounded requests, ignores stale pages, and has retry on fa
   assert.match(section,/id="retryTrackList"/);
   assert.match(section,/Banlistan kunde inte hämtas/);
 });
+
+
+test('track analytics explains missing official/X-Labs evidence rather than dumping dash-only rows', () => {
+  assert.match(source, /Det finns ännu inga officiellt resultatförda lopp/);
+  assert.match(source, /verifierade X-Labs-positioner och löpningsscenarier saknas/);
+  assert.match(source, /trackAnalysisLaneTable\(section\)\{const rows=\(section.rows\|\|\[\]\)\.filter\(r=>Number\(r.observations\|\|0\)>0\)/);
+  assert.match(source, /trackAnalysisScenarioTable\(data\)\{const rows=\(data.trip_scenario_500m_remaining\?\.rows\|\|\[\]\)\.filter\(r=>Number\(r.starts\|\|0\)>0\)/);
+  assert.match(source, /Se fliken Hemmatränare/);
+});
