@@ -571,7 +571,10 @@ test('current game money and complete aggregate outrank a later historical captu
   source('wrong_podium','game:round_up','2099-09-20T12:00:00Z');add('wrong_podium','2099-09-20T12:00:00Z',294000,30,1,1);
   horse=(await getUpcomingGameLeg(env,'round_up',1)).entries[0];
   assert.equal(horse.careerWinRate,5/30,'known two career wins disprove the newer one-win aggregate');
-  assert.equal(horse.yearStats.currentYear.wins,3,'known podium totals also protect annual figures');
+  assert.equal(horse.yearStats.currentYear.wins,2,'a disputed exact-current aggregate displays the independently known minimum');
+  assert.equal(horse.yearStats.currentYear.partial,true);
+  assert.equal(horse.annualSourceConflicts.currentYear.official.wins,1);
+  assert.equal(horse.annualSourceConflicts.currentYear.reason,'podium_below_known');
   assert.equal(horse.averageEarningsPerStartSek,9800);
 });
 
