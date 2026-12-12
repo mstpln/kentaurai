@@ -336,13 +336,31 @@ export async function getUpcomingGameLeg(env, roundId, legNumber) {
       (
         SELECT hp.age_years
         FROM horse_profile_snapshots hp
+        JOIN official_snapshot_source_sync hp_sync ON hp_sync.source_record_id=hp.source_record_id AND hp_sync.status='complete'
+        JOIN source_records hp_source ON hp_source.id=hp.source_record_id AND hp_source.source_type='official_provider'
         WHERE hp.horse_id=re.horse_id
           AND hp.quality_status='verified_official_snapshot'
           AND hp.age_years BETWEEN 1 AND 30
           AND substr(hp.observed_at,1,4)=?
           AND datetime(hp.observed_at)<=datetime(?)
+          AND datetime(hp_source.fetched_at)<=datetime(?)
         ORDER BY datetime(hp.observed_at) DESC,hp.id DESC LIMIT 1
       ) verified_profile_age,
+      (
+        SELECT CAST(json_extract(no.fields_json,'$.ageYears') AS INTEGER)
+        FROM normalized_observations no
+        JOIN source_records sr ON sr.id=no.source_record_id
+        WHERE no.entity_type='horse' AND no.entity_id=re.horse_id
+          AND no.quality_status='normalized_verified_subset'
+          AND sr.source_type='official_provider'
+          AND sr.quality_status='normalized_verified_subset'
+          AND substr(no.observed_at,1,4)=?
+          AND datetime(no.observed_at)<=datetime(?)
+          AND datetime(sr.fetched_at)<=datetime(?)
+          AND json_type(no.fields_json,'$.ageYears')='integer'
+          AND CAST(json_extract(no.fields_json,'$.ageYears') AS INTEGER) BETWEEN 1 AND 30
+        ORDER BY datetime(no.observed_at) DESC,no.id DESC LIMIT 1
+      ) verified_live_age,
       (
         SELECT bs.bet_percent
         FROM betting_snapshots bs
@@ -355,7 +373,7 @@ export async function getUpcomingGameLeg(env, roundId, legNumber) {
     LEFT JOIN trainers tr ON tr.id=re.trainer_id
     WHERE re.race_id=?
     ORDER BY re.start_number ASC,re.id ASC
-  `).bind(round.roundDate.slice(0,4), targetStart, round.id, leg.legNumber, leg.raceId).all();
+  `).bind(round.roundDate.slice(0,4), targetStart, targetStart, round.roundDate.slice(0,4), targetStart, targetStart, round.id, leg.legNumber, leg.raceId).all();
 
   // One batched equipment read for the leg, never one query per horse. Only verified
   // equipment observations can appear on the card; absent data stays unknown.
@@ -416,15 +434,18 @@ export async function getUpcomingGameLeg(env, roundId, legNumber) {
   const [{ results:statSnapshots }, { results:recordSnapshots }, { results:priorResults }] = await Promise.all([
     env.DB.prepare(`
       SELECT cur.horse_id,hss.snapshot_scope,hss.starts,hss.wins,hss.seconds,hss.thirds,
-        hss.earnings_raw,hss.win_percentage_raw
+        hss.earnings_raw,hss.earnings_per_start_raw,hss.win_percentage_raw
       FROM race_entries cur
       JOIN horse_stat_snapshots hss ON hss.horse_id=cur.horse_id
+      JOIN official_snapshot_source_sync hss_sync ON hss_sync.source_record_id=hss.source_record_id AND hss_sync.status='complete'
+      JOIN source_records hss_source ON hss_source.id=hss.source_record_id AND hss_source.source_type='official_provider'
       WHERE cur.race_id=?
         AND hss.quality_status='verified_official_snapshot'
         AND hss.snapshot_scope IN ('life', ?, ?)
         AND datetime(hss.observed_at)<=datetime(?)
+        AND datetime(hss_source.fetched_at)<=datetime(?)
       ORDER BY cur.horse_id,hss.snapshot_scope,datetime(hss.observed_at) DESC,hss.id DESC
-    `).bind(leg.raceId, prevYearScope, currentYearScope, targetStart).all(),
+    `).bind(leg.raceId, prevYearScope, currentYearScope, targetStart, targetStart).all(),
     env.DB.prepare(`
       SELECT cur.horse_id,hrs.start_method,hrs.distance_group,hrs.time_minutes,hrs.time_seconds,hrs.time_tenths
       FROM race_entries cur
@@ -437,14 +458,16 @@ export async function getUpcomingGameLeg(env, roundId, legNumber) {
     `).bind(leg.raceId, targetStart).all(),
     env.DB.prepare(`
       SELECT cur.id current_entry_id,cur.horse_id,hr.race_date,hr.distance_m,hr.start_method,
-        hr.first_prize_sek,hre.handicap_m,rr.placing,rr.prize_sek,rr.km_time,rr.disqualified
+        hr.first_prize_sek,hre.handicap_m,rr.placing,rr.prize_sek,rr.km_time,rr.disqualified,rr.result_status
       FROM race_entries cur
       JOIN race_entries hre ON hre.horse_id=cur.horse_id AND hre.id<>cur.id AND COALESCE(hre.scratched,0)=0
       JOIN races hr ON hr.id=hre.race_id
       JOIN race_results rr ON rr.race_entry_id=hre.id
+      LEFT JOIN source_records result_source ON result_source.id=rr.source_record_id
       WHERE cur.race_id=?
         AND ${priorRaceCondition('hr')}
-    `).bind(leg.raceId, targetStart, round.roundDate).all()
+        AND (rr.source_record_id IS NULL OR datetime(result_source.fetched_at)<=datetime(?))
+    `).bind(leg.raceId, targetStart, round.roundDate, targetStart).all()
   ]);
 
   const statsByHorse = new Map();
@@ -479,32 +502,18 @@ export async function getUpcomingGameLeg(env, roundId, legNumber) {
       const currSnap = scopes.get(currentYearScope) || null;
       const prior = priorByEntry.get(row.race_entry_id) || [];
 
-      // Aggregate prior completed race results as verified fallback.
-      let totalStarts = 0, totalWins = 0, totalPrize = 0, prizeCount = 0;
-      let totalFirstPrize = 0, firstPrizeCount = 0;
-      const byYear = {
-        [prevYear]: { year:prevYear, starts:0, wins:0, seconds:0, thirds:0 },
-        [currentYear]: { year:currentYear, starts:0, wins:0, seconds:0, thirds:0 }
-      };
+      // Stored previous races are only a *subset* of the horse's career unless
+      // their count matches the verified official lifetime start total.
+      let storedResultStarts = 0, totalFirstPrize = 0, firstPrizeCount = 0;
       let bestRecord = null;
       for (const item of prior) {
-        totalStarts += 1;
-        const placing = item.placing == null ? null : Number(item.placing);
-        if (placing === 1) totalWins += 1;
-        if (item.prize_sek != null && Number.isFinite(Number(item.prize_sek))) {
-          totalPrize += Number(item.prize_sek);
-          prizeCount += 1;
-        }
-        if (item.first_prize_sek != null && Number.isFinite(Number(item.first_prize_sek))) {
-          totalFirstPrize += Number(item.first_prize_sek);
-          firstPrizeCount += 1;
-        }
-        const yr = Number(String(item.race_date || '').slice(0, 4));
-        if (byYear[yr]) {
-          byYear[yr].starts += 1;
-          if (placing === 1) byYear[yr].wins += 1;
-          else if (placing === 2) byYear[yr].seconds += 1;
-          else if (placing === 3) byYear[yr].thirds += 1;
+        // A placeholder result is not proof of a completed career start.
+        if (item.result_status === 'official' || item.result_status === 'final') {
+          storedResultStarts += 1;
+          if (item.first_prize_sek != null && Number.isFinite(Number(item.first_prize_sek)) && Number(item.first_prize_sek) >= 0) {
+            totalFirstPrize += Number(item.first_prize_sek);
+            firstPrizeCount += 1;
+          }
         }
         if (Number(item.disqualified) !== 1 && item.km_time) {
           const itemMethod = canonicalStartMethod(item.start_method);
@@ -528,40 +537,59 @@ export async function getUpcomingGameLeg(env, roundId, legNumber) {
         }
       }
 
-      let careerWinRate = null;
-      if (lifeSnap && lifeSnap.starts != null && Number(lifeSnap.starts) > 0 && lifeSnap.wins != null) {
-        careerWinRate = Number(lifeSnap.wins) / Number(lifeSnap.starts);
-      } else if (lifeSnap && lifeSnap.win_percentage_raw != null) {
-        careerWinRate = Number(lifeSnap.win_percentage_raw) / 10000;
-      } else if (totalStarts > 0) {
-        careerWinRate = totalWins / totalStarts;
-      }
-
-      const careerEarningsSek = row.career_earnings_sek != null
-        ? Number(row.career_earnings_sek)
-        : (lifeSnap && lifeSnap.earnings_raw != null ? Number(lifeSnap.earnings_raw) : (prizeCount > 0 ? totalPrize : null));
-      const lifeStarts = lifeSnap?.starts != null && Number(lifeSnap.starts) > 0
+      const lifeStarts = Number.isSafeInteger(Number(lifeSnap?.starts)) && Number(lifeSnap?.starts) > 0
         ? Number(lifeSnap.starts)
         : null;
-      const completeLocalEarnings = totalStarts > 0 && prizeCount === totalStarts;
-      const averageEarningsPerStartSek = lifeStarts != null && careerEarningsSek != null
-        ? careerEarningsSek / lifeStarts
-        : (completeLocalEarnings ? totalPrize / totalStarts : null);
-      const averageFirstPrizeSek = firstPrizeCount > 0
-        ? totalFirstPrize / firstPrizeCount
+      const lifeWinPercentage = lifeSnap?.win_percentage_raw != null
+        ? Number(lifeSnap.win_percentage_raw)
         : null;
+      // The official per-start field uses the provider's SEK rounding convention
+      // (e.g. 100099 / 10 is displayed as 10009, not rounded up to 10010).
+      // Never derive a *career* figure from an incomplete local race subset.
+      const officialPerStart = lifeSnap?.earnings_per_start_raw != null
+        && Number.isSafeInteger(Number(lifeSnap.earnings_per_start_raw))
+        && Number(lifeSnap.earnings_per_start_raw) >= 0
+        ? Number(lifeSnap.earnings_per_start_raw) : null;
+      const officialLifeEarnings = lifeSnap?.earnings_raw != null
+        && Number.isFinite(Number(lifeSnap.earnings_raw))
+        && Number(lifeSnap.earnings_raw) >= 0
+        ? Number(lifeSnap.earnings_raw) : null;
+      const careerWinRate = lifeWinPercentage != null && Number.isFinite(lifeWinPercentage)
+        && lifeWinPercentage >= 0 && lifeWinPercentage <= 10000
+        ? lifeWinPercentage / 10000
+        : (lifeStarts != null && lifeSnap?.wins != null && Number.isFinite(Number(lifeSnap.wins))
+          ? Number(lifeSnap.wins) / lifeStarts : null);
+      const careerEarningsSek = row.career_earnings_sek != null
+        ? Number(row.career_earnings_sek) : officialLifeEarnings;
+      const averageEarningsPerStartSek = officialPerStart != null
+        ? officialPerStart
+        : (lifeStarts != null && officialLifeEarnings != null
+          ? Math.floor(officialLifeEarnings / lifeStarts) : null);
+
+      // True first-prize-per-start means EVERY career start must have a verified
+      // race first prize. A mean of only the stored subset is not a career mean.
+      const completeFirstPrizeCoverage = lifeStarts != null
+        && storedResultStarts === lifeStarts && firstPrizeCount === lifeStarts;
+      const averageFirstPrizeSek = completeFirstPrizeCoverage
+        ? totalFirstPrize / lifeStarts : null;
+      const firstPrizeCoverage = {
+        knownStarts:firstPrizeCount,
+        careerStarts:lifeStarts,
+        complete:completeFirstPrizeCoverage
+      };
 
       const buildYearSummary = (year, snap) => {
         if (snap && snap.starts != null) {
           return {
             year,
             starts:Number(snap.starts),
-            wins:snap.wins == null ? 0 : Number(snap.wins),
-            seconds:snap.seconds == null ? 0 : Number(snap.seconds),
-            thirds:snap.thirds == null ? 0 : Number(snap.thirds)
+            wins:snap.wins == null ? null : Number(snap.wins),
+            seconds:snap.seconds == null ? null : Number(snap.seconds),
+            thirds:snap.thirds == null ? null : Number(snap.thirds)
           };
         }
-        return totalStarts > 0 ? byYear[year] : null;
+        // A missing official year snapshot is unknown, not zero starts.
+        return null;
       };
 
       return {
@@ -569,7 +597,10 @@ export async function getUpcomingGameLeg(env, roundId, legNumber) {
         horseId:row.horse_id,
         horseName:row.horse_name,
         sex:row.sex || null,
-        age:row.birth_year == null ? (row.verified_profile_age == null ? null : Number(row.verified_profile_age)) : Number(round.roundDate.slice(0, 4)) - Number(row.birth_year),
+        // Latest verified official age outranks a stale or conflicting birth-year inference.
+        age:row.verified_live_age != null ? Number(row.verified_live_age)
+          : (row.verified_profile_age != null ? Number(row.verified_profile_age)
+            : (row.birth_year == null ? null : Number(round.roundDate.slice(0, 4)) - Number(row.birth_year))),
         equipment:equipmentByEntry.get(row.race_entry_id) || null,
         driverId:row.driver_id || null,
         driverName:row.driver_name || null,
@@ -584,6 +615,7 @@ export async function getUpcomingGameLeg(env, roundId, legNumber) {
         careerWinRate,
         careerEarningsSek,
         averageFirstPrizeSek,
+        firstPrizeCoverage,
         averageEarningsPerStartSek,
         yearStats:{
           prevYear:buildYearSummary(prevYear, prevSnap),

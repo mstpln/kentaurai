@@ -385,6 +385,26 @@ test('upcoming horse cards group Streck and Seger in header, show Pengar, yearly
   assert.match(rendered, /<small>Seger<\/small><strong>25 %<\/strong>/);
   assert.match(rendered, /Pengar: 425000 kr/);
   assert.match(rendered, /Pengar: 425000 kr<\/span><span class="p1-info-unit">Förstapris snitt: 60000 kr<\/span><span class="p1-info-unit">Intjänat snitt: 8500 kr/);
+  const incomplete = context.card({
+    raceEntryId:'entry-2', horseId:'horse-2', startNumber:2, horseName:'Testhäst',
+    careerEarningsSek:235199, averageEarningsPerStartSek:7839,
+    averageFirstPrizeSek:null,
+    firstPrizeCoverage:{knownStarts:3,careerStarts:30,complete:false},
+    yearStats:{prevYear:null,currentYear:null}
+  }, {id:'round-1',gameType:'V75',roundDate:'2026-12-12'}, {startMethod:'volt'}, false);
+  assert.match(incomplete, /Förstapris snitt: – \(3\/30 lopp kända\)/,
+    'a sparse observed sample must never be shown as a complete first-prize mean');
+  assert.match(incomplete, /Intjänat snitt: 7839 kr/);
+  assert.match(incomplete, /2025: –/);
+  assert.match(incomplete, /2026: –/);
+  const missingPlacings = context.card({
+    raceEntryId:'entry-3',horseId:'horse-3',startNumber:3,horseName:'Synthetic C',
+    yearStats:{prevYear:null,currentYear:{year:2026,starts:8,wins:0,seconds:null,thirds:null}},
+    firstPrizeCoverage:{knownStarts:0,careerStarts:20,complete:false},
+    averageFirstPrizeSek:null
+  }, {id:'round-1',gameType:'V75',roundDate:'2026-12-12'}, {startMethod:'auto'}, false);
+  assert.match(missingPlacings, /2026: 8 \(0-–-–\)/,
+    'a source that knows year starts but not individual placings must not fabricate zero placements');
   assert.match(rendered, /2025: 14 \(5-2-0\)/);
   assert.match(rendered, /2026: 7 \(1-3-0\)/);
   assert.match(rendered, /<div>Rekord:1\.12,4<\/div>/);

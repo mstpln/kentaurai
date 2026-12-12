@@ -54,7 +54,7 @@ const money1=value=>value==null?'–':formatSwedishMoney(value,{currency:true});
 const moneyWhole1=value=>value==null?'–':formatSwedishNumber(Math.round(Number(value)))+' kr';
 const pct1=value=>value==null?'–':new Intl.NumberFormat('sv-SE',{style:'percent',maximumFractionDigits:1}).format(Number(value));
 const pctWhole1=value=>value==null?'–':new Intl.NumberFormat('sv-SE',{style:'percent',maximumFractionDigits:0}).format(Number(value));
-const yearStatText=(stat,year)=>stat&&stat.starts!=null?year+': '+num1(stat.starts)+' ('+num1(stat.wins??0)+'-'+num1(stat.seconds??0)+'-'+num1(stat.thirds??0)+')':year+': –';
+const yearStatText=(stat,year)=>stat&&stat.starts!=null?year+': '+num1(stat.starts)+' ('+(stat.wins==null?'–':num1(stat.wins))+'-'+(stat.seconds==null?'–':num1(stat.seconds))+'-'+(stat.thirds==null?'–':num1(stat.thirds))+')':year+': –';
 const date1=value=>{if(!value)return '–';const d=new Date(String(value).length===10?value+'T12:00:00Z':value);return Number.isNaN(d.getTime())?String(value):new Intl.DateTimeFormat('sv-SE',{day:'numeric',month:'short',year:'numeric',timeZone:'Europe/Stockholm'}).format(d)};
 const time1=value=>{if(!value)return '–';const d=new Date(value);return Number.isNaN(d.getTime())?String(value):new Intl.DateTimeFormat('sv-SE',{hour:'2-digit',minute:'2-digit',timeZone:'Europe/Stockholm'}).format(d)};
 const method1=value=>{const key=String(value||'').toLowerCase();if(['auto','autostart'].includes(key))return 'Auto';if(['volt','voltstart','volte'].includes(key))return 'Volt';if(key==='monte'||key==='monté')return 'Monté';return value||'–'};
@@ -335,12 +335,17 @@ function horseCard(e,round,leg,isDemo){
  const topRight='<div class="p1-horse-top-right"><div class="p1-horse-headline-metrics"><div class="p1-horse-headline-metric seger"><small>Seger</small><strong>'+esc1(segerVal)+'</strong></div><div class="p1-horse-headline-metric streck"><small>Streck</small><strong>'+esc1(streckVal)+'</strong></div></div><button type="button" class="p1-expand-btn" aria-label="'+(opened?'Dölj':'Visa')+' häststatistik" data-p1-horse-open="'+esc1(entryId)+'" data-p1-entry="'+esc1(horseId)+'" data-p1-source="'+(isDemo?'synthetic':'live')+'">'+(opened?'⌃':'⌄')+'</button></div>';
  const lane=esc1(e.lane??e.actual_lane??'–');
  const pengarVal=e.careerEarningsSek==null?'–':(typeof moneyWhole1==='function'?moneyWhole1(e.careerEarningsSek):Math.round(Number(e.careerEarningsSek))+' kr');
-  const firstPrizeAvg=e.averageFirstPrizeSek==null?'–':(typeof moneyWhole1==='function'?moneyWhole1(e.averageFirstPrizeSek):Math.round(Number(e.averageFirstPrizeSek))+' kr');
+  const coverage=e.firstPrizeCoverage;
+  const firstPrizeCoverageText=coverage && Number.isSafeInteger(Number(coverage.careerStarts))
+    && Number(coverage.careerStarts)>0 && Number.isSafeInteger(Number(coverage.knownStarts))
+    ?' ('+Number(coverage.knownStarts)+'/'+Number(coverage.careerStarts)+' lopp kända)' : '';
+  const firstPrizeAvg=e.averageFirstPrizeSek==null?'–'+firstPrizeCoverageText
+    :(typeof moneyWhole1==='function'?moneyWhole1(e.averageFirstPrizeSek):Math.round(Number(e.averageFirstPrizeSek))+' kr');
   const earningsPerStart=e.averageEarningsPerStartSek==null?'–':(typeof moneyWhole1==='function'?moneyWhole1(e.averageEarningsPerStartSek):Math.round(Number(e.averageEarningsPerStartSek))+' kr');
  const line2='<div class="p1-horse-info"><span class="p1-info-unit">Kusk: '+esc1(e.driverName||e.driver_name||e.driver?.name||'Okänd kusk')+'</span>'+equipmentLine(e)+'</div>';
   const line3='<div class="p1-horse-info"><span class="p1-info-unit">Spår: '+lane+'</span><span class="p1-info-unit">Pengar: '+esc1(pengarVal)+'</span><span class="p1-info-unit">Förstapris snitt: '+esc1(firstPrizeAvg)+'</span><span class="p1-info-unit">Intjänat snitt: '+esc1(earningsPerStart)+'</span>'+(hasHandicap?'<span class="p1-handicap-badge">+'+esc1(handicap)+' m tillägg</span>':'')+'</div>';
  const roundYear=Number(String(round?.roundDate||'').slice(0,4))||new Date().getFullYear();
- const fmtYr=(stat,yr)=>typeof yearStatText==='function'?yearStatText(stat,yr):(stat&&stat.starts!=null?yr+': '+stat.starts+' ('+(stat.wins??0)+'-'+(stat.seconds??0)+'-'+(stat.thirds??0)+')':yr+': –');
+ const fmtYr=(stat,yr)=>typeof yearStatText==='function'?yearStatText(stat,yr):(stat&&stat.starts!=null?yr+': '+stat.starts+' ('+(stat.wins==null?'–':stat.wins)+'-'+(stat.seconds==null?'–':stat.seconds)+'-'+(stat.thirds==null?'–':stat.thirds)+')':yr+': –');
  const line4='<div class="p1-horse-info p1-horse-years"><span class="p1-info-unit">'+esc1(fmtYr(e.yearStats?.prevYear,roundYear-1))+'</span><span class="p1-info-unit">'+esc1(fmtYr(e.yearStats?.currentYear,roundYear))+'</span></div>';
  const formMetric='<div class="p1-horse-metric"><small>Formpoäng</small><strong>'+esc1(score==null?'–':score)+'</strong><div class="p1-form p1-horse-metric-sub" data-p1-form-sequence="'+esc1(horseId)+'">'+formHtml(sequence)+'</div></div>';
  const stats='<div class="p1-horse-stats">'+formMetric+metric('Första 200',pace1(e.first200??e.fastestFirst200?.value))+metric('Sista 400',pace1(e.last400??e.fastestLast400?.value))+metric('Rekord',pace1(e.matchingRecord?.value??e.matchingRecord))+'</div>';

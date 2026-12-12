@@ -670,3 +670,11 @@ A single race must not directly change model weights. Candidate learnings are re
 8. One-click automation is best-effort under GitHub Actions availability.
    No code may silently bypass 24h/48-run expiry, D1 cost limits, independent
    release checks, or allow cleanup mutations for UX convenience.
+
+## Upcoming horse cards: career averages and evidence completeness (2026-12-12)
+
+1. **Intjänat snitt** is the official horse lifetime `earningsPerStart` amount in SEK when available. Otherwise, derive whole SEK by truncating the verified **same-snapshot** lifetime earnings / lifetime starts. Do not mix a mutable career-earnings column with older official counts, and never divide career winnings by the few locally stored races. The value is unknown when neither an official SEK/start field nor a verified matching numerator and denominator is available.
+2. **Förstapris snitt** is the arithmetic mean of the first prizes in **every prior career start**. It is not the mean of a convenient sample of races. Expose a numeric value only when the number of finalized stored prior starts equals verified official lifetime starts and every one has a known nonnegative first prize. Pending/incomplete race results never count. Otherwise it is `null`, with known / lifetime coverage for the user interface. Never assume an absent first prize was zero.
+3. Career win percentage and annual start totals must be sourced from verified official lifetime/year statistics; a partial D1 race history is not proof of zero seasonal starts or a valid career winning rate. Missing wins/places inside a partial annual snapshot must remain unknown, not be coerced to zero. A snapshot is eligible only when its official source-sync status is complete and the source was fetched before the round cutoff.
+4. Before a race, prefer a same-context verified official age over a conflicting older birth-year inference. Always enforce the original round cutoff; never use post-race evidence in a pre-race card.
+5. The card calculation does not trigger a backfill, R2 extraction or any mutation of official facts. Historical coverage can be improved only through a separately approved import.
