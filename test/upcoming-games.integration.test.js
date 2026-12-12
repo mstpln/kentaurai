@@ -228,9 +228,15 @@ test('as-of career earnings cannot use mutable post-cutoff horse money', async (
   db.prepare("INSERT INTO normalized_observations (id,entity_type,entity_id,source_record_id,observed_at,fields_json,quality_status) VALUES ('money_late','horse','horse_1','src_current','2099-09-21T09:05:00Z','{\"careerEarningsSek\":270456}','normalized_verified_subset')").run();
   horse = (await getUpcomingGameLeg(env, 'round_up', 1)).entries[0];
   assert.equal(horse.averageEarningsPerStartSek, null, 'later observation may not enter the earlier race card');
-  db.prepare("UPDATE normalized_observations SET observed_at='2099-09-19T09:05:00Z' WHERE id='money_late'").run();
+  db.prepare("INSERT INTO source_records (id,source_type,external_id,fetched_at,quality_status) VALUES ('source_money_other','official_provider','synthetic-other-money','2099-09-19T09:05:00Z','normalized_verified_subset')").run();
+  db.prepare("UPDATE normalized_observations SET observed_at='2099-09-19T09:05:00Z',source_record_id='source_money_other' WHERE id='money_late'").run();
   horse = (await getUpcomingGameLeg(env, 'round_up', 1)).entries[0];
-  assert.equal(horse.averageEarningsPerStartSek, 15025);
+  assert.equal(horse.averageEarningsPerStartSek, null,
+    'an as-of valid money observation from a different official source may not be divided by an older lifetime snapshot');
+  db.prepare("UPDATE normalized_observations SET source_record_id='src_current' WHERE id='money_late'").run();
+  horse = (await getUpcomingGameLeg(env, 'round_up', 1)).entries[0];
+  assert.equal(horse.averageEarningsPerStartSek, 15025,
+    'same immutable official source may supply the numerator and lifetime denominator');
 });
 
 test('annual zero starts are suppressed when verified past results contradict them', async () => {
