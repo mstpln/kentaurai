@@ -342,9 +342,9 @@ export async function getUpcomingGameLeg(env, roundId, legNumber) {
       d.canonical_name driver_name,tr.canonical_name trainer_name,
       (
         SELECT hp.age_years
-        FROM horse_profile_snapshots hp
-        JOIN official_snapshot_source_sync hp_sync ON hp_sync.source_record_id=hp.source_record_id AND hp_sync.status='complete'
-        JOIN source_records hp_source ON hp_source.id=hp.source_record_id AND hp_source.source_type='official_provider'
+        FROM horse_profile_snapshots hp INDEXED BY idx_horse_profile_snapshots_asof
+        CROSS JOIN official_snapshot_source_sync hp_sync ON hp_sync.source_record_id=hp.source_record_id AND hp_sync.status='complete'
+        CROSS JOIN source_records hp_source ON hp_source.id=hp.source_record_id AND hp_source.source_type='official_provider'
         WHERE hp.horse_id=re.horse_id
           AND hp.quality_status='verified_official_snapshot'
           AND hp.age_years BETWEEN 1 AND 30
@@ -358,8 +358,8 @@ export async function getUpcomingGameLeg(env, roundId, legNumber) {
       ) verified_profile_age,
       (
         SELECT CAST(json_extract(no.fields_json,'$.ageYears') AS INTEGER)
-        FROM normalized_observations no
-        JOIN source_records sr ON sr.id=no.source_record_id
+        FROM normalized_observations no INDEXED BY idx_normalized_observations_entity
+        CROSS JOIN source_records sr ON sr.id=no.source_record_id
         WHERE no.entity_type='horse' AND no.entity_id=re.horse_id
           AND no.quality_status='normalized_verified_subset'
           AND sr.source_type='official_provider'
@@ -379,8 +379,8 @@ export async function getUpcomingGameLeg(env, roundId, legNumber) {
         WHERE bs.game_round_id=? AND bs.leg_number=? AND bs.race_entry_id=re.id
         ORDER BY datetime(bs.captured_at) DESC,bs.id DESC LIMIT 1
       ) bet_percent
-    FROM race_entries re
-    JOIN horses h ON h.id=re.horse_id
+    FROM race_entries re INDEXED BY idx_entries_race
+    CROSS JOIN horses h ON h.id=re.horse_id
     LEFT JOIN drivers d ON d.id=re.driver_id
     LEFT JOIN trainers tr ON tr.id=re.trainer_id
     WHERE re.race_id=?
@@ -394,8 +394,8 @@ export async function getUpcomingGameLeg(env, roundId, legNumber) {
   const { results:equipmentRows } = await env.DB.prepare(`
     SELECT eq.race_entry_id,eq.shoes_front,eq.shoes_rear,eq.barefoot_front,eq.barefoot_rear,
       eq.sulky_type,eq.change_from_previous_json,eq.verification_status
-    FROM equipment eq
-    JOIN race_entries current_entry ON current_entry.id=eq.race_entry_id
+    FROM race_entries current_entry INDEXED BY idx_entries_race
+    CROSS JOIN equipment eq INDEXED BY idx_equipment_entry ON current_entry.id=eq.race_entry_id
     LEFT JOIN source_records eq_source ON eq_source.id=eq.source_record_id
     WHERE current_entry.race_id=? AND LOWER(COALESCE(eq.verification_status,'unknown'))<>'unknown'
     ORDER BY eq.race_entry_id,datetime(eq_source.fetched_at) DESC,eq.id DESC
@@ -421,11 +421,11 @@ export async function getUpcomingGameLeg(env, roundId, legNumber) {
   const { results:history } = await env.DB.prepare(`
     SELECT cur.id current_entry_id,hre.id prior_entry_id,hr.start_method,xd.first_200_time,xd.last_400_time,
       xsr.fetched_at
-    FROM race_entries cur
-    JOIN race_entries hre ON hre.horse_id=cur.horse_id AND hre.id<>cur.id AND COALESCE(hre.scratched,0)=0
-    JOIN races hr ON hr.id=hre.race_id
-    JOIN xlabs_data xd ON xd.race_entry_id=hre.id
-    JOIN source_records xsr ON xsr.id=xd.source_record_id
+    FROM race_entries cur INDEXED BY idx_entries_race
+    CROSS JOIN race_entries hre INDEXED BY idx_entries_horse_race ON hre.horse_id=cur.horse_id AND hre.id<>cur.id AND COALESCE(hre.scratched,0)=0
+    CROSS JOIN races hr ON hr.id=hre.race_id
+    CROSS JOIN xlabs_data xd INDEXED BY idx_xlabs_entry ON xd.race_entry_id=hre.id
+    CROSS JOIN source_records xsr ON xsr.id=xd.source_record_id
     WHERE cur.race_id=?
       AND xd.quality_status='xlabs-telemetry-v1'
       AND xsr.source_type='xlabs_race_json'
@@ -454,12 +454,12 @@ export async function getUpcomingGameLeg(env, roundId, legNumber) {
   // Include current/previous years and lifetime records.
   const [{ results:statSnapshots }, { results:recordSnapshots }, { results:priorResults }, { results:moneyObservations }] = await Promise.all([
     env.DB.prepare(`
-      WITH current_horses AS (
-        SELECT DISTINCT horse_id FROM race_entries WHERE race_id=?
-      ), scoped_stats AS (
+      WITH current_horses AS MATERIALIZED (
+        SELECT DISTINCT horse_id FROM race_entries INDEXED BY idx_entries_race WHERE race_id=?
+      ), scoped_stats AS MATERIALIZED (
         SELECT hss.*
         FROM current_horses ch
-        JOIN horse_stat_snapshots hss ON hss.horse_id=ch.horse_id
+        CROSS JOIN horse_stat_snapshots hss INDEXED BY idx_horse_stat_snapshots_asof ON hss.horse_id=ch.horse_id
         WHERE hss.snapshot_scope IN ('life', ?, ?)
       ), stat_events AS (
         SELECT scoped_stats.*,
@@ -469,20 +469,20 @@ export async function getUpcomingGameLeg(env, roundId, legNumber) {
         UNION ALL
         SELECT scoped_stats.*, oso.observed_at, oso.source_record_id
         FROM scoped_stats
-        JOIN official_snapshot_observations oso
+        CROSS JOIN official_snapshot_observations oso INDEXED BY idx_official_snapshot_observations_snapshot_lookup
           ON oso.snapshot_family='horse_stat' AND oso.snapshot_id=scoped_stats.id
           AND oso.entity_key=scoped_stats.horse_id AND oso.scope_key=scoped_stats.snapshot_scope
           AND julianday(scoped_stats.observed_at)<=julianday(oso.observed_at)
         WHERE NOT (oso.source_record_id=scoped_stats.source_record_id
           AND oso.observed_at=scoped_stats.observed_at)
       )
-      SELECT cur.horse_id,hss.snapshot_scope,hss.starts,hss.wins,hss.seconds,hss.thirds,
+      SELECT hss.horse_id,hss.snapshot_scope,hss.starts,hss.wins,hss.seconds,hss.thirds,
         hss.effective_source_record_id,
         ${sourceDate('hss_source','hss.effective_observed_at')} AS event_date,
         (
           SELECT CAST(json_extract(no.fields_json,'$.careerEarningsSek') AS INTEGER)
           FROM normalized_observations no
-          WHERE no.entity_type='horse' AND no.entity_id=cur.horse_id
+          WHERE no.entity_type='horse' AND no.entity_id=hss.horse_id
             AND no.source_record_id=hss.effective_source_record_id
             AND no.quality_status='normalized_verified_subset'
             AND julianday(no.observed_at)<=julianday(?)
@@ -490,32 +490,30 @@ export async function getUpcomingGameLeg(env, roundId, legNumber) {
             AND json_extract(no.fields_json,'$.careerEarningsSek') BETWEEN 0 AND 9007199254740991
           LIMIT 1
         ) verified_career_earnings_sek
-      FROM race_entries cur
-      JOIN stat_events hss ON hss.horse_id=cur.horse_id
-      JOIN official_snapshot_source_sync hss_sync ON hss_sync.source_record_id=hss.effective_source_record_id AND hss_sync.status='complete'
-      JOIN source_records hss_source ON hss_source.id=hss.effective_source_record_id
+      FROM stat_events hss
+      CROSS JOIN official_snapshot_source_sync hss_sync ON hss_sync.source_record_id=hss.effective_source_record_id AND hss_sync.status='complete'
+      CROSS JOIN source_records hss_source ON hss_source.id=hss.effective_source_record_id
         AND hss_source.source_type='official_provider'
         AND hss_source.quality_status='normalized_verified_subset'
-      WHERE cur.race_id=?
-        AND hss.quality_status='verified_official_snapshot'
+      WHERE hss.quality_status='verified_official_snapshot'
         AND julianday(hss.effective_observed_at)<=julianday(?)
         AND julianday(hss_source.fetched_at)<=julianday(?)
         AND ${sourceDate('hss_source','hss.effective_observed_at')}<=date(?)
-      ORDER BY cur.horse_id,hss.snapshot_scope,(hss_source.external_id=?) DESC,
+      ORDER BY hss.horse_id,hss.snapshot_scope,(hss_source.external_id=?) DESC,
         event_date DESC,(substr(hss_source.external_id,1,5)='game:') DESC,
         julianday(hss.effective_observed_at) DESC,hss.effective_source_record_id DESC,hss.id DESC
-    `).bind(leg.raceId, prevYearScope, currentYearScope, targetStart, leg.raceId,
+    `).bind(leg.raceId, prevYearScope, currentYearScope, targetStart,
       targetStart,targetStart,round.roundDate,gameSourceId).all(),
     env.DB.prepare(`
-      WITH current_horses AS (SELECT DISTINCT horse_id FROM race_entries WHERE race_id=?),
-      scoped_records AS (
-        SELECT hrs.* FROM current_horses ch JOIN horse_record_snapshots hrs ON hrs.horse_id=ch.horse_id
+      WITH current_horses AS MATERIALIZED (SELECT DISTINCT horse_id FROM race_entries INDEXED BY idx_entries_race WHERE race_id=?),
+      scoped_records AS MATERIALIZED (
+        SELECT hrs.* FROM current_horses ch CROSS JOIN horse_record_snapshots hrs INDEXED BY idx_horse_record_snapshots_asof ON hrs.horse_id=ch.horse_id
         WHERE hrs.record_scope IN ('life','current') AND hrs.quality_status='verified_official_snapshot'
       ), record_events AS (
         SELECT scoped_records.*,observed_at effective_observed_at,source_record_id effective_source_record_id FROM scoped_records
         UNION ALL
         SELECT scoped_records.*,oso.observed_at,oso.source_record_id FROM scoped_records
-        JOIN official_snapshot_observations oso
+        CROSS JOIN official_snapshot_observations oso INDEXED BY idx_official_snapshot_observations_snapshot_lookup
           ON oso.snapshot_family='horse_record' AND oso.snapshot_id=scoped_records.id
           AND oso.entity_key=scoped_records.horse_id
           AND oso.scope_key=scoped_records.record_scope||':'||scoped_records.record_ordinal
@@ -524,8 +522,8 @@ export async function getUpcomingGameLeg(env, roundId, legNumber) {
       )
       SELECT DISTINCT hrs.horse_id,hrs.start_method,hrs.distance_group,hrs.time_minutes,hrs.time_seconds,hrs.time_tenths
       FROM record_events hrs
-      JOIN official_snapshot_source_sync os ON os.source_record_id=hrs.effective_source_record_id AND os.status='complete'
-      JOIN source_records sr ON sr.id=hrs.effective_source_record_id AND sr.source_type='official_provider'
+      CROSS JOIN official_snapshot_source_sync os ON os.source_record_id=hrs.effective_source_record_id AND os.status='complete'
+      CROSS JOIN source_records sr ON sr.id=hrs.effective_source_record_id AND sr.source_type='official_provider'
         AND sr.quality_status='normalized_verified_subset'
       WHERE julianday(hrs.effective_observed_at)<=julianday(?)
         AND julianday(sr.fetched_at)<=julianday(?)
@@ -534,10 +532,10 @@ export async function getUpcomingGameLeg(env, roundId, legNumber) {
     env.DB.prepare(`
       SELECT cur.id current_entry_id,cur.horse_id,hr.id prior_race_id,hr.race_date,hr.race_number,hr.distance_m,hr.start_method,
         hr.first_prize_sek,hre.handicap_m,hre.actual_start_distance_m,rr.placing,rr.placing_text,rr.prize_sek,rr.km_time,rr.disqualified,rr.gallop,rr.result_status
-      FROM race_entries cur
-      JOIN race_entries hre ON hre.horse_id=cur.horse_id AND hre.id<>cur.id AND COALESCE(hre.scratched,0)=0
-      JOIN races hr ON hr.id=hre.race_id
-      JOIN race_results rr ON rr.race_entry_id=hre.id
+      FROM race_entries cur INDEXED BY idx_entries_race
+      CROSS JOIN race_entries hre INDEXED BY idx_entries_horse_race ON hre.horse_id=cur.horse_id AND hre.id<>cur.id AND COALESCE(hre.scratched,0)=0
+      CROSS JOIN races hr ON hr.id=hre.race_id
+      CROSS JOIN race_results rr ON rr.race_entry_id=hre.id
       LEFT JOIN source_records result_source ON result_source.id=rr.source_record_id
       WHERE cur.race_id=?
         AND ${priorRaceCondition('hr')}
@@ -551,9 +549,9 @@ export async function getUpcomingGameLeg(env, roundId, legNumber) {
       SELECT cur.horse_id,CAST(json_extract(no.fields_json,'$.careerEarningsSek') AS INTEGER) AS money_sek,
         sr.fetched_at AS source_fetched_at,sr.external_id,
         ${sourceDate('sr','no.observed_at')} AS event_date
-      FROM race_entries cur
-      JOIN normalized_observations no ON no.entity_type='horse' AND no.entity_id=cur.horse_id
-      JOIN source_records sr ON sr.id=no.source_record_id
+      FROM race_entries cur INDEXED BY idx_entries_race
+      CROSS JOIN normalized_observations no INDEXED BY idx_normalized_observations_entity ON no.entity_type='horse' AND no.entity_id=cur.horse_id
+      CROSS JOIN source_records sr ON sr.id=no.source_record_id
       WHERE cur.race_id=?
         AND no.quality_status='normalized_verified_subset'
         AND sr.source_type='official_provider'

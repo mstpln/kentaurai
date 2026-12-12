@@ -20,3 +20,14 @@ test('production diagnostic rejects writes and arbitrary R2 object keys',async()
   assert.throws(()=>env.DB.prepare('UPDATE horses SET career_earnings_sek=1'),/diagnostic_unavailable/);
   await assert.rejects(()=>env.RAW_BUCKET.get('private/arbitrary.json'),/diagnostic_unavailable/);
 });
+
+
+test('read-only diagnostics classify remote D1 failures without revealing SQL or responses',async()=>{
+  const adapter=createReadOnlyHorseCardEnv({CLOUDFLARE_ACCOUNT_ID:'a'.repeat(32),D1_DATABASE_ID:'a'.repeat(36),CLOUDFLARE_API_TOKEN:'synthetic'},
+    {fetchImpl:async()=>new Response('private error details',{status:504})});
+  await assert.rejects(()=>adapter.env.DB.prepare('SELECT 1 AS money_sek').all(),/diagnostic_unavailable/);
+  assert.equal(adapter.hasFailed(),true);
+  assert.deepEqual(adapter.errors,{money:'http_504'});
+  assert.equal(adapter.stages.money.requests,1);
+  assert.doesNotMatch(JSON.stringify(adapter.errors),/private error details/);
+});
