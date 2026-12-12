@@ -476,13 +476,13 @@ export async function getUpcomingGameLeg(env, roundId, legNumber) {
         WHERE NOT (oso.source_record_id=scoped_stats.source_record_id
           AND oso.observed_at=scoped_stats.observed_at)
       )
-      SELECT cur.horse_id,hss.snapshot_scope,hss.starts,hss.wins,hss.seconds,hss.thirds,
+      SELECT hss.horse_id,hss.snapshot_scope,hss.starts,hss.wins,hss.seconds,hss.thirds,
         hss.effective_source_record_id,
         ${sourceDate('hss_source','hss.effective_observed_at')} AS event_date,
         (
           SELECT CAST(json_extract(no.fields_json,'$.careerEarningsSek') AS INTEGER)
-          FROM normalized_observations no INDEXED BY idx_normalized_observations_entity
-          WHERE no.entity_type='horse' AND no.entity_id=cur.horse_id
+          FROM normalized_observations no
+          WHERE no.entity_type='horse' AND no.entity_id=hss.horse_id
             AND no.source_record_id=hss.effective_source_record_id
             AND no.quality_status='normalized_verified_subset'
             AND julianday(no.observed_at)<=julianday(?)
@@ -491,20 +491,18 @@ export async function getUpcomingGameLeg(env, roundId, legNumber) {
           LIMIT 1
         ) verified_career_earnings_sek
       FROM stat_events hss
-      CROSS JOIN race_entries cur INDEXED BY idx_entries_horse_race ON hss.horse_id=cur.horse_id
       CROSS JOIN official_snapshot_source_sync hss_sync ON hss_sync.source_record_id=hss.effective_source_record_id AND hss_sync.status='complete'
       CROSS JOIN source_records hss_source ON hss_source.id=hss.effective_source_record_id
         AND hss_source.source_type='official_provider'
         AND hss_source.quality_status='normalized_verified_subset'
-      WHERE cur.race_id=?
-        AND hss.quality_status='verified_official_snapshot'
+      WHERE hss.quality_status='verified_official_snapshot'
         AND julianday(hss.effective_observed_at)<=julianday(?)
         AND julianday(hss_source.fetched_at)<=julianday(?)
         AND ${sourceDate('hss_source','hss.effective_observed_at')}<=date(?)
-      ORDER BY cur.horse_id,hss.snapshot_scope,(hss_source.external_id=?) DESC,
+      ORDER BY hss.horse_id,hss.snapshot_scope,(hss_source.external_id=?) DESC,
         event_date DESC,(substr(hss_source.external_id,1,5)='game:') DESC,
         julianday(hss.effective_observed_at) DESC,hss.effective_source_record_id DESC,hss.id DESC
-    `).bind(leg.raceId, prevYearScope, currentYearScope, targetStart, leg.raceId,
+    `).bind(leg.raceId, prevYearScope, currentYearScope, targetStart,
       targetStart,targetStart,round.roundDate,gameSourceId).all(),
     env.DB.prepare(`
       WITH current_horses AS MATERIALIZED (SELECT DISTINCT horse_id FROM race_entries INDEXED BY idx_entries_race WHERE race_id=?),

@@ -654,3 +654,26 @@ test('horse form score excludes pending and after-cutoff results',async()=>{
   assert.equal(result.forms[0].usedStarts,0);
   assert.equal(result.forms[0].score,null);
 });
+
+
+test('horse-card historical lookups stay on current-leg indexes and exact same-source money uses the unique lookup',async()=>{
+  const {env,db}=createTestEnv();seedUpcoming(db);
+  const plans=[];
+  const base=env.DB;
+  const wrapped={...env,DB:{prepare(sql){
+    const statement=base.prepare(sql);
+    if (!sql.includes('stat_events')&&!sql.includes('record_events')) return statement;
+    return {bind(...values){
+      plans.push(db.prepare('EXPLAIN QUERY PLAN '+sql).all(...values).map(row=>row.detail).join('\n'));
+      return statement.bind(...values);
+    }};
+  }}};
+  const result=await getUpcomingGameLeg(wrapped,'round_up',1);
+  assert.equal(result.entries.length,1);
+  assert.equal(plans.length,2);
+  assert.match(plans[0],/idx_horse_stat_snapshots_asof/);
+  assert.match(plans[0],/idx_official_snapshot_observations_snapshot_lookup/);
+  assert.match(plans[0],/SEARCH no USING INDEX .*entity_type=\? AND entity_id=\? AND source_record_id=\?/);
+  assert.match(plans[1],/idx_horse_record_snapshots_asof/);
+  assert.match(plans[1],/idx_official_snapshot_observations_snapshot_lookup/);
+});
