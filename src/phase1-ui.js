@@ -344,7 +344,7 @@ function horseCard(e,round,leg,isDemo){
   const earningsPerStart=e.averageEarningsPerStartSek==null?'–':(typeof moneyWhole1==='function'?moneyWhole1(e.averageEarningsPerStartSek):Math.round(Number(e.averageEarningsPerStartSek))+' kr');
  const line2='<div class="p1-horse-info"><span class="p1-info-unit">Kusk: '+esc1(e.driverName||e.driver_name||e.driver?.name||'Okänd kusk')+'</span>'+equipmentLine(e)+'</div>';
   const sourceConflict=e.careerMoneySourceConflict
-    ?'<span class="p1-money-conflict" role="note" title="Senare officiell källa har lägre karriärbelopp; tidigare verifierat belopp visas." aria-label="Motstridiga officiella belopp"> ⚠</span>':'';
+    ?'<span class="p1-money-conflict" role="note" title="Officiella källor har motstridiga karriärbelopp; den mest relevanta källan visas." aria-label="Motstridiga officiella belopp"> ⚠</span>':'';
   const line3='<div class="p1-horse-info"><span class="p1-info-unit">Spår: '+lane+'</span><span class="p1-info-unit">Pengar: '+esc1(pengarVal)+sourceConflict+'</span><span class="p1-info-unit">Förstapris snitt: '+esc1(firstPrizeAvg)+'</span><span class="p1-info-unit">Intjänat snitt: '+esc1(earningsPerStart)+'</span>'+(hasHandicap?'<span class="p1-handicap-badge">+'+esc1(handicap)+' m tillägg</span>':'')+'</div>';
  const roundYear=Number(String(round?.roundDate||'').slice(0,4))||new Date().getFullYear();
  const fmtYr=(stat,yr)=>typeof yearStatText==='function'?yearStatText(stat,yr):(stat&&stat.starts!=null?yr+': '+(stat.partial?'minst ':'')+stat.starts+' ('+(stat.wins==null?'–':stat.wins)+'-'+(stat.seconds==null?'–':stat.seconds)+'-'+(stat.thirds==null?'–':stat.thirds)+')':yr+': –');
