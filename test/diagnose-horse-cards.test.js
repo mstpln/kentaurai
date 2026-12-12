@@ -47,3 +47,19 @@ test('horse-card verification capability is scoped to fresh exact-deployment GET
   assert.equal(horseCardVerificationAuthorized(request(HORSE_CARD_VERIFY_PATH,'GET','Bearer wrong'),env,now),false);
   assert.equal((await handleHorseCardVerification(request(HORSE_CARD_VERIFY_PATH,'GET','Bearer wrong'),env)).status,401);
 });
+
+
+test('annual source conflict is not accepted without an independent historical lower bound',()=>{
+  const raw={money:[],ages:new Map(),stats:[{horse_id:'synthetic',snapshot_scope:'year:2098',starts:12,wins:3,seconds:2,thirds:1}]};
+  const known={year:2098,starts:4,wins:4,seconds:0,thirds:0};
+  const card={horseId:'synthetic',yearStats:{prevYear:{...known,partial:true}},
+    annualSourceConflicts:{prevYear:{official:{year:2098,starts:12,wins:3,seconds:2,thirds:1},knownMinimum:known,reason:'podium_below_known'}}};
+  assert.equal(compareHorseCardSample([card],raw,2099).checks.previousYear.mismatched,1);
+  const independent=new Map([['synthetic|2098',{...known,classified:4}]]);
+  const checked=compareHorseCardSample([card],raw,2099,independent);
+  assert.equal(checked.checks.previousYear.sourceConflicts,1);
+  assert.equal(checked.checks.previousYear.mismatched,0);
+  assert.equal(checked.annualConflictReasons.podium_below_known,1);
+  card.annualSourceConflicts.prevYear.official.wins=2;
+  assert.equal(compareHorseCardSample([card],raw,2099,independent).checks.previousYear.mismatched,1);
+});

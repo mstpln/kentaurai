@@ -571,7 +571,10 @@ test('current game money and complete aggregate outrank a later historical captu
   source('wrong_podium','game:round_up','2099-09-20T12:00:00Z');add('wrong_podium','2099-09-20T12:00:00Z',294000,30,1,1);
   horse=(await getUpcomingGameLeg(env,'round_up',1)).entries[0];
   assert.equal(horse.careerWinRate,5/30,'known two career wins disprove the newer one-win aggregate');
-  assert.equal(horse.yearStats.currentYear.wins,3,'known podium totals also protect annual figures');
+  assert.equal(horse.yearStats.currentYear.wins,2,'a disputed exact-current aggregate displays the independently known minimum');
+  assert.equal(horse.yearStats.currentYear.partial,true);
+  assert.equal(horse.annualSourceConflicts.currentYear.official.wins,1);
+  assert.equal(horse.annualSourceConflicts.currentYear.reason,'podium_below_known');
   assert.equal(horse.averageEarningsPerStartSek,9800);
 });
 
@@ -648,6 +651,26 @@ for (const gameType of ['V75','V86']) test(gameType+' card independently restore
   assert.equal(summarizeHorseCardReports(raw).passed,true);
   assert.doesNotMatch(JSON.stringify(raw),/Synthetic Horse|300000|2099-12-19/);
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM horse_stat_snapshots').get().n,0);
+  // Four distinct finalized wins contradict the current official prior-year
+  // aggregate's three wins. Preserve both source values, and independently
+  // prove the contradiction rather than treating an unexplained mismatch as OK.
+  const horseId=card.horseId;
+  const trackId=db.prepare("SELECT track_id FROM races WHERE id=?").get(payload.races[0].id).track_id;
+  for(let n=1;n<=4;n++){
+    const rid='synthetic-prior-'+n,eid='synthetic-prior-entry-'+n,rdate='2098-06-0'+n;
+    db.prepare("INSERT INTO races(id,track_id,race_date,race_number,scheduled_start_at) VALUES (?,?,?,?,?)").run(rid,trackId,rdate,1,rdate+'T12:00:00Z');
+    db.prepare("INSERT INTO race_entries(id,race_id,horse_id,scratched) VALUES (?,?,?,0)").run(eid,rid,horseId);
+    db.prepare("INSERT INTO race_results(race_entry_id,placing,result_status) VALUES (?,1,'final')").run(eid);
+  }
+  card=(await getUpcomingGameLeg(env,gameId,1)).entries[0];
+  assert.deepEqual(card.yearStats.prevYear,{year:2098,starts:4,wins:4,seconds:0,thirds:0,partial:true});
+  assert.equal(card.annualSourceConflicts.prevYear.official.wins,3);
+  assert.equal(card.annualSourceConflicts.prevYear.reason,'podium_below_known');
+  const conflictReport=await diagnoseHorseCards(env,diagnosticDate);
+  assert.equal(conflictReport[gameType].checks.previousYear.sourceConflicts,1);
+  assert.equal(conflictReport[gameType].checks.previousYear.mismatched,0);
+  assert.equal(conflictReport[gameType].annualConflictReasons.podium_below_known,1);
+  assert.equal(summarizeHorseCardReports(conflictReport).passed,true);
   await env.RAW_BUCKET.put(source.objectKey,'{"corrupt":true}');
   card=(await getUpcomingGameLeg(env,gameId,1)).entries[0];
   assert.equal(card.careerWinRate,null,'a mismatched raw hash must not supply statistics');

@@ -51,7 +51,7 @@ export async function readIndexedCurrentGameHorseFacts(env,round,leg,cutoff,entr
   return {money,ages,stats:(stats||[]).filter(row=>ids.has(row.horse_id))};
 }
 
-const blank=()=>Object.fromEntries(fields.map(key=>[key,{matched:0,mismatched:0,unknown:0}]));
+const blank=()=>Object.fromEntries(fields.map(key=>[key,{matched:0,mismatched:0,unknown:0,sourceConflicts:0}]));
 function compare(counter,expected,actual) {
   if (expected==null) counter.unknown++;
   else if (expected===actual) counter.matched++;
@@ -64,8 +64,47 @@ function annualExpected(row) {
   if (keys.reduce((sum,key)=>sum+(row[key]??0),0)>row.starts) return null;
   return row;
 }
-export function compareHorseCardSample(cards,raw,year) {
-  const checks=blank();
+
+// Independent D1 aggregation used only when the card exposes a source
+// contradiction. Distinct finalized race identities and podium minima are
+// recomputed rather than accepting a self-reported conflict as a pass.
+async function readAnnualLowerBounds(env,round,cutoff,year) {
+  const {results}=await env.DB.prepare(`
+    SELECT cur.horse_id,CAST(substr(hr.race_date,1,4) AS INTEGER) AS year,
+      COUNT(DISTINCT hr.id) AS starts,
+      COUNT(DISTINCT CASE WHEN rr.placing=1 THEN hr.id END) AS wins,
+      COUNT(DISTINCT CASE WHEN rr.placing=2 THEN hr.id END) AS seconds,
+      COUNT(DISTINCT CASE WHEN rr.placing=3 THEN hr.id END) AS thirds,
+      COUNT(DISTINCT CASE WHEN (typeof(rr.placing)='integer' AND rr.placing>=0) OR rr.disqualified=1 THEN hr.id END) AS classified
+    FROM race_entries cur INDEXED BY idx_entries_race
+    CROSS JOIN race_entries hre INDEXED BY idx_entries_horse_race ON hre.horse_id=cur.horse_id AND hre.id<>cur.id AND COALESCE(hre.scratched,0)=0
+    CROSS JOIN races hr ON hr.id=hre.race_id
+    CROSS JOIN race_results rr ON rr.race_entry_id=hre.id
+    LEFT JOIN source_records sr ON sr.id=rr.source_record_id
+    WHERE cur.race_id=? AND rr.result_status IN ('official','final')
+      AND hr.race_date>=? AND hr.race_date<?
+      AND ((hr.scheduled_start_at IS NOT NULL AND datetime(hr.scheduled_start_at)<datetime(?))
+        OR (hr.scheduled_start_at IS NULL AND hr.race_date<?))
+      AND (rr.source_record_id IS NULL OR julianday(sr.fetched_at)<=julianday(?))
+    GROUP BY cur.horse_id,substr(hr.race_date,1,4)
+  `).bind(round.race_id,(year-1)+'-01-01',(year+1)+'-01-01',cutoff,round.round_date,cutoff).all();
+  return new Map((results||[]).map(row=>[row.horse_id+'|'+row.year,row]));
+}
+function verifiedAnnualConflict(conflict,actual,expected,known) {
+  if (!conflict||!known||actual?.partial!==true) return null;
+  const keys=['starts','wins','seconds','thirds'];
+  if (!keys.every(key=>(conflict.official?.[key]??null)===(expected[key]??null)
+    &&conflict.knownMinimum?.[key]===known[key]&&actual[key]===known[key])) return null;
+  const placingKeys=keys.slice(1);
+  const reason=expected.starts<known.starts?'starts_below_known':
+    placingKeys.some(key=>expected[key]!=null&&expected[key]<known[key])?'podium_below_known':
+    known.classified-known.wins-known.seconds-known.thirds+
+      placingKeys.reduce((sum,key)=>sum+(expected[key]??known[key]),0)>expected.starts?'capacity_below_known':null;
+  return reason&&reason===conflict.reason?reason:null;
+}
+
+export function compareHorseCardSample(cards,raw,year,knownAnnual=new Map()) {
+  const checks=blank(),annualConflictReasons={starts_below_known:0,podium_below_known:0,capacity_below_known:0};
   const byMoney=new Map((raw?.money||[]).map(row=>[row.horse_id,row.money_sek]));
   const stats=new Map((raw?.stats||[]).map(row=>[row.horse_id+'|'+row.snapshot_scope,row]));
   let invariantFailures=0;
@@ -77,19 +116,24 @@ export function compareHorseCardSample(cards,raw,year) {
     compare(checks.winRate,starts>0&&wins!=null?wins/starts:null,card.careerWinRate);
     compare(checks.earningsPerStart,amount!=null&&starts>0?Math.floor(amount/starts):null,card.averageEarningsPerStartSek);
     compare(checks.age,raw?.ages.get(id)??null,card.age);
-    for (const [label,scope,actual] of [['currentYear',year,card.yearStats?.currentYear],['previousYear',year-1,card.yearStats?.prevYear]]) {
+    for (const [label,scope,actual,conflict] of [
+      ['currentYear',year,card.yearStats?.currentYear,card.annualSourceConflicts?.currentYear],
+      ['previousYear',year-1,card.yearStats?.prevYear,card.annualSourceConflicts?.prevYear]]) {
       const expected=annualExpected(stats.get(id+'|year:'+scope));
       if (!expected) {checks[label].unknown++;continue;}
       const matches=actual?.partial!==true&&actual?.starts===expected.starts&&
         ['wins','seconds','thirds'].every(key=>expected[key]==null||actual?.[key]===expected[key]);
-      compare(checks[label],true,matches);
+      if (matches&&!conflict) {checks[label].matched++;continue;}
+      const reason=verifiedAnnualConflict(conflict,actual,expected,knownAnnual.get(id+'|'+scope));
+      if (reason) {checks[label].sourceConflicts++;annualConflictReasons[reason]++;}
+      else checks[label].mismatched++;
     }
     if (card.careerWinRate!=null&&(card.careerWinRate<0||card.careerWinRate>1||!Number.isFinite(card.careerWinRate))) invariantFailures++;
     if (card.averageEarningsPerStartSek!=null&&(!Number.isSafeInteger(card.averageEarningsPerStartSek)||card.averageEarningsPerStartSek<0)) invariantFailures++;
     if (card.averageFirstPrizeSek!=null&&(!card.firstPrizeCoverage?.complete||!Number.isFinite(card.averageFirstPrizeSek)||card.averageFirstPrizeSek<0)) invariantFailures++;
     if ((card.recentStarts||[]).length>5) invariantFailures++;
   }
-  return {cards:cards.length,sourceAvailable:raw!=null,checks,invariantFailures};
+  return {cards:cards.length,sourceAvailable:raw!=null,checks,annualConflictReasons,invariantFailures};
 }
 export async function diagnoseHorseCards(env,now=new Date(),{readFacts=readCurrentGameHorseFacts}={}) {
   const date=swedenDateKey(now),reports={};
@@ -118,7 +162,10 @@ export async function diagnoseHorseCards(env,now=new Date(),{readFacts=readCurre
     const raw=await readFacts(env,{id:round.id,gameType:type,roundDate:round.round_date},
       {legNumber:1,raceId:round.race_id},cutoff,
       entries.map(card=>({race_entry_id:card.raceEntryId,horse_id:card.horseId})),[]);
-    reports[type]={sampleAvailable:true,...compareHorseCardSample(entries,raw,Number(round.round_date.slice(0,4)))};
+    const year=Number(round.round_date.slice(0,4));
+    const knownAnnual=entries.some(card=>card.annualSourceConflicts?.prevYear||card.annualSourceConflicts?.currentYear)
+      ?await readAnnualLowerBounds(env,round,cutoff,year):new Map();
+    reports[type]={sampleAvailable:true,...compareHorseCardSample(entries,raw,year,knownAnnual)};
     } catch {
       reports[type]={sampleAvailable:false,errorStage:phase};
     }

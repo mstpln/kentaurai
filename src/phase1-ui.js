@@ -343,7 +343,12 @@ function horseCard(e,round,leg,isDemo){
   const line3='<div class="p1-horse-info"><span class="p1-info-unit">Spår: '+lane+'</span><span class="p1-info-unit">Pengar: '+esc1(pengarVal)+sourceConflict+'</span><span class="p1-info-unit">Förstapris snitt: '+esc1(firstPrizeAvg)+'</span><span class="p1-info-unit">Intjänat snitt: '+esc1(earningsPerStart)+'</span>'+(hasHandicap?'<span class="p1-handicap-badge">+'+esc1(handicap)+' m tillägg</span>':'')+'</div>';
  const roundYear=Number(String(round?.roundDate||'').slice(0,4))||new Date().getFullYear();
  const fmtYr=(stat,yr)=>typeof yearStatText==='function'?yearStatText(stat,yr):(stat&&stat.starts!=null?yr+': '+(stat.partial?'minst ':'')+stat.starts+' ('+(stat.wins==null?'–':stat.wins)+'-'+(stat.seconds==null?'–':stat.seconds)+'-'+(stat.thirds==null?'–':stat.thirds)+')':yr+': –');
- const line4='<div class="p1-horse-info p1-horse-years"><span class="p1-info-unit">'+esc1(fmtYr(e.yearStats?.prevYear,roundYear-1))+'</span><span class="p1-info-unit">'+esc1(fmtYr(e.yearStats?.currentYear,roundYear))+'</span></div>';
+ const renderYear=(stat,year,conflict)=>{
+   const main=esc1(fmtYr(stat,year));
+   if(!conflict)return main;
+   return main+' <span class="p1-money-conflict" role="note" title="ATG:s årsstatistik och lagrade slutresultat motsäger varandra. Den lagrade historiken visas som ett minimum." aria-label="Motstridig årsstatistik"> ⚠ '+esc1('ATG '+fmtYr(conflict.official,year))+'</span>';
+ };
+ const line4='<div class="p1-horse-info p1-horse-years"><span class="p1-info-unit">'+renderYear(e.yearStats?.prevYear,roundYear-1,e.annualSourceConflicts?.prevYear)+'</span><span class="p1-info-unit">'+renderYear(e.yearStats?.currentYear,roundYear,e.annualSourceConflicts?.currentYear)+'</span></div>';
  const formMetric='<div class="p1-horse-metric"><small>Formpoäng</small><strong>'+esc1(score==null?'–':score)+'</strong><div class="p1-form p1-horse-metric-sub" data-p1-form-sequence="'+esc1(horseId)+'">'+formHtml(sequence)+'</div></div>';
  const stats='<div class="p1-horse-stats">'+formMetric+metric('Första 200',pace1(e.first200??e.fastestFirst200?.value))+metric('Sista 400',pace1(e.last400??e.fastestLast400?.value))+metric('Rekord',pace1(e.matchingRecord?.value??e.matchingRecord))+'</div>';
  return '<article class="p1-horse'+(scratched?' p1-horse-scratched':'')+(selected?' p1-horse-selected':'')+'"><div class="p1-horse-grid"><div class="p1-horse-top">'+label+topRight+'</div>'+line2+line3+line4+'<div class="p1-horse-separator" aria-hidden="true"></div>'+stats+'</div><div class="p1-expanded-host" data-p1-expanded="'+esc1(entryId)+'" '+(opened?'':'hidden')+'>'+(opened?'<div class="p1-loading-line"></div>':'')+'</div></article>';

@@ -6,6 +6,9 @@ on:
       - main
     paths:
       - 'scripts/diagnose-horse-cards.mjs'
+      - 'src/horse-card-verification.js'
+      - 'src/routes/upcoming-games.js'
+      - 'src/routes/upcoming-game-raw-facts.js'
   workflow_dispatch:
 
 permissions:
