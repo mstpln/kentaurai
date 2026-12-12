@@ -698,3 +698,11 @@ A single race must not directly change model weights. Candidate learnings are re
 6. No migration, backfill, model changes, scheduling changes or private racing facts in the repository. CI synthetic cases do not alone prove production parity.
 
 7. A current-game annual aggregate that is internally plausible but contradicts distinct stored finalized results is preserved as a separate official source value, alongside an explicitly partial stored minimum and a visible source-conflict warning. The release comparison independently recomputes the historical lower bound and verifies both displayed facts; a proved source disagreement is reported separately from an unexplained mismatch. Neither source is rewritten or treated as a reconciled total.
+
+## Comprehensive horse-card QA correction (2026-12-12)
+
+- A missing X-Labs extra-distance observation never becomes zero workload; available components retain the existing model weights and renormalization. Opposition earnings use verified SEK observations rather than raw amounts with unspecified units. Zero/invalid pace values cannot become records or speed evidence.
+- The upcoming-round form calculation uses at most five distinct finalized starts across calendar years, at the exact supported cutoff; an unprovenanced legacy start can occupy a history slot but cannot supply a numeric score. Ordinary calendar-filtered statistics retain their selected-year semantics. Driver/trainer form is cutoff-scoped on round cards.
+- Expanded history is the exact round-scoped five starts also displayed in the compact form row. Actual distance includes handicap, and rolling 12 months is anchored to the target round. Market snapshots require source availability before the round deadline; equipment uses the most recent eligible exact-game source, including explicit unknowns. No historical values are imputed.
+- The browser checks request identity before assigning a round or rendering an expanded card. The light theme uses readable text/marker colors and the compact form and conflict rows wrap instead of truncating.
+- All changes are read-model/UI corrections. No model weights, raw records, automatic schedules or database migrations change.

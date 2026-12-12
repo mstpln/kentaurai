@@ -241,7 +241,7 @@ async function loadHorseFormsBatch(env,entityIds,filters,config){
           )
       )
       SELECT re.race_id,re.id race_entry_id,re.horse_id,re.actual_start_distance_m,r.distance_m,
-        rr.placing,rr.disqualified,rr.km_time,x.last_400_time,x.extra_distance_m,
+        rr.race_entry_id verified_result_entry_id,rr.placing,rr.disqualified,rr.km_time,x.last_400_time,x.extra_distance_m,
         (
           SELECT hss.start_points FROM horse_stat_snapshots hss
           JOIN official_snapshot_source_sync os ON os.source_record_id=hss.source_record_id AND os.status='complete'
@@ -278,8 +278,14 @@ async function loadHorseFormsBatch(env,entityIds,filters,config){
     fieldRows.push(...(results||[]));
   }
 
-  const byRace=new Map();
-  for(const row of fieldRows){if(!byRace.has(row.race_id))byRace.set(row.race_id,[]);byRace.get(row.race_id).push(row);}
+  const uniqueFields=new Map();
+  for(const row of fieldRows){
+    if(!uniqueFields.has(row.race_id))uniqueFields.set(row.race_id,new Map());
+    const horses=uniqueFields.get(row.race_id),prior=horses.get(row.horse_id);
+    if(!prior||Boolean(row.verified_result_entry_id)>Boolean(prior.verified_result_entry_id)
+      ||(Boolean(row.verified_result_entry_id)===Boolean(prior.verified_result_entry_id)&&String(row.race_entry_id)>String(prior.race_entry_id))) horses.set(row.horse_id,row);
+  }
+  const byRace=new Map([...uniqueFields].map(([raceId,horses])=>[raceId,[...horses.values()]]));
   const targetsByHorse=new Map(horseIds.map((id)=>[id,[]]));
   for(const target of targets)targetsByHorse.get(String(target.horse_id))?.push(target);
 

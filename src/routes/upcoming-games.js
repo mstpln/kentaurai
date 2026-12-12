@@ -94,7 +94,7 @@ function rollingYearStart(dateText) {
 // All pre-race market values stop at the earliest known round deadline;
 // the historical V86 per-leg racing-history convention is otherwise retained.
 export function roundMarketCutoff(round, leg) {
-  const values=[round.betStopAt,round.scheduledStartAt,round.legs.find(item=>item.legNumber===1)?.scheduledStartAt,roundHistoryCutoff(round,leg)]
+  const values=[round.betStopAt,round.scheduledStartAt,round.legs.find(item=>item.legNumber===1)?.scheduledStartAt]
     .filter(value=>typeof value==='string'&&Number.isFinite(Date.parse(value)));
   return values.sort((a,b)=>Date.parse(a)-Date.parse(b))[0]||null;
 }
@@ -971,8 +971,8 @@ export async function getUpcomingEntryFacts(env, roundId, legNumber, raceEntryId
   if (!entry) return null;
 
   const formOptions=roundFormOptions(round,leg,options);
-  const targetStart=roundHistoryCutoff(round,leg);
-  const priorDate=round.roundDate;
+  const targetStart=formOptions.asOfInstant;
+  const priorDate=formOptions.asOfDate;
   const twelveMonthStart=rollingYearStart(round.roundDate);
   const method = canonicalStartMethod(leg.startMethod);
   const methodCondition = method === 'auto'

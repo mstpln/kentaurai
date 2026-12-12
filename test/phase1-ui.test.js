@@ -238,11 +238,11 @@ test('horse cards show first 200 and last 400 times without min/km suffix',()=>{
   const html=enhancePhase1Html('<html><head></head><body></body></html>', {asOfDate:'2028-01-02'});
   const helper=html.match(/const pace1=[^\n]+/);
   assert.ok(helper,'browser pace formatter exists');
-  const args=['1.07,6 min/km','1.13,6 min/km','1.07.2 min/km','07,6 min/km','1.15,0',null,'','–'];
+  const args=['1.07,6 min/km','1.13,6 min/km','1.07.2 min/km','07,6 min/km','1.15,0',null,'','–','0.00,0','1.60,0','invalid','2.01,2'];
   const context=vm.createContext({});
   vm.runInContext(helper[0]+';globalThis.formatPace=pace1;',context);
   assert.deepEqual(args.map(value=>context.formatPace(value)),[
-    '1.07,6','1.13,6','1.07,2','1.07,6','1.15,0','–','–','–'
+    '1.07,6','1.13,6','1.07,2','1.07,6','1.15,0','–','–','–','–','–','–','2.01,2'
   ]);
   assert.match(html,/metric\('Första 200',pace1\(/);
   assert.match(html,/metric\('Sista 400',pace1\(/);
@@ -447,4 +447,54 @@ test('upcoming horse cards group Streck and Seger in header, show Pengar, yearly
   assert.match(html, /Bygg .*?-system/);
   assert.match(html, /'save-round-draft'/);
   assert.match(html, /'clear-round-draft'/);
+});
+
+
+test('delayed round request cannot overwrite the selected round or render a stale error',async()=>{
+  const html=enhancePhase1Html('<html><head></head><body></body></html>',{asOfDate:'2099-12-12'});
+  const code=html.match(/async function openRound[\s\S]*?(?=function roundDraft\()/)?.[0];
+  const pending=new Map(),rendered=[];
+  const context={phase1Api:{upcomingRound:id=>new Promise((resolve,reject)=>pending.set(id,{resolve,reject}))},
+    renderRound:()=>rendered.push(context.readActive().id),
+    document:{getElementById:()=>{throw Error('stale request must not render an error')}},
+    demoEnabled:false,demoRounds:[],expandedHorses:new Set()};
+  vm.runInNewContext('let activeRound=null,activeLeg=1,roundToken=0;'+code+';globalThis.open=openRound;globalThis.readActive=()=>activeRound;',context);
+  const old=context.open('old'),next=context.open('new');
+  pending.get('new').resolve({id:'new',gameType:'V75',legs:[]});await next;
+  pending.get('old').resolve({id:'old',gameType:'V86',legs:[]});await old;
+  assert.equal(context.readActive().id,'new');assert.deepEqual(rendered,['new']);
+  const rejected=context.open('rejected'),last=context.open('last');
+  pending.get('last').resolve({id:'last',gameType:'V75',legs:[]});await last;
+  pending.get('rejected').reject(Error('synthetic'));await rejected;
+  assert.equal(context.readActive().id,'last');
+});
+
+test('explicit pending profile history never counts as a completed start',()=>{
+  const rows=[{race_date:'2099-12-11',race_status:'results',placing:1,result_status:'pending'},
+    {race_date:'2099-12-10',race_status:'results',placing:2,result_status:'official'}];
+  assert.deepEqual(completedPhase1Starts(rows,'2099-12-12'),[rows[1]]);
+});
+
+test('expanded horse cards use the round-scoped history and guard collapse/reopen races',async()=>{
+  const html=enhancePhase1Html('<html><head></head><body></body></html>',{asOfDate:'2099-12-12'});
+  const code=html.match(/async function toggleHorse[\s\S]*?(?=function demoHistory\()/)?.[0];
+  const pending=[],rendered=[],attributes={};
+  const button={setAttribute:(key,value)=>attributes[key]=value};
+  const host={isConnected:true,hidden:true,innerHTML:'',closest:()=>({querySelector:()=>button}),querySelector:()=>null};
+  const context={document:{querySelector:()=>host},CSS:{escape:x=>x},expandedHorses:new Set(),
+    activeRound:{id:'r'},activeLeg:1,roundToken:1,phase1Api:{
+      horseFacts:()=>new Promise(resolve=>pending.push(resolve)),
+      horseProfile:()=>{throw Error('global horse profile is not round-scoped')}
+    },
+    expandedHorseContent:(id,profile,facts)=>{rendered.push([profile.starts[0]?.raceEntryId,facts.id]);return 'rendered'},
+    bindNotePanel:()=>{}};
+  vm.runInNewContext(code+';globalThis.toggle=toggleHorse;',context);
+  const leg={entries:[{raceEntryId:'e',recentStarts:[{raceEntryId:'previous'}]}]};
+  const old=context.toggle('e','h',false,leg);
+  await context.toggle('e','h',false,leg);
+  const recent=context.toggle('e','h',false,leg);
+  pending[1]({id:'fresh'});await recent;
+  pending[0]({id:'stale'});await old;
+  assert.deepEqual(rendered,[['previous','fresh']]);
+  assert.equal(attributes['aria-expanded'],'true');
 });
