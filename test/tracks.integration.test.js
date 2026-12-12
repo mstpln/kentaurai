@@ -11,6 +11,7 @@ import {
   trackDistanceGroup
 } from '../src/routes/tracks.js';
 import { createTestEnv } from './helpers/d1.js';
+import { getTrackLaneStatsV064 } from '../src/routes/tracks-v064.js';
 
 function seedTrackData(db) {
   db.prepare(`INSERT INTO tracks (
@@ -230,4 +231,25 @@ test('track app routes require a private app session and return track data when 
   assert.equal(analysis.contract_version, 'kentaurai-track-analysis-v1');
   assert.equal(analysis.selection.start_method, 'all');
   assert.equal(analysis.selection.distance_group, 'all');
+});
+
+
+test('track statistics exclude unverified results while retaining factual start counts', async () => {
+  const {env,db}=createTestEnv();
+  seedTrackData(db);
+  db.prepare("UPDATE race_results SET result_status='provisional' WHERE race_entry_id='entry-1'").run();
+  const base=await getTrackLaneStats(env,'track-a',{year:'2026',startMethod:'auto',distanceGroup:'2140'});
+  const modern=await getTrackLaneStatsV064(env,'track-a',{year:'2026',startMethod:'all',distanceGroup:'2140'});
+  for(const stats of [base,modern]){
+    assert.equal(stats.totals.starts,4);
+    assert.equal(stats.totals.resultStarts,3);
+    const lane1=stats.rows.find(row=>row.lane===1);
+    assert.equal(lane1.starts,2);
+    assert.equal(lane1.resultStarts,1);
+    assert.equal(lane1.wins,1);
+    assert.equal(lane1.winRate,1);
+  }
+  const detail=await getTrackDetail(env,'track-a',{includeHomeTrainerCount:false});
+  assert.equal(detail.coverage.starts,8);
+  assert.equal(detail.coverage.resultStarts,7);
 });
