@@ -187,22 +187,13 @@ async function upsertHorse(env, horseValue, trainerId, ctx) {
   if (!ext) return null;
   let id = await resolveExternalMapping(env, 'horse_external_ids', 'horse_id', ext);
   if (!id) id = stableId('horse', EXTERNAL_SOURCE, ext);
-  // Horse-money is a cumulative career field. Read its prior accepted value
-  // once so source drops are recorded without destroying earlier facts.
-  const priorHorse = await env.DB.prepare('SELECT canonical_name,career_earnings_sek FROM horses WHERE id=? LIMIT 1')
-    .bind(id).first();
-  const priorName = maybeText(priorHorse?.canonical_name);
+  const priorName = await existingName(env, 'horses', id);
   const nameConflict = priorName != null && priorName !== name;
   const homeTrackId = horse.homeTrack ? await upsertTrack(env, horse.homeTrack, ctx) : null;
   const pedigree = horse.pedigree && typeof horse.pedigree === 'object' ? horse.pedigree : {};
   const owner = maybeText(horse.owner?.name);
   const breeder = maybeText(horse.breeder?.name);
   const careerEarningsSek = finiteNumber(horse.money);
-  const priorCareerEarningsSek = finiteNumber(priorHorse?.career_earnings_sek);
-  // A lower current observation cannot silently erase previously accepted
-  // cumulative career earnings. Store the conflicting observation separately.
-  const careerEarningsDrop = careerEarningsSek != null && priorCareerEarningsSek != null
-    && careerEarningsSek < priorCareerEarningsSek;
 
   await env.DB.prepare(`
     INSERT INTO horses
@@ -236,7 +227,6 @@ async function upsertHorse(env, horseValue, trainerId, ctx) {
     externalId: ext, name, priorCanonicalName: priorName, nameConflict,
     ageYears: finiteNumber(horse.age), sex: maybeText(horse.sex), nationality: maybeText(horse.nationality),
     color: maybeText(horse.color), careerEarningsSek,
-    careerEarningsDrop, priorCareerEarningsSek:careerEarningsDrop ? priorCareerEarningsSek : null,
     homeTrackExternalId: horse.homeTrack?.id == null ? null : String(horse.homeTrack.id),
     homeTrackName: maybeText(horse.homeTrack?.name), owner, breeder,
     sireName: maybeText(pedigree.father?.name), damName: maybeText(pedigree.mother?.name),
