@@ -38,7 +38,7 @@ test('each track panel has bounded reads, recovery and protection from stale res
   assert.match(source, /trackLoadingError\('Spårstatistiken kunde inte hämtas/);
   assert.match(source, /trackLoadingError\('Hemmatränarna kunde inte hämtas/);
   assert.match(source, /id="retryTrackPanel"/);
-  assert.equal((source.match(/await trackApiWithTimeout\('/g) || []).length, 5);
+  assert.equal((source.match(/await trackApiWithTimeout\('/g) || []).length, 6);
 });
 
 test('unverified track measurements and missing results remain unknown and are explained', () => {
