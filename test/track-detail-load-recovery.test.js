@@ -45,7 +45,7 @@ test('unverified track measurements and missing results remain unknown and are e
   assert.match(source, /Banans grundmått saknas i det verifierade underlaget/);
   assert.match(source, /Antalet lagrade lopp innebär inte att banans fysiska mått är kända/);
   assert.match(source, /validRows=data\.rows\.filter\(r=>Number\(r\.resultStarts\|\|0\)>0\)/);
-  assert.match(source, /inga verifierade resultat för den valda kombinationen/);
+  assert.match(source, /inga officiella resultat för den valda kombinationen/);
   assert.match(source, /Ingen användbar 200 m-position/);
   assert.match(source, /Inga klassificerade löpningsscenarier/);
 });
