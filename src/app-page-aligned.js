@@ -198,7 +198,7 @@ function trackCoverage(detail){
 function safeTrackWebsite(value){if(!value)return null;try{const url=new URL(String(value));return url.protocol==='https:'?url.toString():null}catch{return null}}
 ${formatTrackAddress.toString()}
 function trackContact(detail){const address=formatTrackAddress(detail),website=safeTrackWebsite(detail.websiteUrl);if(!address&&!website)return '';const addressHtml=address?'<div class="data-item"><div class="data-label">Adress</div><div class="data-value">'+esc(address)+'</div></div>':'';const websiteHtml=website?'<div class="data-item"><div class="data-label">Hemsida</div><div class="data-value"><a class="track-contact-link" href="'+esc(website)+'" target="_blank" rel="noopener noreferrer">Öppna hemsida ↗</a></div></div>':'';return '<section class="data-section track-contact-section"><div class="data-section-head"><h2>Kontakt & plats</h2></div><div class="data-grid">'+addressHtml+websiteHtml+'</div></section>'}
-function trackOverview(detail){const p=detail.profile||{};const measured=trackPhysicalProfile(detail);const explanation=!measured?'<div class="track-analysis-empty-state">Banans grundmått saknas i det verifierade underlaget. Antalet lagrade lopp innebär inte att banans fysiska mått är kända.</div>':'';return '<div class="data-groups">'+(measured||explanation)+trackEvidence(detail)+trackCoverage(detail)+trackContact(detail)+(p.startNotes?'<section class="data-section"><div class="data-section-head"><h2>Startnoteringar</h2></div><div class="card-pad track-description">'+esc(p.startNotes)+'</div></section>':'')+'</div>'}
+function trackOverview(detail){const p=detail.profile||{},measured=trackPhysicalProfile(detail),pending=detail.profileFactsReady===false;const explanation=!measured&&!pending?'<div class="track-analysis-empty-state">Banans grundmått saknas i det verifierade underlaget. Antalet lagrade lopp innebär inte att banans fysiska mått är kända.</div>':'';const factsState=pending?(detail.profileFactsError?'<div class="track-analysis-empty-state" role="alert">Detaljerade banmått kunde inte hämtas. Grundprofilen är fortfarande tillgänglig.</div><button type="button" class="segment-btn" id="retryTrackProfileFacts">Försök läsa banmått igen</button>':'<div class="card stat-filter-loading" role="status">Läser detaljerade banmått separat…</div>'):'';return '<div class="data-groups">'+(measured||explanation)+factsState+trackEvidence(detail)+trackCoverage(detail)+trackContact(detail)+(p.startNotes?'<section class="data-section"><div class="data-section-head"><h2>Startnoteringar</h2></div><div class="card-pad track-description">'+esc(p.startNotes)+'</div></section>':'')+'</div>'}
 
 function trackAnalysisFiltersFor(detail){const key=trackFilterKey(detail.id);if(!state.trackAnalysisFilters[key])state.trackAnalysisFilters[key]={startMethod:'all',distanceGroup:'all'};return state.trackAnalysisFilters[key]}
 function trackAnalysisDistanceOptions(detail){const standard=['1640','2140','2640','3140'];return [['all','Alla'],...standard.map(x=>[x,x+' m'])]}
@@ -305,11 +305,32 @@ function renderTrackOverview(detail){
   replaceTrackTabBody(trackOverview(detail));
   const retry=document.getElementById('retryTrackCoverage');
   if(retry)retry.onclick=()=>loadTrackCoverage(detail);
+  const retryFacts=document.getElementById('retryTrackProfileFacts');
+  if(retryFacts)retryFacts.onclick=()=>loadTrackProfileFacts(detail);
+}
+async function loadTrackProfileFacts(detail){
+  if(detail.profileFactsReady!==false||detail.profileFactsLoading)return;
+  detail.profileFactsLoading=true;detail.profileFactsError=false;
+  const id=detail.id;
+  if(state.trackDetail===id&&state.trackTab==='overview')renderTrackOverview(detail);
+  try{
+    const data=await trackApiWithTimeout('/tracks/'+encodeURIComponent(id)+'/profile-facts');
+    if(!data||!data.profile||typeof data.profile!=='object')throw new Error('invalid_track_facts');
+    detail.profile=data.profile;
+    if(data.description)detail.description=data.description;
+    detail.profileFactsReady=true;
+    detail.profileFactsError=false;
+  }catch(error){detail.profileFactsError=true}
+  finally{
+    detail.profileFactsLoading=false;
+    if(state.trackDetail===id&&state.trackTab==='overview')renderTrackOverview(detail);
+  }
 }
 async function loadTrackCoverage(detail){
   if(detail.coverageReady!==false || detail.coverageLoading)return;
   detail.coverageLoading=true;detail.coverageError=false;
   const id=detail.id;
+  if(state.trackDetail===id&&state.trackTab==='overview')renderTrackOverview(detail);
   try{
     const data=await trackApiWithTimeout('/tracks/'+encodeURIComponent(id)+'/coverage');
     if(!data||!data.coverage||!Array.isArray(data.distanceGroups))throw new Error('invalid_track_coverage');
@@ -339,7 +360,7 @@ async function renderTrackDetail(id,cached=null){
       return;
     }
   }
-  if(state.trackDetail!==id)return;const meta=[detail.city,trackCountry(detail.countryCode)].filter(Boolean).join(' · ');app.innerHTML='<button class="back" id="backTracks">'+TRACK_BACK_ICON+'<span>Banor</span></button><div class="detail-head"><div class="track-detail-icon">'+TRACK_ICON+'</div><div><div class="eyebrow">Bana</div><div class="detail-name">'+esc(detail.name)+'</div><div class="detail-meta">'+esc(meta)+'</div></div></div><div class="tabs">'+[['overview','Banprofil'],['analysis','Bananalys'],['lanes','Spårstatistik'],['home','Hemmatränare']].map(([key,label])=>'<button class="tab '+(state.trackTab===key?'active':'')+'" data-track-tab="'+key+'">'+label+'</button>').join('')+'</div><div id="trackTabBody"></div>';document.getElementById('backTracks').onclick=()=>{state.trackDetail=null;renderTracks()};bindTrackTabs(detail);patchTrackHistory(id,state.trackTab);if(state.trackTab==='overview')renderTrackOverview(detail);else if(state.trackTab==='analysis')await trackAnalysisView(detail);else if(state.trackTab==='lanes')await trackLaneView(detail);else await trackHomeView(detail);if(detail.coverageReady===false)void loadTrackCoverage(detail)}
+  if(state.trackDetail!==id)return;const meta=[detail.city,trackCountry(detail.countryCode)].filter(Boolean).join(' · ');app.innerHTML='<button class="back" id="backTracks">'+TRACK_BACK_ICON+'<span>Banor</span></button><div class="detail-head"><div class="track-detail-icon">'+TRACK_ICON+'</div><div><div class="eyebrow">Bana</div><div class="detail-name">'+esc(detail.name)+'</div><div class="detail-meta">'+esc(meta)+'</div></div></div><div class="tabs">'+[['overview','Banprofil'],['analysis','Bananalys'],['lanes','Spårstatistik'],['home','Hemmatränare']].map(([key,label])=>'<button class="tab '+(state.trackTab===key?'active':'')+'" data-track-tab="'+key+'">'+label+'</button>').join('')+'</div><div id="trackTabBody"></div>';document.getElementById('backTracks').onclick=()=>{state.trackDetail=null;renderTracks()};bindTrackTabs(detail);patchTrackHistory(id,state.trackTab);if(state.trackTab==='overview')renderTrackOverview(detail);else if(state.trackTab==='analysis')await trackAnalysisView(detail);else if(state.trackTab==='lanes')await trackLaneView(detail);else await trackHomeView(detail);if(detail.profileFactsReady===false)void loadTrackProfileFacts(detail);if(detail.coverageReady===false)void loadTrackCoverage(detail)}
 const priorAlignedRenderStart=renderStart;renderStart=async function(){const view=history.state?.view;if(view?.page==='tracks'){state.trackTab=view.trackTab||'overview';if(view.trackDetail)return renderTrackDetail(view.trackDetail);return renderTracks()}return priorAlignedRenderStart()};
 document.querySelectorAll('.nav-item:not([data-page="tracks"])').forEach(button=>{button.addEventListener('click',()=>{state.trackDetail=null})});
 })();
