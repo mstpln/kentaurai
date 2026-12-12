@@ -290,6 +290,35 @@ test('a later invalid aggregate does not suppress an older completed and consist
   assert.deepEqual(horse.yearStats.currentYear,{year:2099,starts:8,wins:2,seconds:null,thirds:null});
   assert.equal(horse.averageEarningsPerStartSek,Math.floor(328900/30));
 });
+test('unchanged official stat snapshots remain available through completed source reobservations', async () => {
+  const {env,db}=createTestEnv();
+  seedUpcoming(db);
+  db.prepare("INSERT INTO normalized_observations (id,entity_type,entity_id,source_record_id,observed_at,fields_json,quality_status) VALUES ('money_first','horse','horse_1','src_current','2099-09-19T09:05:00Z','{\"careerEarningsSek\":328900}','normalized_verified_subset')").run();
+  db.prepare("INSERT INTO horse_stat_snapshots (id,horse_id,observed_at,snapshot_scope,starts,wins,source_record_id) VALUES ('life_original','horse_1','2099-09-19T09:05:00Z','life',30,4,'src_current')").run();
+  let horse=(await getUpcomingGameLeg(env,'round_up',1)).entries[0];
+  assert.equal(horse.averageEarningsPerStartSek,Math.floor(328900/30));
+
+  db.prepare("INSERT INTO source_records (id,source_type,external_id,fetched_at,quality_status) VALUES ('src_reobserved','official_provider','synthetic-reobserved','2099-09-20T01:00:00Z','normalized_verified_subset')").run();
+  db.prepare("INSERT INTO official_snapshot_source_sync (source_record_id,status) VALUES ('src_reobserved','complete')").run();
+  db.prepare("INSERT INTO official_snapshot_observations (source_record_id,snapshot_family,entity_key,scope_key,observed_at,snapshot_id,factual_changed) VALUES ('src_reobserved','horse_stat','horse_1','life','2099-09-20T01:00:00Z','life_original',0)").run();
+  db.prepare("INSERT INTO normalized_observations (id,entity_type,entity_id,source_record_id,observed_at,fields_json,quality_status) VALUES ('money_second','horse','horse_1','src_reobserved','2099-09-20T01:00:00Z','{\"careerEarningsSek\":329200}','normalized_verified_subset')").run();
+  horse=(await getUpcomingGameLeg(env,'round_up',1)).entries[0];
+  assert.equal(horse.careerEarningsSek,329200);
+  assert.equal(horse.careerWinRate,4/30);
+  assert.equal(horse.averageEarningsPerStartSek,Math.floor(329200/30),
+    'a completed second source that reuses the unchanged 30-start snapshot still provides a valid same-source denominator');
+
+  db.prepare("UPDATE official_snapshot_source_sync SET status='failed' WHERE source_record_id='src_reobserved'").run();
+  horse=(await getUpcomingGameLeg(env,'round_up',1)).entries[0];
+  assert.equal(horse.averageEarningsPerStartSek,null,
+    'a failed reobservation cannot be paired with the newer cumulative money');
+  db.prepare("UPDATE official_snapshot_source_sync SET status='complete' WHERE source_record_id='src_reobserved'").run();
+  db.prepare("UPDATE source_records SET fetched_at='2099-09-21T01:00:00Z' WHERE id='src_reobserved'").run();
+  horse=(await getUpcomingGameLeg(env,'round_up',1)).entries[0];
+  assert.equal(horse.careerEarningsSek,328900);
+  assert.equal(horse.averageEarningsPerStartSek,Math.floor(328900/30),
+    'post-cutoff snapshot reobservation and associated money cannot leak into this pre-race context');
+});
 test('first-prize career mean is only available when every career start has a verified race first prize', async () => {
   const { env, db } = createTestEnv();
   seedUpcoming(db);
