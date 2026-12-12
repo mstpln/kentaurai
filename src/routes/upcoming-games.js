@@ -6,6 +6,7 @@ import { raceScopeCondition } from '../race-scope.js';
 import { getCalendarYearDetailForm, getCalendarYearHorseFormsBatch } from '../entity-detail-calendar-statistics.js';
 import { officialSourceEventDateSql } from '../import/official-horse-money.js';
 import { readCurrentGameHorseFacts } from './upcoming-game-raw-facts.js';
+import { normalizeOfficialStockholmTime } from '../official-time.js';
 
 
 function clampLimit(value, fallback = 30, max = 100) {
@@ -67,7 +68,7 @@ function cutoffDateTime(roundDate, scheduledStartAt) {
   return `${roundDate}T23:59:59Z`;
 }
 
-function roundHistoryCutoff(round, leg) {
+export function roundHistoryCutoff(round, leg) {
   if (round.gameType === 'V75') return requireV75RoundCutoff({
     bet_stop_at:round.betStopAt,
     scheduled_start_at:round.scheduledStartAt,
@@ -78,15 +79,35 @@ function roundHistoryCutoff(round, leg) {
 
 function priorRaceCondition(alias = 'hr') {
   return `(
-    (${alias}.scheduled_start_at IS NOT NULL AND datetime(${alias}.scheduled_start_at) < datetime(?))
+    (${alias}.scheduled_start_at IS NOT NULL AND julianday(${alias}.scheduled_start_at) < julianday(?))
     OR (${alias}.scheduled_start_at IS NULL AND ${alias}.race_date < ?)
   )`;
 }
 
 function rollingYearStart(dateText) {
   const [year, month, day] = String(dateText).slice(0, 10).split('-').map(Number);
-  const candidate = new Date(Date.UTC(year - 1, month - 1, day));
+  const lastDay = new Date(Date.UTC(year - 1, month, 0)).getUTCDate();
+  const candidate = new Date(Date.UTC(year - 1, month - 1, Math.min(day,lastDay)));
   return candidate.toISOString().slice(0, 10);
+}
+
+// All pre-race market values stop at the earliest known round deadline;
+// the historical V86 per-leg racing-history convention is otherwise retained.
+export function roundMarketCutoff(round, leg) {
+  const values=[round.betStopAt,round.scheduledStartAt,round.legs.find(item=>item.legNumber===1)?.scheduledStartAt]
+    .filter(value=>typeof value==='string'&&Number.isFinite(Date.parse(value)));
+  return values.sort((a,b)=>Date.parse(a)-Date.parse(b))[0]||null;
+}
+export function roundFormOptions(round,leg,options={}) {
+  const requestedDate=String(options.asOfDate||swedenDateKey());
+  const requestedInstant=options.asOfInstant!=null?Date.parse(options.asOfInstant)
+    :options.asOfDate?Date.parse(normalizeOfficialStockholmTime(requestedDate+'T23:59:59.999')||'')
+    :Date.now();
+  const cutoff=Date.parse(roundHistoryCutoff(round,leg));
+  const asOfInstant=new Date(Math.min(requestedInstant,cutoff)).toISOString();
+  const asOfDate=swedenDateKey(new Date(asOfInstant));
+  return {asOfDate,asOfInstant,year:Number(asOfDate.slice(0,4)),
+    raceScope:'all',startMethod:'all',distanceGroup:'all',formAcrossYears:true,formTargetDate:round.roundDate};
 }
 
 function rate(starts, wins) {
@@ -331,6 +352,7 @@ export async function getUpcomingGameLeg(env, roundId, legNumber) {
   if (!leg) return null;
   const targetStart = roundHistoryCutoff(round, leg);
   const gameSourceId = 'game:' + round.id;
+  const marketCutoff=roundMarketCutoff(round,leg);
   // Historical race replays can be fetched after a more relevant startlist.
   // Keep the factual event date separate from its actual capture timestamp.
   const sourceDate = (alias, observation) =>
@@ -376,8 +398,14 @@ export async function getUpcomingGameLeg(env, roundId, legNumber) {
       (
         SELECT bs.bet_percent
         FROM betting_snapshots bs
+        JOIN source_records market_source ON market_source.id=bs.source_record_id
         WHERE bs.game_round_id=? AND bs.leg_number=? AND bs.race_entry_id=re.id
-        ORDER BY datetime(bs.captured_at) DESC,bs.id DESC LIMIT 1
+          AND bs.bet_percent BETWEEN 0 AND 100
+          AND julianday(bs.captured_at)<=julianday(?)
+          AND julianday(market_source.fetched_at)<=julianday(?)
+          AND market_source.source_type='official_provider'
+          AND market_source.quality_status='normalized_verified_subset'
+        ORDER BY julianday(bs.captured_at) DESC,bs.id DESC LIMIT 1
       ) bet_percent
     FROM race_entries re INDEXED BY idx_entries_race
     CROSS JOIN horses h ON h.id=re.horse_id
@@ -387,25 +415,38 @@ export async function getUpcomingGameLeg(env, roundId, legNumber) {
     ORDER BY re.start_number ASC,re.id ASC
   `).bind(round.roundDate.slice(0,4), targetStart, targetStart, gameSourceId,
     round.roundDate.slice(0,4), targetStart, targetStart, gameSourceId,
-    round.id, leg.legNumber, leg.raceId).all();
+    round.id, leg.legNumber, marketCutoff,marketCutoff,leg.raceId).all();
 
   // One batched equipment read for the leg, never one query per horse. Only verified
   // equipment observations can appear on the card; absent data stays unknown.
   const { results:equipmentRows } = await env.DB.prepare(`
+    WITH latest_game AS MATERIALIZED (
+      SELECT id FROM source_records
+      WHERE source_type='official_provider' AND external_id=?
+        AND quality_status='normalized_verified_subset' AND julianday(fetched_at)<=julianday(?)
+      ORDER BY julianday(fetched_at) DESC,id DESC LIMIT 1
+    )
     SELECT eq.race_entry_id,eq.shoes_front,eq.shoes_rear,eq.barefoot_front,eq.barefoot_rear,
       eq.sulky_type,eq.change_from_previous_json,eq.verification_status
     FROM race_entries current_entry INDEXED BY idx_entries_race
     CROSS JOIN equipment eq INDEXED BY idx_equipment_entry ON current_entry.id=eq.race_entry_id
-    LEFT JOIN source_records eq_source ON eq_source.id=eq.source_record_id
-    WHERE current_entry.race_id=? AND LOWER(COALESCE(eq.verification_status,'unknown'))<>'unknown'
-    ORDER BY eq.race_entry_id,datetime(eq_source.fetched_at) DESC,eq.id DESC
-  `).bind(leg.raceId).all();
+    CROSS JOIN source_records eq_source ON eq_source.id=eq.source_record_id
+    WHERE current_entry.race_id=?
+      AND julianday(eq_source.fetched_at)<=julianday(?)
+      AND (NOT EXISTS(SELECT 1 FROM latest_game) OR eq.source_record_id=(SELECT id FROM latest_game))
+    ORDER BY eq.race_entry_id,julianday(eq_source.fetched_at) DESC,eq.id DESC
+  `).bind(gameSourceId,targetStart,leg.raceId,targetStart).all();
   const equipmentByEntry = new Map();
   for (const item of equipmentRows || []) {
     if (equipmentByEntry.has(item.race_entry_id)) continue;
     const known = [item.shoes_front,item.shoes_rear,item.barefoot_front,item.barefoot_rear,item.sulky_type]
       .some((value) => value != null && value !== '');
-    if (!known) continue;
+    // A newer incomplete or unreported observation invalidates stale
+    // display values. Record the null so an older row cannot replace it.
+    if (!known || !['reported','verified'].includes(String(item.verification_status||'').toLowerCase())) {
+      equipmentByEntry.set(item.race_entry_id,null);
+      continue;
+    }
     let change = null;
     try { const parsed = JSON.parse(item.change_from_previous_json || 'null');
       if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) change = parsed;
@@ -530,17 +571,21 @@ export async function getUpcomingGameLeg(env, roundId, legNumber) {
         AND ${sourceDate('sr','hrs.effective_observed_at')}<=date(?)
     `).bind(leg.raceId,targetStart,targetStart,round.roundDate).all(),
     env.DB.prepare(`
-      SELECT cur.id current_entry_id,cur.horse_id,hr.id prior_race_id,hr.race_date,hr.race_number,hr.distance_m,hr.start_method,
+      SELECT cur.id current_entry_id,cur.horse_id,hr.id prior_race_id,hre.id prior_entry_id,
+        hr.race_date,hr.race_number,hr.distance_m,hr.start_method,hr.scheduled_start_at,
+        ht.canonical_name track_name,hd.canonical_name driver_name,hre.actual_lane,
         hr.first_prize_sek,hre.handicap_m,hre.actual_start_distance_m,rr.placing,rr.placing_text,rr.prize_sek,rr.km_time,rr.disqualified,rr.gallop,rr.result_status
       FROM race_entries cur INDEXED BY idx_entries_race
       CROSS JOIN race_entries hre INDEXED BY idx_entries_horse_race ON hre.horse_id=cur.horse_id AND hre.id<>cur.id AND COALESCE(hre.scratched,0)=0
       CROSS JOIN races hr ON hr.id=hre.race_id
       CROSS JOIN race_results rr ON rr.race_entry_id=hre.id
       LEFT JOIN source_records result_source ON result_source.id=rr.source_record_id
-      WHERE cur.race_id=?
+      LEFT JOIN tracks ht ON ht.id=hr.track_id
+      LEFT JOIN drivers hd ON hd.id=hre.driver_id
+      WHERE cur.race_id=? AND rr.result_status IN ('official','final')
         AND ${priorRaceCondition('hr')}
         AND (rr.source_record_id IS NULL OR julianday(result_source.fetched_at)<=julianday(?))
-      ORDER BY cur.id,hr.race_date DESC,hr.race_number DESC,hre.id DESC
+      ORDER BY cur.id,hr.race_date DESC,julianday(hr.scheduled_start_at) DESC,hr.race_number DESC,hre.id DESC
     `).bind(leg.raceId, targetStart, round.roundDate, targetStart).all(),
     // Resolve immutable horse.money observations by the relevant sporting
     // event, then capture time. Never use a global historical maximum or
@@ -720,7 +765,7 @@ export async function getUpcomingGameLeg(env, roundId, legNumber) {
           const itemMethod = canonicalStartMethod(item.start_method);
           const effectiveDist = item.actual_start_distance_m??
             (item.distance_m==null?null:Number(item.distance_m)+Number(item.handicap_m||0));
-          if (itemMethod === leg.startMethod && distanceGroupForMeters(effectiveDist).key === legDistanceGroup.key && legDistanceGroup.key !== 'unknown') {
+          if (leg.startMethod!=='unknown' && itemMethod === leg.startMethod && distanceGroupForMeters(effectiveDist).key === legDistanceGroup.key && legDistanceGroup.key !== 'unknown') {
             const sec = parsePaceSeconds(item.km_time);
             if (sec != null && (!bestRecord || sec < bestRecord.seconds)) {
               bestRecord = { seconds:sec, value:item.km_time };
@@ -730,7 +775,7 @@ export async function getUpcomingGameLeg(env, roundId, legNumber) {
       }
 
       for (const rec of recordsByHorse.get(row.horse_id) || []) {
-        if (canonicalStartMethod(rec.start_method) !== leg.startMethod) continue;
+        if (leg.startMethod==='unknown'||canonicalStartMethod(rec.start_method) !== leg.startMethod) continue;
         if (!recordSnapshotMatchesDistanceGroup(rec.distance_group, legDistanceGroup.key)) continue;
         const formatted = formatRecordSnapshotTime(rec.time_minutes, rec.time_seconds, rec.time_tenths);
         const sec = formatted ? parsePaceSeconds(formatted) : null;
@@ -817,11 +862,20 @@ export async function getUpcomingGameLeg(env, roundId, legNumber) {
         lane:row.actual_lane == null ? null : Number(row.actual_lane),
         startTier:row.start_tier == null ? null : Number(row.start_tier),
         handicapM:row.handicap_m == null ? 0 : Number(row.handicap_m),
+        actualStartDistanceM:row.actual_start_distance_m == null ? null : Number(row.actual_start_distance_m),
         scratched:Number(row.scratched) === 1,
         betPercent:numeric(row.bet_percent),
-        recentStarts:prior.filter(isFinal).slice(0,5).map(item=>({
-          placing:item.placing,placing_text:item.placing_text,gallop:item.gallop,disqualified:item.disqualified
-        })),
+        recentStarts:prior.filter(isFinal).slice(0,5).map(item=>{
+          const x=rows.find(value=>value.prior_entry_id===item.prior_entry_id);
+          return {raceEntryId:item.prior_entry_id,race_date:item.race_date,race_number:item.race_number,
+            track_name:item.track_name,driver_name:item.driver_name,start_method:item.start_method,
+            distance_m:item.actual_start_distance_m??(item.distance_m==null?null:Number(item.distance_m)+Number(item.handicap_m||0)),
+            actual_lane:item.actual_lane,placing:item.placing,placing_text:item.placing_text,
+            gallop:item.gallop,disqualified:item.disqualified,result_status:item.result_status,
+            km_time:parsePaceSeconds(item.km_time)!=null?item.km_time:null,
+            xlabs:x?{first200Time:parsePaceSeconds(x.first_200_time)!=null?x.first_200_time:null,
+              last400Time:parsePaceSeconds(x.last_400_time)!=null?x.last_400_time:null}:null};
+        }),
         careerWinRate,
         careerEarningsSek,
         careerMoneySourceConflict,
@@ -841,7 +895,7 @@ export async function getUpcomingGameLeg(env, roundId, legNumber) {
           distanceGroup:legDistanceGroup.key,
           startMethod:leg.startMethod
         },
-        fastestFirst200:formatBest(rows, 'first_200_time', (item) => canonicalStartMethod(item.start_method) === leg.startMethod),
+        fastestFirst200:formatBest(rows, 'first_200_time', (item) => leg.startMethod!=='unknown'&&canonicalStartMethod(item.start_method) === leg.startMethod),
         fastestLast400:formatBest(rows, 'last_400_time')
       };
     })
@@ -859,18 +913,7 @@ export async function getUpcomingLegHorseForms(env, roundId, legNumber, options 
     WHERE race_id=? AND COALESCE(scratched,0)=0
     ORDER BY start_number ASC,id ASC
   `).bind(leg.raceId).all();
-  const requestedDate=String(options.asOfDate||swedenDateKey());
-  const asOfDate=requestedDate<round.roundDate?requestedDate:round.roundDate;
-  const requestedInstant=options.asOfDate?Date.parse(requestedDate+'T23:59:59.999Z'):Date.now();
-  const targetInstant=Date.parse(roundHistoryCutoff(round,leg));
-  const asOfInstant=new Date(Math.min(requestedInstant,targetInstant)).toISOString();
-  const formOptions = {
-    asOfDate,asOfInstant,
-    year:Number(asOfDate.slice(0, 4)),
-    raceScope:'all',
-    startMethod:'all',
-    distanceGroup:'all'
-  };
+  const formOptions=roundFormOptions(round,leg,options);
   // The existing calendar-year calculator already has a verified bulk path.
   // Use it for all starters in this leg instead of N per-horse form queries.
   // Scoring weights remain unchanged; only finalized as-of results enter.
@@ -882,7 +925,8 @@ export async function getUpcomingLegHorseForms(env, roundId, legNumber, options 
       raceEntryId:entry.race_entry_id,
       horseId:entry.horse_id,
       score:form?.score ?? null,
-      usedStarts:form?.usedStarts ?? 0
+      usedStarts:form?.usedStarts ?? 0,
+      ...(options.includeEvidence?{evidence:form?.starts||[]}: {})
     };
   });
   return { roundId:round.id, legNumber:leg.legNumber, forms };
@@ -892,18 +936,19 @@ function laneSql(context) {
   if (context.key === 'auto_front') return "(LOWER(COALESCE(hr.start_method,'')) IN ('auto','autostart') AND hre.actual_lane BETWEEN 1 AND 8)";
   if (context.key === 'auto_back') return "(LOWER(COALESCE(hr.start_method,'')) IN ('auto','autostart') AND hre.actual_lane BETWEEN 9 AND 12)";
   if (context.key === 'volt_advantage') return "(LOWER(COALESCE(hr.start_method,'')) IN ('volt','volte','voltstart') AND hre.actual_lane IN (1,6,7))";
-  if (context.key === 'volt_other') return "(LOWER(COALESCE(hr.start_method,'')) IN ('volt','volte','voltstart') AND hre.actual_lane IS NOT NULL AND hre.actual_lane NOT IN (1,6,7))";
+  if (context.key === 'volt_other') return "(LOWER(COALESCE(hr.start_method,'')) IN ('volt','volte','voltstart') AND hre.actual_lane > 0 AND hre.actual_lane NOT IN (1,6,7))";
   return '0=1';
 }
 
 function distanceSql(group) {
-  if (group.min != null && group.max != null) return `hr.distance_m BETWEEN ${Number(group.min)} AND ${Number(group.max)}`;
+  const distance='COALESCE(hre.actual_start_distance_m,hr.distance_m+COALESCE(hre.handicap_m,0))';
+  if (group.min != null && group.max != null) return `${distance} BETWEEN ${Number(group.min)} AND ${Number(group.max)}`;
   if (group.key === 'other-long') {
-    return `hr.distance_m > 2640
-      AND NOT (hr.distance_m BETWEEN 2540 AND 2740)
-      AND NOT (hr.distance_m BETWEEN 3040 AND 3240)
-      AND NOT (hr.distance_m BETWEEN 3540 AND 3740)
-      AND NOT (hr.distance_m BETWEEN 4040 AND 4240)`;
+    return `${distance} > 2640
+      AND NOT (${distance} BETWEEN 2540 AND 2740)
+      AND NOT (${distance} BETWEEN 3040 AND 3240)
+      AND NOT (${distance} BETWEEN 3540 AND 3740)
+      AND NOT (${distance} BETWEEN 4040 AND 4240)`;
   }
   return '0=1';
 }
@@ -916,6 +961,7 @@ export async function getUpcomingEntryFacts(env, roundId, legNumber, raceEntryId
   if (!leg) return null;
   const entry = await env.DB.prepare(`
     SELECT re.id,re.horse_id,re.driver_id,re.trainer_id,re.actual_lane,re.start_number,
+      re.actual_start_distance_m,re.handicap_m,
       h.canonical_name horse_name,d.canonical_name driver_name,tr.canonical_name trainer_name
     FROM race_entries re
     JOIN horses h ON h.id=re.horse_id
@@ -925,17 +971,18 @@ export async function getUpcomingEntryFacts(env, roundId, legNumber, raceEntryId
   `).bind(String(raceEntryId), leg.raceId).first();
   if (!entry) return null;
 
-  const asOfDate = String(options.asOfDate || swedenDateKey());
-  const targetStart = roundHistoryCutoff(round, leg);
-  const priorDate = round.roundDate;
-  const twelveMonthStart = rollingYearStart(asOfDate);
+  const formOptions=roundFormOptions(round,leg,options);
+  const targetStart=formOptions.asOfInstant;
+  const priorDate=round.roundDate;
+  const twelveMonthStart=rollingYearStart(round.roundDate);
   const method = canonicalStartMethod(leg.startMethod);
   const methodCondition = method === 'auto'
     ? "LOWER(COALESCE(hr.start_method,'')) IN ('auto','autostart')"
     : method === 'volt'
       ? "LOWER(COALESCE(hr.start_method,'')) IN ('volt','volte','voltstart')"
       : '0=1';
-  const group = distanceGroupForMeters(leg.distanceM);
+  const group = distanceGroupForMeters(entry.actual_start_distance_m??
+    (leg.distanceM==null?null:Number(leg.distanceM)+Number(entry.handicap_m||0)));
   const lane = laneContext(method, entry.actual_lane);
   const highPrize = raceScopeCondition('high_prize', 'hr');
   const weekday = raceScopeCondition('weekday', 'hr');
@@ -960,29 +1007,32 @@ export async function getUpcomingEntryFacts(env, roundId, legNumber, raceEntryId
       SUM(CASE WHEN ${highPrize} AND rr.placing=1 THEN 1 ELSE 0 END) high_wins,
       SUM(CASE WHEN ${weekday} THEN 1 ELSE 0 END) weekday_starts,
       SUM(CASE WHEN ${weekday} AND rr.placing=1 THEN 1 ELSE 0 END) weekday_wins
-    FROM race_entries hre
+    FROM race_entries hre INDEXED BY idx_entries_horse_race
     JOIN races hr ON hr.id=hre.race_id
     JOIN race_results rr ON rr.race_entry_id=hre.id
     LEFT JOIN source_records result_source ON result_source.id=rr.source_record_id
     WHERE hre.horse_id=?
       AND COALESCE(hre.scratched,0)=0
       AND rr.result_status IN ('official','final')
+      AND hr.race_date<=?
       AND ${priorRaceCondition('hr')}
       AND (rr.source_record_id IS NULL OR julianday(result_source.fetched_at)<=julianday(?))
+      AND hre.id=(
+        SELECT duplicate.id FROM race_entries duplicate INDEXED BY idx_entries_horse_race
+        JOIN race_results dr ON dr.race_entry_id=duplicate.id
+        LEFT JOIN source_records ds ON ds.id=dr.source_record_id
+        WHERE duplicate.horse_id=hre.horse_id AND duplicate.race_id=hre.race_id
+          AND COALESCE(duplicate.scratched,0)=0 AND dr.result_status IN ('official','final')
+          AND (dr.source_record_id IS NULL OR julianday(ds.fetched_at)<=julianday(?))
+        ORDER BY duplicate.id DESC LIMIT 1
+      )
   `).bind(
     twelveMonthStart,twelveMonthStart,
     entry.driver_id,entry.driver_id,
     leg.trackId,leg.trackId,
-    entry.horse_id,targetStart,priorDate,targetStart
+    entry.horse_id,formOptions.asOfDate,targetStart,priorDate,targetStart,targetStart
   ).first();
 
-  const formOptions = {
-    asOfDate,
-    year:Number(asOfDate.slice(0, 4)),
-    raceScope:'all',
-    startMethod:'all',
-    distanceGroup:'all'
-  };
   const [driverForm, trainerForm] = await Promise.all([
     entry.driver_id ? getCalendarYearDetailForm(env, 'drivers', entry.driver_id, formOptions) : Promise.resolve(null),
     entry.trainer_id ? getCalendarYearDetailForm(env, 'trainers', entry.trainer_id, formOptions) : Promise.resolve(null)

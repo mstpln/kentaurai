@@ -51,11 +51,17 @@ export async function readCurrentGameHorseFacts(env, round, leg, cutoff, entries
       if (mapped.has(key)) mapped.set(key,null);
       else mapped.set(key,row);
     }
-    const stats=[],money=[],records=[],ages=new Map();
+    const stats=[],money=[],records=[],ages=new Map(),equipment=new Map(),mappedHorses=new Set();
     for (const start of race.starts) {
       const horse=start.horse;
       const row=mapped.get(String(start.number)+'|'+String(horse?.id));
       if (!row||!entries.some(entry=>entry.race_entry_id===row.id&&entry.horse_id===row.horse_id)) continue;
+      mappedHorses.add(row.horse_id);
+      const shoes=horse.shoes,sulky=horse.sulky;
+      const front=shoes?.reported===true&&typeof shoes.front?.hasShoe==='boolean'?!shoes.front.hasShoe:null;
+      const rear=shoes?.reported===true&&typeof shoes.back?.hasShoe==='boolean'?!shoes.back.hasShoe:null;
+      const sulkyType=sulky?.reported===true&&typeof sulky.type?.text==='string'?sulky.type.text.trim()||null:null;
+      equipment.set(row.horse_id,{barefootFront:front,barefootRear:rear,sulkyType});
       const amount=officialHorseMoney(horse.money);
       if (amount!=null) money.push({horse_id:row.horse_id,money_sek:amount,
         source_fetched_at:source.fetched_at,external_id:source.external_id,event_date:round.roundDate});
@@ -84,7 +90,7 @@ export async function readCurrentGameHorseFacts(env, round, leg, cutoff, entries
         } catch { /* Preserve the remaining verified fields. */ }
       }
     }
-    return {stats,money,records,ages};
+    return {stats,money,records,ages,equipment,mappedHorses};
   } catch {
     // Missing retention, hash mismatch or unavailable storage cannot break
     // the indexed path. No private error strings or payloads are logged.

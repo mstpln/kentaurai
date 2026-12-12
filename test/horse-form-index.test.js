@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import {
   HORSE_FORM_RECENCY_WEIGHTS,
   calculateHorseFormIndex,
+  parsePaceSeconds,
   fieldPercentileScore,
   prizeDifficultyScore,
   relativeChallengeScore,
@@ -69,4 +70,11 @@ test('horse form exposes no score when no verified performance component exists'
   const result = calculateHorseFormIndex([{ resultScore: null, difficultyScore: null, workScore: null, speedScore: null }]);
   assert.equal(result.score, null);
   assert.equal(result.usedStarts, 0);
+});
+
+
+test('zero or malformed pace is not a racing measurement',()=>{
+  assert.equal(parsePaceSeconds('0.00,0'),null);
+  assert.equal(parsePaceSeconds('1.60,0'),null);
+  assert.equal(parsePaceSeconds('1.07,6 min/km'),67.6);
 });

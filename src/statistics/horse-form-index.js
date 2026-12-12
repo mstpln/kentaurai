@@ -11,7 +11,7 @@ export const HORSE_FORM_RECENCY_WEIGHTS = Object.freeze([0.35, 0.25, 0.18, 0.13,
 
 function finite(value) {
   const number = Number(value);
-  return value == null || !Number.isFinite(number) ? null : number;
+  return value == null || (typeof value === 'string' && !value.trim()) || !Number.isFinite(number) ? null : number;
 }
 
 function clamp(value, min = 0, max = 100) {
@@ -27,7 +27,8 @@ export function parsePaceSeconds(value) {
   const seconds = Number(match[2]);
   const tenths = Number(match[3]);
   if (!Number.isInteger(minutes) || !Number.isInteger(seconds) || !Number.isInteger(tenths) || seconds > 59) return null;
-  return (minutes * 60) + seconds + (tenths / 10);
+  const pace = (minutes * 60) + seconds + (tenths / 10);
+  return pace > 0 ? pace : null;
 }
 
 export function fieldPercentileScore(value, values, { lowerIsBetter = false } = {}) {

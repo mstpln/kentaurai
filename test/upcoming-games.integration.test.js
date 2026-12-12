@@ -649,6 +649,19 @@ for (const gameType of ['V75','V86']) test(gameType+' card independently restore
   assert.equal(raw[gameType].checks.currentYear.matched,1);
   assert.equal(raw[gameType].checks.previousYear.matched,1);
   assert.equal(summarizeHorseCardReports(raw).passed,true);
+  // Sample every leg, including V75 leg seven and V86 leg eight, with
+  // the extended private release comparison on each synthetic payload.
+  for(let legNumber=1;legNumber<=legs;legNumber++){
+    const complete=await diagnoseHorseCards(env,diagnosticDate,{product:gameType,legNumber,includeExtended:true});
+    const report=complete[gameType];
+    assert.equal(summarizeHorseCardReports(complete).passed,true,JSON.stringify(report));
+    assert.equal(report.checks.record.matched,1);
+    assert.equal(report.checks.formSequence.matched,1);
+    assert.equal(report.checks.firstPrizeCoverage.matched,1);
+    assert.equal(report.checks.market.matched,1);
+    assert.equal(report.checks.firstPrize.unknown,1);
+    assert.equal(report.checks.formArithmetic.unknown,1);
+  }
   assert.doesNotMatch(JSON.stringify(raw),/Synthetic Horse|300000|2099-12-19/);
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM horse_stat_snapshots').get().n,0);
   // Four distinct finalized wins contradict the current official prior-year
@@ -714,4 +727,89 @@ test('horse-card historical lookups stay on current-leg indexes and exact same-s
   assert.match(plans[0],/SEARCH no USING INDEX .*entity_type=\? AND entity_id=\? AND source_record_id=\?/);
   assert.match(plans[1],/idx_horse_record_snapshots_asof/);
   assert.match(plans[1],/idx_official_snapshot_observations_snapshot_lookup/);
+});
+
+
+test('horse cards reject zero pace, and retain valid record and telemetry',async()=>{
+  const {env,db}=createTestEnv();seedUpcoming(db);
+  db.prepare("UPDATE xlabs_data SET first_200_time='0.00,0',last_400_time='0.00,0' WHERE race_entry_id='hist_auto_high_entry'").run();
+  db.prepare("UPDATE race_results SET km_time='0.00,0' WHERE race_entry_id='hist_auto_high_entry'").run();
+  db.prepare("UPDATE race_results SET km_time='1.14,0' WHERE race_entry_id='hist_auto_weekday_entry'").run();
+  const card=(await getUpcomingGameLeg(env,'round_up',1)).entries[0];
+  assert.equal(card.fastestFirst200.value,'1.13,4');
+  assert.equal(card.fastestFirst200.observationCount,1);
+  assert.equal(card.fastestLast400.value,'1.06,3');
+  assert.equal(card.matchingRecord.value,'1.14,0');
+  assert.equal(card.recentStarts[0].km_time,null);
+  assert.equal(card.recentStarts[0].xlabs.first200Time,null);
+});
+
+test('round market and equipment ignore post-cutoff captures and never revive old reported equipment',async()=>{
+  const {env,db}=createTestEnv();seedUpcoming(db);
+  for(const [id,date] of [['old','2099-09-19T10:00:00Z'],['fresh','2099-09-20T14:00:00Z'],['late','2099-09-20T16:30:00Z']]){
+    db.prepare("INSERT INTO source_records(id,source_type,external_id,fetched_at,quality_status) VALUES (?,'official_provider','game:round_up',?,'normalized_verified_subset')").run(id,date);
+  }
+  db.prepare("INSERT INTO equipment(id,race_entry_id,shoes_front,barefoot_front,sulky_type,verification_status,source_record_id) VALUES('eqold','entry_1','barefoot',1,'american','reported','old')").run();
+  db.prepare("INSERT INTO equipment(id,race_entry_id,shoes_rear,barefoot_rear,verification_status,source_record_id) VALUES('eqfresh','entry_1','shod',0,'reported','fresh')").run();
+  db.prepare("INSERT INTO equipment(id,race_entry_id,shoes_front,barefoot_front,sulky_type,verification_status,source_record_id) VALUES('eqlate','entry_1','shod',0,'american','reported','late')").run();
+  db.prepare("INSERT INTO betting_snapshots(id,game_round_id,leg_number,race_entry_id,captured_at,bet_percent,source_record_id) VALUES ('late-market','round_up',1,'entry_1','2099-09-20T15:00:00Z',99,'late')").run();
+  db.prepare("INSERT INTO betting_snapshots(id,game_round_id,leg_number,race_entry_id,captured_at,bet_percent,source_record_id) VALUES ('fresh-market','round_up',1,'entry_1','2099-09-20T14:00:00Z',37,'fresh')").run();
+  let card=(await getUpcomingGameLeg(env,'round_up',1)).entries[0];
+  assert.equal(card.betPercent,37);
+  assert.equal(card.equipment.barefootRear,false);
+  assert.equal(card.equipment.barefootFront,null);
+  assert.equal(card.equipment.sulkyType,null);
+  db.prepare("DELETE FROM equipment WHERE id='eqfresh'").run();
+  card=(await getUpcomingGameLeg(env,'round_up',1)).entries[0];
+  assert.equal(card.equipment,null,'an unreported current capture must not inherit stale equipment');
+});
+
+test('expanded distance stats use actual start distance including handicap; historic rolling window is round-relative',async()=>{
+  const {env,db}=createTestEnv();seedUpcoming(db);
+  db.prepare("UPDATE race_entries SET actual_start_distance_m=2640,handicap_m=500 WHERE id='entry_1'").run();
+  db.prepare("UPDATE race_entries SET actual_start_distance_m=2640 WHERE id='hist_auto_high_entry'").run();
+  db.prepare("UPDATE race_entries SET actual_start_distance_m=NULL,handicap_m=540 WHERE id='hist_auto_weekday_entry'").run();
+  db.prepare("UPDATE races SET race_date='2098-09-19',scheduled_start_at='2098-09-19T12:00:00Z' WHERE id='hist_volt_fast'").run();
+  const facts=await getUpcomingEntryFacts(env,'round_up',1,'entry_1',{asOfDate:'2100-09-20'});
+  assert.equal(facts.metrics.sameDistanceGroup.key,'2640');
+  assert.equal(facts.metrics.sameDistanceGroup.starts,2);
+  assert.equal(facts.metrics.sameDistanceGroup.wins,1);
+  assert.equal(facts.metrics.rolling12Months.starts,2);
+  assert.equal(facts.metrics.rolling12Months.wins,1);
+});
+
+test('the card and form evidence use the same distinct last five final starts across New Year',async()=>{
+  const {env,db}=createTestEnv();seedUpcoming(db);
+  db.prepare("UPDATE game_rounds SET round_date='2100-01-03',bet_stop_at='2100-01-03T15:00:00Z',scheduled_start_at='2100-01-03T16:00:00Z' WHERE id='round_up'").run();
+  db.prepare("UPDATE races SET race_date='2100-01-03',scheduled_start_at='2100-01-03T16:00:00Z' WHERE id LIKE 'race_%'").run();
+  db.prepare("UPDATE race_results SET source_record_id='src_current' WHERE source_record_id IS NULL").run();
+  const card=(await getUpcomingGameLeg(env,'round_up',1)).entries[0];
+  const form=(await getUpcomingLegHorseForms(env,'round_up',1,{asOfDate:'2100-01-03',includeEvidence:true})).forms[0];
+  assert.deepEqual(card.recentStarts.map(x=>x.raceEntryId),form.evidence.map(x=>x.raceEntryId));
+  assert.equal(form.usedStarts,3);
+  assert.equal(card.recentStarts[0].race_date,'2099-06-01');
+  assert.equal(card.recentStarts[0].track_name,'Synthetic Park');
+  assert.equal(card.recentStarts[0].driver_name,'Synthetic Driver');
+  assert.equal(card.recentStarts[0].result_status,'final');
+  db.prepare("UPDATE race_results SET result_status='pending' WHERE race_entry_id='hist_auto_high_entry'").run();
+  const after=(await getUpcomingGameLeg(env,'round_up',1)).entries[0];
+  const afterForm=(await getUpcomingLegHorseForms(env,'round_up',1,{asOfDate:'2100-01-03',includeEvidence:true})).forms[0];
+  assert.deepEqual(after.recentStarts.map(x=>x.raceEntryId),afterForm.evidence.map(x=>x.raceEntryId));
+  assert.equal(afterForm.usedStarts,2);
+});
+
+
+test('form and expanded statistics retain a finalized untimed start from today for a future round',async()=>{
+  const {env,db}=createTestEnv();seedUpcoming(db);
+  db.prepare("UPDATE race_results SET source_record_id='src_current' WHERE source_record_id IS NULL").run();
+  db.prepare("INSERT INTO races(id,track_id,race_date,race_number,distance_m,start_method,status) VALUES('untimed','track_a','2099-09-19',1,2140,'auto','results')").run();
+  db.prepare("INSERT INTO race_entries(id,race_id,horse_id,driver_id,trainer_id,start_number,scratched) VALUES('untimed-e','untimed','horse_1','driver_1','trainer_1',1,0)").run();
+  db.prepare("INSERT INTO race_results(race_entry_id,placing,result_status,source_record_id) VALUES('untimed-e',1,'official','src_current')").run();
+  const opts={asOfInstant:'2099-09-19T12:00:00Z',includeEvidence:true};
+  const card=(await getUpcomingGameLeg(env,'round_up',1)).entries[0];
+  const form=(await getUpcomingLegHorseForms(env,'round_up',1,opts)).forms[0];
+  assert.equal(card.recentStarts[0].raceEntryId,'untimed-e');
+  assert.deepEqual(form.evidence.map(x=>x.raceEntryId),card.recentStarts.map(x=>x.raceEntryId));
+  const expanded=await getUpcomingEntryFacts(env,'round_up',1,'entry_1',opts);
+  assert.equal(expanded.metrics.rolling12Months.starts,4);
 });

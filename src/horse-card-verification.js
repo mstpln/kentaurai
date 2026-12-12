@@ -1,6 +1,6 @@
-import { getUpcomingGameLeg } from './routes/upcoming-games.js';
+import { getUpcomingGameLeg, roundHistoryCutoff } from './routes/upcoming-games.js';
+import { readExtendedHorseCardEvidence, compareExtendedHorseCards } from './horse-card-extended-verification.js';
 import { readCurrentGameHorseFacts } from './routes/upcoming-game-raw-facts.js';
-import { requireV75RoundCutoff } from './analysis-round-time.js';
 import { swedenDateKey } from './statistics/core.js';
 
 const fields=['money','winRate','earningsPerStart','age','currentYear','previousYear'];
@@ -83,7 +83,7 @@ async function readAnnualLowerBounds(env,round,cutoff,year) {
     LEFT JOIN source_records sr ON sr.id=rr.source_record_id
     WHERE cur.race_id=? AND rr.result_status IN ('official','final')
       AND hr.race_date>=? AND hr.race_date<?
-      AND ((hr.scheduled_start_at IS NOT NULL AND datetime(hr.scheduled_start_at)<datetime(?))
+      AND ((hr.scheduled_start_at IS NOT NULL AND julianday(hr.scheduled_start_at)<julianday(?))
         OR (hr.scheduled_start_at IS NULL AND hr.race_date<?))
       AND (rr.source_record_id IS NULL OR julianday(sr.fetched_at)<=julianday(?))
     GROUP BY cur.horse_id,substr(hr.race_date,1,4)
@@ -135,37 +135,50 @@ export function compareHorseCardSample(cards,raw,year,knownAnnual=new Map()) {
   }
   return {cards:cards.length,sourceAvailable:raw!=null,checks,annualConflictReasons,invariantFailures};
 }
-export async function diagnoseHorseCards(env,now=new Date(),{readFacts=readCurrentGameHorseFacts}={}) {
+export async function diagnoseHorseCards(env,now=new Date(),{readFacts=readCurrentGameHorseFacts,product=null,legNumber=1,includeExtended=false}={}) {
+  if(product!=null&&!['V75','V86'].includes(product))throw failure();
+  if(!Number.isSafeInteger(legNumber)||legNumber<1||legNumber>8||product==='V75'&&legNumber>7)throw failure();
   const date=swedenDateKey(now),reports={};
-  for (const type of ['V75','V86']) {
+  for (const type of product?[product]:['V75','V86']) {
+    if(type==='V75'&&legNumber>7)continue;
     let phase='sample_round';
     try {
-    const round=await env.DB.prepare(`
-      SELECT gr.id,gr.game_type,gr.round_date,gr.bet_stop_at,gr.scheduled_start_at,r.id race_id,r.scheduled_start_at first_leg_start
-      FROM game_rounds gr JOIN game_legs gl ON gl.game_round_id=gr.id AND gl.leg_number=1
-      JOIN races r ON r.id=gl.race_id
-      WHERE gr.game_type=? AND gr.round_date>=? AND gr.round_date<=date(?,'+7 days')
-        AND (SELECT COUNT(*) FROM game_legs gg WHERE gg.game_round_id=gr.id)=?
-        AND EXISTS(SELECT 1 FROM source_records sr WHERE sr.source_type='official_provider'
-          AND sr.external_id='game:'||gr.id AND sr.quality_status='normalized_verified_subset')
-      ORDER BY gr.round_date,gr.id LIMIT 1
-    `).bind(type,date,date,type==='V75'?7:8).first();
-    if (!round) {reports[type]={sampleAvailable:false};continue;}
-    phase='cutoff';
-    const cutoff=type==='V75'?requireV75RoundCutoff(round).at:
-      round.first_leg_start||round.scheduled_start_at||round.round_date+'T23:59:59Z';
-    phase='card_read';
-    const result=await getUpcomingGameLeg(env,round.id,1);
-    if (!result||!result.entries.length||result.entries.length>20) throw failure();
-    const entries=result.entries.filter(card=>!card.scratched);
-    phase='raw_comparison';
-    const raw=await readFacts(env,{id:round.id,gameType:type,roundDate:round.round_date},
-      {legNumber:1,raceId:round.race_id},cutoff,
-      entries.map(card=>({race_entry_id:card.raceEntryId,horse_id:card.horseId})),[]);
-    const year=Number(round.round_date.slice(0,4));
-    const knownAnnual=entries.some(card=>card.annualSourceConflicts?.prevYear||card.annualSourceConflicts?.currentYear)
-      ?await readAnnualLowerBounds(env,round,cutoff,year):new Map();
-    reports[type]={sampleAvailable:true,...compareHorseCardSample(entries,raw,year,knownAnnual)};
+      const round=await env.DB.prepare(`
+        SELECT gr.id,gr.game_type,gr.round_date,gr.bet_stop_at,gr.scheduled_start_at,r.id race_id,r.scheduled_start_at leg_start,
+          (SELECT first_r.scheduled_start_at FROM game_legs first_gl JOIN races first_r ON first_r.id=first_gl.race_id
+           WHERE first_gl.game_round_id=gr.id AND first_gl.leg_number=1) first_leg_start
+        FROM game_rounds gr JOIN game_legs gl ON gl.game_round_id=gr.id AND gl.leg_number=?
+        JOIN races r ON r.id=gl.race_id
+        WHERE gr.game_type=? AND gr.round_date>=? AND gr.round_date<=date(?,'+7 days')
+          AND (SELECT COUNT(*) FROM game_legs gg WHERE gg.game_round_id=gr.id)=?
+          AND EXISTS(SELECT 1 FROM source_records sr WHERE sr.source_type='official_provider'
+            AND sr.external_id='game:'||gr.id AND sr.quality_status='normalized_verified_subset')
+        ORDER BY gr.round_date,gr.id LIMIT 1
+      `).bind(legNumber,type,date,date,type==='V75'?7:8).first();
+      if (!round) {reports[type]={sampleAvailable:false};continue;}
+      phase='cutoff';
+      const roundModel={id:round.id,gameType:type,roundDate:round.round_date,betStopAt:round.bet_stop_at,
+        scheduledStartAt:round.scheduled_start_at,legs:[{legNumber:1,scheduledStartAt:round.first_leg_start}]};
+      const cutoff=roundHistoryCutoff(roundModel,{scheduledStartAt:round.leg_start});
+      phase='card_read';
+      const result=await getUpcomingGameLeg(env,round.id,legNumber);
+      if(!result||!result.entries.length||result.entries.length>20)throw failure();
+      const entries=result.entries.filter(card=>!card.scratched);
+      if(entries.length!==result.leg.activeEntries||new Set(entries.map(x=>x.horseId)).size!==entries.length)throw failure();
+      phase='raw_comparison';
+      const raw=await readFacts(env,roundModel,{legNumber,raceId:round.race_id},cutoff,
+        entries.map(card=>({race_entry_id:card.raceEntryId,horse_id:card.horseId})),[]);
+      const year=Number(round.round_date.slice(0,4));
+      const knownAnnual=entries.some(card=>card.annualSourceConflicts?.prevYear||card.annualSourceConflicts?.currentYear)
+        ?await readAnnualLowerBounds(env,round,cutoff,year):new Map();
+      const report={sampleAvailable:true,...compareHorseCardSample(entries,raw,year,knownAnnual)};
+      if(raw?.mappedHorses&&entries.some(card=>!raw.mappedHorses.has(card.horseId)))report.invariantFailures++;
+      if(includeExtended){
+        phase='extended_comparison';
+        const evidence=await readExtendedHorseCardEvidence(env,roundModel,result.leg,cutoff,now);
+        Object.assign(report.checks,compareExtendedHorseCards(entries,raw,result.leg,evidence));
+      }
+      reports[type]=report;
     } catch {
       reports[type]={sampleAvailable:false,errorStage:phase};
     }

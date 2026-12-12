@@ -27,3 +27,9 @@ jobs:
 
       - name: Run QA
         run: npm run qa
+
+      - name: Verify actual horse-card layout in Chromium at six viewport widths
+        run: |
+          CHROME_BIN="$(command -v google-chrome || command -v chromium || command -v chromium-browser)"
+          test -n "$CHROME_BIN"
+          CHROME_BIN="$CHROME_BIN" node scripts/check-horse-card-layout.mjs

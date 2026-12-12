@@ -11,6 +11,7 @@ import {
   normalizeTrendStartMethod,
   swedenDateKey
 } from './statistics/core.js';
+import { officialSourceEventDateSql } from './import/official-horse-money.js';
 import { DRIVER_LONGSHOT_PERCENT_MAX, DRIVER_MARKET_DEFINITION_VERSION } from './statistics/driver-features.js';
 import { getHorseCurrentStartPoint } from './statistics/horse-start-points.js';
 import { XLABS_TRIP_CLASSIFICATION_VERSION } from './xlabs-trip-classification-v1.js';
@@ -71,7 +72,8 @@ function normalizeFilters(options={}){
   const asOfDate=options.asOfDate||swedenDateKey();
   const asOfInstant=options.asOfInstant==null||options.asOfInstant===''?null:new Date(options.asOfInstant).toISOString();
   return{
-    asOfDate,asOfInstant,year:normalizeYear(options.year,asOfDate),raceScope:normalizeTrendRaceScope(options.raceScope),trackId:normalizeTrackId(options.trackId),
+    asOfDate,asOfInstant,...(options.formAcrossYears===true?{formAcrossYears:true,formTargetDate:options.formTargetDate||asOfDate}:{}),
+    year:normalizeYear(options.year,asOfDate),raceScope:normalizeTrendRaceScope(options.raceScope),trackId:normalizeTrackId(options.trackId),
     raceType:normalizeTrendRaceType(options.raceType),breedType:normalizeTrendBreed(options.breedType),sex:normalizeSex(options.sex),age:normalizeAge(options.age),
     startMethod:normalizeTrendStartMethod(options.startMethod),distanceGroup:normalizeDistance(options.distanceGroup),voltLane:normalizeVoltLane(options.voltLane),handicapM:normalizeHandicap(options.handicapM)
   };
@@ -107,8 +109,9 @@ function addDistanceCondition(conditions,bindings,distance,raceAlias='r'){
   }
   const meters=Number(distance);conditions.push(`${raceAlias}.distance_m BETWEEN ? AND ?`);bindings.push(meters-DISTANCE_TOLERANCE_M,meters+DISTANCE_TOLERANCE_M);
 }
-function addCommonFilters(conditions,bindings,filters,{raceAlias='r',entryAlias='re',horseAlias='h',includeVolt=true}={}){
-  addYearCondition(conditions,bindings,filters,raceAlias);
+function addCommonFilters(conditions,bindings,filters,{raceAlias='r',entryAlias='re',horseAlias='h',includeVolt=true,includeYear=true}={}){
+  if(includeYear) addYearCondition(conditions,bindings,filters,raceAlias);
+  else {conditions.push(`${raceAlias}.race_date <= ?`);bindings.push(filters.asOfDate);}
   if(filters.trackId){conditions.push(`${raceAlias}.track_id = ?`);bindings.push(filters.trackId);}
   if(filters.startMethod!=='all')conditions.push(`${canonicalStartMethodSql(raceAlias)} = '${filters.startMethod}'`);
   if(filters.raceType==='monte')conditions.push(monteRaceCondition(raceAlias));
@@ -173,31 +176,34 @@ async function loadHorseFormsBatch(env,entityIds,filters,config){
 
   const targets=[];
   for(const group of chunks(horseIds,FORM_HORSE_CHUNK_SIZE)){
-    const conditions=['re.scratched=0',`re.horse_id IN (${group.map(()=>'?').join(',')})`,'(rr.placing IS NOT NULL OR rr.disqualified=1)'],bindings=[...group];
-    addCommonFilters(conditions,bindings,filters,{includeVolt:false});
+    const conditions=['COALESCE(re.scratched,0)=0',`re.horse_id IN (${group.map(()=>'?').join(',')})`],bindings=[...group];
+    if(!filters.formAcrossYears) conditions.push('(rr.placing IS NOT NULL OR rr.disqualified=1)');
+    addCommonFilters(conditions,bindings,filters,{includeVolt:false,includeYear:!filters.formAcrossYears});
     if(filters.asOfInstant){
       conditions.push("rr.result_status IN ('official','final')");
-      conditions.push("((r.scheduled_start_at IS NOT NULL AND julianday(r.scheduled_start_at)<julianday(?)) OR (r.scheduled_start_at IS NULL AND r.race_date<substr(?,1,10)))");
-      conditions.push("EXISTS (SELECT 1 FROM source_records result_sr WHERE result_sr.id=rr.source_record_id AND julianday(result_sr.fetched_at)<=julianday(?))");
-      bindings.push(filters.asOfInstant,filters.asOfInstant,filters.asOfInstant);
+      conditions.push("((r.scheduled_start_at IS NOT NULL AND julianday(r.scheduled_start_at)<julianday(?)) OR (r.scheduled_start_at IS NULL AND r.race_date<?))");
+      const sourceCondition="EXISTS (SELECT 1 FROM source_records result_sr WHERE result_sr.id=rr.source_record_id AND julianday(result_sr.fetched_at)<=julianday(?))";
+      conditions.push(filters.formAcrossYears?"(rr.source_record_id IS NULL OR "+sourceCondition+")":sourceCondition);
+      bindings.push(filters.asOfInstant,filters.formTargetDate||filters.asOfDate,filters.asOfInstant);
     }
     const {results}=await env.DB.prepare(`
-      WITH ranked AS (
+      WITH distinct_candidates AS (
         SELECT re.horse_id,re.id race_entry_id,r.id race_id,r.race_date,r.race_number,r.scheduled_start_at,
-          r.first_prize_sek,r.distance_m,re.actual_start_distance_m,rr.placing,rr.disqualified,rsc.stl_class,
-          ROW_NUMBER() OVER (
-            PARTITION BY re.horse_id
-            ORDER BY r.race_date DESC,r.race_number DESC,re.id DESC
-          ) AS rn
+          r.first_prize_sek,r.distance_m,re.actual_start_distance_m,rr.placing,rr.disqualified,rr.source_record_id,rsc.stl_class,
+          ROW_NUMBER() OVER (PARTITION BY re.horse_id,r.id ORDER BY re.id DESC) AS duplicate_rank
         FROM race_entries re INDEXED BY idx_entries_horse_race
         JOIN races r ON r.id=re.race_id
         JOIN race_results rr ON rr.race_entry_id=re.id
         JOIN horses h ON h.id=re.horse_id
         LEFT JOIN race_stl_classifications rsc ON rsc.race_id=r.id
         WHERE ${conditions.join(' AND ')}
+      ), ranked AS (
+        SELECT distinct_candidates.*,ROW_NUMBER() OVER (
+          PARTITION BY horse_id ORDER BY race_date DESC,julianday(scheduled_start_at) DESC,race_number DESC,race_entry_id DESC
+        ) AS rn FROM distinct_candidates WHERE duplicate_rank=1
       )
       SELECT * FROM ranked WHERE rn<=?
-      ORDER BY horse_id,race_date DESC,race_number DESC,race_entry_id DESC
+      ORDER BY horse_id,rn
     `).bind(...bindings,config.formLimit).all();
     targets.push(...(results||[]));
   }
@@ -226,8 +232,8 @@ async function loadHorseFormsBatch(env,entityIds,filters,config){
           PARTITION BY x.race_entry_id
           ORDER BY julianday(sr.fetched_at) DESC,x.source_record_id DESC
         ) rn
-        FROM xlabs_data x
-        JOIN source_records sr ON sr.id=x.source_record_id
+        FROM xlabs_data x INDEXED BY idx_xlabs_entry
+        CROSS JOIN source_records sr ON sr.id=x.source_record_id
         WHERE x.quality_status='xlabs-telemetry-v1' AND sr.source_type='xlabs_race_json'
           AND julianday(sr.fetched_at)<=julianday(?)
           AND x.race_entry_id IN (
@@ -235,43 +241,61 @@ async function loadHorseFormsBatch(env,entityIds,filters,config){
           )
       )
       SELECT re.race_id,re.id race_entry_id,re.horse_id,re.actual_start_distance_m,r.distance_m,
-        rr.placing,rr.disqualified,rr.km_time,x.last_400_time,x.extra_distance_m,
+        rr.race_entry_id verified_result_entry_id,rr.placing,rr.disqualified,rr.km_time,x.last_400_time,x.extra_distance_m,
         (
-          SELECT hss.start_points FROM horse_stat_snapshots hss
-          JOIN official_snapshot_source_sync os ON os.source_record_id=hss.source_record_id AND os.status='complete'
-          JOIN source_records sr ON sr.id=hss.source_record_id
+          SELECT hss.start_points FROM horse_stat_snapshots hss INDEXED BY idx_horse_stat_snapshots_asof
+          CROSS JOIN official_snapshot_source_sync os ON os.source_record_id=hss.source_record_id AND os.status='complete'
+          CROSS JOIN source_records sr ON sr.id=hss.source_record_id
           WHERE hss.horse_id=re.horse_id AND hss.snapshot_scope='life'
-            AND julianday(hss.observed_at)<=julianday(COALESCE(r.scheduled_start_at,r.race_date||'T23:59:59Z'))
-            AND julianday(sr.fetched_at)<=julianday(COALESCE(r.scheduled_start_at,r.race_date||'T23:59:59Z'))
+            AND hss.quality_status='verified_official_snapshot'
+            AND sr.source_type='official_provider' AND sr.quality_status='normalized_verified_subset'
+            AND julianday(hss.observed_at)<=julianday(COALESCE(r.scheduled_start_at,r.race_date||'T00:00:00Z'))
+            AND julianday(sr.fetched_at)<=julianday(COALESCE(r.scheduled_start_at,r.race_date||'T00:00:00Z'))
           ORDER BY julianday(hss.observed_at) DESC,hss.id DESC LIMIT 1
         ) start_points,
         (
-          SELECT hss.earnings_raw FROM horse_stat_snapshots hss
-          JOIN official_snapshot_source_sync os ON os.source_record_id=hss.source_record_id AND os.status='complete'
-          JOIN source_records sr ON sr.id=hss.source_record_id
-          WHERE hss.horse_id=re.horse_id AND hss.snapshot_scope='life'
-            AND julianday(hss.observed_at)<=julianday(COALESCE(r.scheduled_start_at,r.race_date||'T23:59:59Z'))
-            AND julianday(sr.fetched_at)<=julianday(COALESCE(r.scheduled_start_at,r.race_date||'T23:59:59Z'))
-          ORDER BY julianday(hss.observed_at) DESC,hss.id DESC LIMIT 1
-        ) earnings_raw
+          SELECT json_extract(no.fields_json,'$.careerEarningsSek')
+          FROM normalized_observations no INDEXED BY idx_normalized_observations_entity
+          CROSS JOIN source_records sr ON sr.id=no.source_record_id
+          WHERE no.entity_type='horse' AND no.entity_id=re.horse_id
+            AND no.quality_status='normalized_verified_subset'
+            AND sr.source_type='official_provider' AND sr.quality_status='normalized_verified_subset'
+            AND json_type(no.fields_json,'$.careerEarningsSek')='integer'
+            AND json_extract(no.fields_json,'$.careerEarningsSek') BETWEEN 0 AND 9007199254740991
+            AND julianday(no.observed_at)<=julianday(COALESCE(r.scheduled_start_at,r.race_date||'T00:00:00Z'))
+            AND julianday(sr.fetched_at)<=julianday(COALESCE(r.scheduled_start_at,r.race_date||'T00:00:00Z'))
+            AND COALESCE(${officialSourceEventDateSql('sr')},date(no.observed_at))<=r.race_date
+          ORDER BY COALESCE(${officialSourceEventDateSql('sr')},date(no.observed_at)) DESC,
+            julianday(no.observed_at) DESC,no.id DESC LIMIT 1
+        ) earnings_sek
       FROM race_entries re INDEXED BY idx_entries_race
       JOIN races r ON r.id=re.race_id
       ${historicalResultJoin}
       LEFT JOIN latest_x x ON x.race_entry_id=re.id AND x.rn=1
-      WHERE re.scratched=0 AND re.race_id IN (${racePlaceholders})
+      WHERE COALESCE(re.scratched,0)=0 AND re.race_id IN (${racePlaceholders})
       ORDER BY re.race_id,re.start_number,re.id
     `).bind(...bindings).all();
     fieldRows.push(...(results||[]));
   }
 
-  const byRace=new Map();
-  for(const row of fieldRows){if(!byRace.has(row.race_id))byRace.set(row.race_id,[]);byRace.get(row.race_id).push(row);}
+  const uniqueFields=new Map();
+  for(const row of fieldRows){
+    if(!uniqueFields.has(row.race_id))uniqueFields.set(row.race_id,new Map());
+    const horses=uniqueFields.get(row.race_id),prior=horses.get(row.horse_id);
+    if(!prior||Boolean(row.verified_result_entry_id)>Boolean(prior.verified_result_entry_id)
+      ||(Boolean(row.verified_result_entry_id)===Boolean(prior.verified_result_entry_id)&&String(row.race_entry_id)>String(prior.race_entry_id))) horses.set(row.horse_id,row);
+  }
+  const byRace=new Map([...uniqueFields].map(([raceId,horses])=>[raceId,[...horses.values()]]));
   const targetsByHorse=new Map(horseIds.map((id)=>[id,[]]));
   for(const target of targets)targetsByHorse.get(String(target.horse_id))?.push(target);
 
   const out=new Map();
   for(const horseId of horseIds){
     const scored=(targetsByHorse.get(horseId)||[]).map(target=>{
+      // Keep the five round-scoped start slots aligned with the displayed
+      // history. A legacy final result without a source cannot be scored.
+      if(filters.asOfInstant&&filters.formAcrossYears&&!target.source_record_id)
+        return {raceEntryId:target.race_entry_id,raceId:target.race_id,raceDate:target.race_date};
       const field=byRace.get(target.race_id)||[];
       const targetField=field.find((row)=>String(row.race_entry_id)===String(target.race_entry_id))||null;
       const fieldSize=field.length;
@@ -279,22 +303,23 @@ async function loadHorseFormsBatch(env,entityIds,filters,config){
       const self=field.find((row)=>String(row.horse_id)===horseId)||null;
       const opponents=field.filter((row)=>String(row.horse_id)!==horseId);
       const pointValues=opponents.filter((row)=>row.start_points!=null).map((row)=>Number(row.start_points)).filter(Number.isFinite).sort((a,b)=>a-b);
-      const earningValues=opponents.filter((row)=>row.earnings_raw!=null).map((row)=>Number(row.earnings_raw)).filter(Number.isFinite).sort((a,b)=>a-b);
+      const earningValues=opponents.filter((row)=>row.earnings_sek!=null).map((row)=>Number(row.earnings_sek)).filter(Number.isFinite).sort((a,b)=>a-b);
       const median=(values)=>values.length?values[Math.floor((values.length-1)/2)]:null;
       const difficultyScore=weightedAvailable([
         {value:prizeDifficultyScore(target.first_prize_sek),weight:0.55},
         {value:stlDifficultyScore(target.stl_class),weight:0.15},
         {value:relativeChallengeScore(median(pointValues),self?.start_points),weight:0.20},
-        {value:relativeChallengeScore(median(earningValues),self?.earnings_raw),weight:0.10}
+        {value:relativeChallengeScore(median(earningValues),self?.earnings_sek),weight:0.10}
       ]);
 
-      const extraValues=field.map((row)=>{
+      const extraPercent=row=>{
+        // Explicit zero is a measurement; null, undefined or blank is not.
+        if(row?.extra_distance_m==null||(typeof row.extra_distance_m==='string'&&!row.extra_distance_m.trim()))return null;
         const distance=Number(row.actual_start_distance_m??row.distance_m),extra=Number(row.extra_distance_m);
-        return Number.isFinite(extra)&&distance>0?(extra/distance)*100:null;
-      }).filter((value)=>value!=null);
-      const targetDistance=Number(targetField?.actual_start_distance_m??targetField?.distance_m);
-      const targetExtra=Number(targetField?.extra_distance_m);
-      const targetExtraPct=Number.isFinite(targetExtra)&&targetDistance>0?(targetExtra/targetDistance)*100:null;
+        return Number.isFinite(extra)&&Number.isFinite(distance)&&distance>0?(extra/distance)*100:null;
+      };
+      const extraValues=field.map(extraPercent).filter(value=>value!=null);
+      const targetExtraPct=extraPercent(targetField);
       const workScore=fieldPercentileScore(targetExtraPct,extraValues);
 
       const officialPaces=field.map((row)=>parsePaceSeconds(row.km_time)).filter((value)=>value!=null);
@@ -316,10 +341,16 @@ async function loadHorseForm(env,entityId,filters,config){
 }
 
 async function loadPersonTargetStarts(env,entityId,filters,config){
-  const conditions=['re.scratched=0',`re.${config.entryColumn}=?`,'(rr.placing IS NOT NULL OR rr.disqualified=1)'],bindings=[entityId];
-  addCommonFilters(conditions,bindings,filters,{includeVolt:config.volt});
+  const conditions=['COALESCE(re.scratched,0)=0',`re.${config.entryColumn}=?`,'(rr.placing IS NOT NULL OR rr.disqualified=1)'],bindings=[entityId];
+  addCommonFilters(conditions,bindings,filters,{includeVolt:config.volt,includeYear:!filters.formAcrossYears});
+  if(filters.asOfInstant){
+    conditions.push("rr.result_status IN ('official','final')");
+    conditions.push("((r.scheduled_start_at IS NOT NULL AND julianday(r.scheduled_start_at)<julianday(?)) OR (r.scheduled_start_at IS NULL AND r.race_date<?))");
+    conditions.push("EXISTS (SELECT 1 FROM source_records result_sr WHERE result_sr.id=rr.source_record_id AND julianday(result_sr.fetched_at)<=julianday(?))");
+    bindings.push(filters.asOfInstant,filters.formTargetDate||filters.asOfDate,filters.asOfInstant);
+  }
   const {results}=await env.DB.prepare(`
-    SELECT re.id race_entry_id,re.horse_id,r.id race_id,r.race_date,r.race_number,
+    SELECT re.id race_entry_id,re.horse_id,r.id race_id,r.race_date,r.race_number,r.scheduled_start_at,
       rr.placing,rr.disqualified,
       (SELECT COUNT(*) FROM race_entries field_re WHERE field_re.race_id=r.id AND field_re.scratched=0) field_size
     FROM race_entries re INDEXED BY ${config.entryIndex}
@@ -327,13 +358,13 @@ async function loadPersonTargetStarts(env,entityId,filters,config){
     JOIN race_results rr ON rr.race_entry_id=re.id
     JOIN horses h ON h.id=re.horse_id
     WHERE ${conditions.join(' AND ')}
-    ORDER BY r.race_date DESC,r.race_number DESC,re.id DESC
+    ORDER BY r.race_date DESC,julianday(r.scheduled_start_at) DESC,r.race_number DESC,re.id DESC
     LIMIT ${PERSON_FORM_MAX_STARTS}
   `).bind(...bindings).all();
   return results||[];
 }
 
-async function loadDriverMarketRanks(env,targets){
+async function loadDriverMarketRanks(env,targets,filters){
   if(!targets.length)return new Map();
   const ids=targets.map(row=>row.race_entry_id),placeholders=ids.map(()=>'?').join(',');
   const {results}=await env.DB.prepare(`
@@ -348,19 +379,21 @@ async function loadDriverMarketRanks(env,targets){
         AND gr.bet_stop_at IS NOT NULL
         AND bs.source_record_id IS NOT NULL
         AND julianday(bs.captured_at)<=julianday(gr.bet_stop_at)
+        ${filters?.asOfInstant?"AND EXISTS (SELECT 1 FROM source_records sr WHERE sr.id=bs.source_record_id AND julianday(sr.fetched_at)<=julianday(gr.bet_stop_at))":''}
     )
     SELECT race_entry_id,market_rank,captured_at FROM candidates WHERE rn=1
   `).bind(...ids).all();
   return new Map((results||[]).map(row=>[row.race_entry_id,row]));
 }
 
-async function loadTrainerPriorResults(env,targets){
+async function loadTrainerPriorResults(env,targets,filters){
   if(!targets.length)return new Map();
   const targetJson=JSON.stringify(targets.map(target=>({
     targetEntryId:target.race_entry_id,
     horseId:target.horse_id,
     raceDate:target.race_date,
-    raceNumber:target.race_number
+    raceNumber:target.race_number,
+    scheduledStartAt:target.scheduled_start_at
   })));
   const {results}=await env.DB.prepare(`
     WITH targets AS (
@@ -368,7 +401,8 @@ async function loadTrainerPriorResults(env,targets){
         json_extract(value,'$.targetEntryId') target_entry_id,
         json_extract(value,'$.horseId') horse_id,
         json_extract(value,'$.raceDate') race_date,
-        CAST(json_extract(value,'$.raceNumber') AS INTEGER) race_number
+        CAST(json_extract(value,'$.raceNumber') AS INTEGER) race_number,
+        json_extract(value,'$.scheduledStartAt') scheduled_start_at
       FROM json_each(?)
     ),
     prior AS (
@@ -379,7 +413,9 @@ async function loadTrainerPriorResults(env,targets){
       JOIN race_entries re INDEXED BY idx_entries_horse_race ON re.horse_id=t.horse_id AND re.scratched=0
       JOIN races r ON r.id=re.race_id
       JOIN race_results rr ON rr.race_entry_id=re.id
-      WHERE (r.race_date<t.race_date OR (r.race_date=t.race_date AND r.race_number<t.race_number))
+      WHERE ${filters?.asOfInstant?
+        "(r.race_date<t.race_date OR (r.race_date=t.race_date AND julianday(r.scheduled_start_at)<julianday(t.scheduled_start_at))) AND rr.result_status IN ('official','final') AND EXISTS (SELECT 1 FROM source_records sr WHERE sr.id=rr.source_record_id AND julianday(sr.fetched_at)<=julianday(COALESCE(t.scheduled_start_at,t.race_date||'T00:00:00Z')))":
+        "(r.race_date<t.race_date OR (r.race_date=t.race_date AND r.race_number<t.race_number))"}
         AND (rr.placing IS NOT NULL OR rr.disqualified=1)
     )
     SELECT target_entry_id,placing,disqualified,field_size FROM prior WHERE rn<=3 ORDER BY target_entry_id,rn
@@ -394,7 +430,7 @@ async function loadTrainerPriorResults(env,targets){
 
 async function loadDriverForm(env,entityId,filters,config){
   const targets=await loadPersonTargetStarts(env,entityId,filters,config);
-  const market=await loadDriverMarketRanks(env,targets);
+  const market=await loadDriverMarketRanks(env,targets,filters);
   return calculateDriverFormIndex(targets.map(row=>{
     const resultScore=resultPerformanceScore({placing:row.placing,disqualified:row.disqualified,fieldSize:row.field_size});
     const marketRow=market.get(row.race_entry_id);
@@ -412,7 +448,7 @@ async function loadDriverForm(env,entityId,filters,config){
 
 async function loadTrainerForm(env,entityId,filters,config){
   const targets=await loadPersonTargetStarts(env,entityId,filters,config);
-  const prior=await loadTrainerPriorResults(env,targets);
+  const prior=await loadTrainerPriorResults(env,targets,filters);
   return calculateTrainerFormIndex(targets.map(row=>{
     const resultScore=resultPerformanceScore({placing:row.placing,disqualified:row.disqualified,fieldSize:row.field_size});
     return{

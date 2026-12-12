@@ -317,3 +317,46 @@ test('horse Form exact as-of cutoff excludes later same-day results', async () =
   assert.equal(form.formLast.usedStarts,1);
   assert.equal(form.formLast.starts[0].raceId,'cut-early');
 });
+
+
+test('missing X-Labs distance is not zero workload: use measured components only',async()=>{
+  const {createTestEnv}=await import('./helpers/d1.js');
+  const {env,db}=createTestEnv();
+  db.prepare("INSERT INTO tracks(id,canonical_name) VALUES('work-track','Synthetic')").run();
+  db.prepare("INSERT INTO races(id,track_id,race_date,race_number,scheduled_start_at,distance_m,start_method,first_prize_sek,status) VALUES('work-race','work-track','2099-08-01',1,'2099-08-01T14:00:00Z',2140,'auto',100000,'results')").run();
+  db.prepare("INSERT INTO source_records(id,source_type,external_id,fetched_at,quality_status) VALUES('work-source','official_provider','race:work-race','2099-08-01T15:00:00Z','normalized_verified_subset'),('work-x','xlabs_race_json','work-race','2099-08-01T15:01:00Z','normalized')").run();
+  for(let n=0;n<4;n++){
+    db.prepare("INSERT INTO horses(id,canonical_name) VALUES(?,?)").run('work-h'+n,'Synthetic '+n);
+    db.prepare("INSERT INTO race_entries(id,race_id,horse_id,start_number,scratched) VALUES(?,'work-race',?,?,0)").run('work-e'+n,'work-h'+n,n+1);
+    db.prepare("INSERT INTO race_results(race_entry_id,placing,result_status,source_record_id) VALUES(?,?,'official','work-source')").run('work-e'+n,[2,1,3,4][n]);
+    if(n>0)db.prepare("INSERT INTO xlabs_data(id,race_entry_id,extra_distance_m,quality_status,source_record_id) VALUES(?,?,?,'xlabs-telemetry-v1','work-x')").run('work-x'+n,'work-e'+n,n*25);
+  }
+  const opts={asOfDate:'2099-08-02',year:2099,asOfInstant:'2099-08-02T12:00:00Z'};
+  const missing=(await getHorseCalendarYearForm(env,'work-h0',opts)).formLast;
+  assert.equal(missing.starts[0].components.work,null);
+  assert.equal(missing.score,58);
+  db.prepare("INSERT INTO xlabs_data(id,race_entry_id,extra_distance_m,quality_status,source_record_id) VALUES('work-x0','work-e0',0,'xlabs-telemetry-v1','work-x')").run();
+  const zero=(await getHorseCalendarYearForm(env,'work-h0',opts)).formLast;
+  assert.equal(zero.starts[0].components.work,0);
+  assert.equal(zero.score,44);
+});
+
+test('round-scoped person form excludes pending, unprovenanced and later-captured results',async()=>{
+  const {createTestEnv}=await import('./helpers/d1.js');
+  const {env,db}=createTestEnv();
+  db.prepare("INSERT INTO tracks(id,canonical_name) VALUES('person-track','Synthetic')").run();
+  db.prepare("INSERT INTO horses(id,canonical_name) VALUES('person-h','Synthetic')").run();
+  db.prepare("INSERT INTO drivers(id,canonical_name) VALUES('person-d','Synthetic')").run();
+  db.prepare("INSERT INTO trainers(id,canonical_name) VALUES('person-t','Synthetic')").run();
+  db.prepare("INSERT INTO source_records(id,source_type,fetched_at,quality_status) VALUES('person-src','official_provider','2099-12-30T14:00:00Z','normalized_verified_subset'),('person-late','official_provider','2100-01-04T14:00:00Z','normalized_verified_subset')").run();
+  for(const [n,date,source,status] of [[1,'2099-12-30','person-src','official'],[2,'2100-01-02','person-late','official'],[3,'2100-01-02','person-src','pending'],[4,'2100-01-02',null,'final']]){
+    db.prepare("INSERT INTO races(id,track_id,race_date,race_number,scheduled_start_at,status) VALUES(?,'person-track',?,?,?,'results')").run('person-r'+n,date,n,date+'T12:00:00Z');
+    db.prepare("INSERT INTO race_entries(id,race_id,horse_id,driver_id,trainer_id,start_number,scratched) VALUES(?,?,'person-h','person-d','person-t',1,0)").run('person-e'+n,'person-r'+n);
+    db.prepare("INSERT INTO race_results(race_entry_id,placing,result_status,source_record_id) VALUES(?,1,?,?)").run('person-e'+n,status,source);
+  }
+  const opts={asOfDate:'2100-01-03',year:2100,asOfInstant:'2100-01-03T12:00:00Z',formAcrossYears:true};
+  for(const [type,id] of [['drivers','person-d'],['trainers','person-t']]){
+    const result=(await getCalendarYearDetailForm(env,type,id,opts)).formLast;
+    assert.deepEqual(result.starts.map(x=>x.raceEntryId),['person-e1']);
+  }
+});

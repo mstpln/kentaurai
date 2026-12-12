@@ -42,6 +42,10 @@ test('horse-card verification capability is scoped to fresh exact-deployment GET
   assert.equal(horseCardVerificationAuthorized(request(HORSE_CARD_VERIFY_PATH,'POST'),env,now),false);
   assert.equal(horseCardVerificationAuthorized(request('/v1/admin/anything'),env,now),false);
   assert.equal(horseCardVerificationAuthorized(request(HORSE_CARD_VERIFY_PATH+'?other=1'),env,now),false);
+  assert.equal(horseCardVerificationAuthorized(request(HORSE_CARD_VERIFY_PATH+'?product=V75&leg=7'),env,now),true);
+  assert.equal(horseCardVerificationAuthorized(request(HORSE_CARD_VERIFY_PATH+'?product=V86&leg=8'),env,now),true);
+  assert.equal(horseCardVerificationAuthorized(request(HORSE_CARD_VERIFY_PATH+'?product=V75&leg=8'),env,now),false);
+  assert.equal(horseCardVerificationAuthorized(request(HORSE_CARD_VERIFY_PATH+'?product=V86&leg=1&round=arbitrary'),env,now),false);
   assert.equal(horseCardVerificationAuthorized(request(),{...env,KENTAURAI_DEPLOY_SHA:'c'.repeat(40)},now),false);
   assert.equal(horseCardVerificationAuthorized(request(),env,now+60001),false);
   assert.equal(horseCardVerificationAuthorized(request(HORSE_CARD_VERIFY_PATH,'GET','Bearer wrong'),env,now),false);
@@ -62,4 +66,33 @@ test('annual source conflict is not accepted without an independent historical l
   assert.equal(checked.annualConflictReasons.podium_below_known,1);
   card.annualSourceConflicts.prevYear.official.wins=2;
   assert.equal(compareHorseCardSample([card],raw,2099,independent).checks.previousYear.mismatched,1);
+});
+
+
+test('extended verification detects wrong first-prize arithmetic, telemetry, form and display values independently',async()=>{
+  const {compareExtendedHorseCards}=await import('../src/horse-card-extended-verification.js');
+  const card={raceEntryId:'synthetic-entry',horseId:'synthetic-horse',actualStartDistanceM:2140,
+    firstPrizeCoverage:{knownStarts:2,careerStarts:2,complete:true},averageFirstPrizeSek:20000,
+    fastestFirst200:{value:'1.12,0'},fastestLast400:{value:'1.10,0'},
+    matchingRecord:{value:'1.14,0',distanceGroup:'2140',startMethod:'auto'},betPercent:50,
+    recentStarts:[{raceEntryId:'previous-1',race_date:'2099-01-02',placing:1},{raceEntryId:'previous-2',race_date:'2099-01-01',placing:2}]};
+  const prior=[{prior_entry_id:'previous-1',race_date:'2099-01-02',placing:1,first_prize_sek:10000,start_method:'auto',distance_m:2140,km_time:'1.14,0'},
+    {prior_entry_id:'previous-2',race_date:'2099-01-01',placing:2,first_prize_sek:30000,start_method:'auto',distance_m:2140,km_time:'1.15,0'}];
+  const evidence={prior:new Map([['synthetic-entry',prior]]),telemetry:new Map([['synthetic-entry',[
+    {start_method:'auto',first_200_time:'1.12,0',last_400_time:'1.10,0'},
+    {start_method:'volt',first_200_time:'1.07,0',last_400_time:'1.11,0'}]]]),
+    records:new Map(),market:new Map([['synthetic-entry',50]]),forms:new Map([['synthetic-entry',{usedStarts:1,score:75,
+      evidence:[{raceEntryId:'previous-1',components:{result:100,difficulty:50,work:null,speed:null},performanceScore:75,recencyWeight:.35}]}]])};
+  const raw={equipment:new Map([['synthetic-horse',{barefootFront:null,barefootRear:null,sulkyType:null}]])};
+  let report=compareExtendedHorseCards([card],raw,{distanceM:2140,startMethod:'auto'},evidence);
+  assert.equal(Object.values(report).reduce((sum,x)=>sum+x.mismatched,0),0);
+  assert.equal(report.formArithmetic.matched,1);
+  assert.equal(report.firstPrize.matched,1);
+  assert.doesNotMatch(JSON.stringify(report),/synthetic-horse|previous-1|20000/);
+  card.averageFirstPrizeSek=30000;card.fastestFirst200.value='0.00,0';
+  evidence.forms.get('synthetic-entry').score=99;
+  report=compareExtendedHorseCards([card],raw,{distanceM:2140,startMethod:'auto'},evidence);
+  assert.equal(report.firstPrize.mismatched,1);
+  assert.equal(report.first200.mismatched,1);
+  assert.equal(report.formArithmetic.mismatched,1);
 });

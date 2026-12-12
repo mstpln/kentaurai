@@ -6,7 +6,7 @@ import { appendFileSync } from 'node:fs';
 import { compareHorseCardSample, diagnoseHorseCards, readIndexedCurrentGameHorseFacts, summarizeHorseCardReports } from '../src/horse-card-verification.js';
 export { compareHorseCardSample, diagnoseHorseCards };
 
-const MAX_BYTES=8*1024*1024,MAX_REQUESTS=40,MAX_ROWS=500000;
+const MAX_BYTES=8*1024*1024,MAX_REQUESTS=200,MAX_ROWS=500000;
 const failure=()=>new Error('horse_card_diagnostic_unavailable');
 async function bytes(response,limit=MAX_BYTES) {
   if (!response.body?.getReader) throw failure();
@@ -106,9 +106,21 @@ export function createReadOnlyHorseCardEnv(config,{fetchImpl=fetch}={}) {
 if (process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href) {
   try {
     const reader=createReadOnlyHorseCardEnv(process.env);
-    const reports=await diagnoseHorseCards(reader.env,new Date(),{readFacts:readIndexedCurrentGameHorseFacts});
-    const summary=summarizeHorseCardReports(reports);
-    const passed=!reader.hasFailed()&&summary.passed;
+    const now=new Date(),reports={};
+    let passed=true,available=0;
+    for(const product of ['V75','V86']){
+      const legs=[];
+      for(let legNumber=1;legNumber<=(product==='V75'?7:8);legNumber++){
+        const report=await diagnoseHorseCards(reader.env,now,{product,legNumber,readFacts:readIndexedCurrentGameHorseFacts});
+        const item=report[product];
+        if(legNumber===1&&item?.sampleAvailable===false&&!item.errorStage){reports[product]={sampleAvailable:false};break;}
+        if(legNumber===1){available++;reports[product]={sampleAvailable:true,legs};}
+        legs.push({legNumber,...item});
+        if(!summarizeHorseCardReports(report).passed){passed=false;break;}
+      }
+      if(!passed||reader.hasFailed())break;
+    }
+    passed=passed&&!reader.hasFailed()&&available>0;
     const report={readOnly:true,mode:'indexed',passed,reports,cost:reader.cost,stages:reader.stages,errors:reader.errors};
     const output=JSON.stringify(report);
     console.log(output);
