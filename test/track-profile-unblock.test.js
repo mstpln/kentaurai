@@ -45,7 +45,7 @@ test('track page paints even when optional coverage request never responds',asyn
   new Script(source.slice(a,b)+'\nthis.open=renderTrackDetail;').runInContext(context);
   const painted=await Promise.race([
     context.open('track-a').then(()=>true),
-    Promise.resolve().then(()=>Promise.resolve().then(()=>false))
+    new Promise(resolve=>setTimeout(()=>resolve(false),250))
   ]);
   assert.equal(painted,true,'profile may not wait for coverage');
   assert.match(app.innerHTML,/Synthetic Track/);
