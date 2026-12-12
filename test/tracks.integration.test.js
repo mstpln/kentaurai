@@ -263,7 +263,7 @@ test('track shell is immediately available when historical coverage queries woul
   const normalDB=env.DB;
   const guardedEnv={...env,DB:{
     prepare(sql){
-      if(/COUNT\(DISTINCT r\.id\)|GROUP BY r\.distance_m|COUNT\(rr\.race_entry_id\)/i.test(String(sql))){
+      if(/COUNT\(DISTINCT r\.id\)|GROUP BY r\.distance_m|COUNT\(rr\.race_entry_id\)|ROW_NUMBER\(\) OVER/i.test(String(sql))){
         historicalReads++;
         throw new Error('simulated expensive history must not block profile shell');
       }
@@ -274,6 +274,8 @@ test('track shell is immediately available when historical coverage queries woul
   assert.equal(historicalReads,0);
   assert.equal(detail.name,'Synthetic Track');
   assert.equal(detail.profile.lapLengthM,1000);
+  assert.equal(detail.profileFactsReady,false);
+  assert.equal(detail.profile.width1640M,null);
   assert.equal(detail.coverageReady,false);
   assert.equal(detail.coverage.races,null);
   assert.equal(detail.coverage.resultStarts,null);
@@ -300,19 +302,28 @@ test('deferred coverage matches full track facts with exact official result deno
 test('authenticated production track endpoints split instant shell and deferred coverage',async()=>{
   const {env,db}=createTestEnv();seedTrackData(db);
   env.APP_PASSWORD='synthetic-app-password-with-high-entropy';
+  db.prepare("INSERT INTO track_profile_fact_observations (id,track_id,fact_type,numeric_value,evidence_type,source_type,source_url,verified_at,status) VALUES ('track-fact-test','track-a','width_1640_m',21.5,'verified','measurement','https://example.test/measurement','2026-09-11T00:00:00Z','active')").run();
   const base='https://example.test/app/api/tracks/track-a';
   const unauth=await releaseWorker.fetch(new Request(base),env);
   assert.equal(unauth.status,401);
   const unauthCoverage=await releaseWorker.fetch(new Request(base+'/coverage'),env);
   assert.equal(unauthCoverage.status,401);
+  const unauthFacts=await releaseWorker.fetch(new Request(base+'/profile-facts'),env);
+  assert.equal(unauthFacts.status,401);
   const cookie=(await createAppSessionCookie(env)).split(';')[0];
   const shellResponse=await releaseWorker.fetch(new Request(base,{headers:{cookie}}),env);
   assert.equal(shellResponse.status,200);
   const shell=await shellResponse.json();
   assert.equal(shell.name,'Synthetic Track');
   assert.equal(shell.profile.lapLengthM,1000);
+  assert.equal(shell.profile.width1640M,null);
+  assert.equal(shell.profileFactsReady,false);
   assert.equal(shell.coverageReady,false);
   assert.equal(shell.coverage.races,null);
+  const factsResponse=await releaseWorker.fetch(new Request(base+'/profile-facts',{headers:{cookie}}),env);
+  assert.equal(factsResponse.status,200);
+  const facts=await factsResponse.json();
+  assert.equal(facts.profile.width1640M,21.5);
   const coverageResponse=await releaseWorker.fetch(new Request(base+'/coverage',{headers:{cookie}}),env);
   assert.equal(coverageResponse.status,200);
   const stats=await coverageResponse.json();
