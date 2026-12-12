@@ -68,7 +68,7 @@ test('track request timeout aborts the underlying fetch and clears the timer', a
       });
     }
   });
-  new Script(source.slice(start, end) + '\\n globalThis.run = trackApiWithTimeout;').runInContext(context);
+  new Script(source.slice(start, end) + '\n globalThis.run = trackApiWithTimeout;').runInContext(context);
   const result = context.run('/tracks/test');
   assert.equal(timers.length, 1);
   timers[0]();
