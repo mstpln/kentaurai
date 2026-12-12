@@ -388,6 +388,10 @@ test('verified live official horse age overrides a conflicting imported birth ye
   db.prepare("INSERT INTO normalized_observations (id,entity_type,entity_id,source_record_id,observed_at,fields_json,quality_status) VALUES ('age_live','horse','horse_1','src_current','2099-09-19T09:05:00Z','{\"ageYears\":5}','normalized_verified_subset')").run();
   let horse = (await getUpcomingGameLeg(env, 'round_up', 1)).entries[0];
   assert.equal(horse.age, 5, 'the current game official age is more authoritative than old inferred birth year');
+  db.prepare("UPDATE source_records SET fetched_at='2099-09-21T09:05:00Z' WHERE id='src_current'").run();
+  horse = (await getUpcomingGameLeg(env, 'round_up', 1)).entries[0];
+  assert.equal(horse.age, 3, 'an observation entered before cutoff but first fetched afterwards cannot leak backwards');
+  db.prepare("UPDATE source_records SET fetched_at='2099-09-19T09:05:00Z' WHERE id='src_current'").run();
   db.prepare("UPDATE normalized_observations SET observed_at='2099-09-21T09:05:00Z' WHERE id='age_live'").run();
   horse = (await getUpcomingGameLeg(env, 'round_up', 1)).entries[0];
   assert.equal(horse.age, 3, 'a post-cutoff age observation must not leak into pre-race context');
