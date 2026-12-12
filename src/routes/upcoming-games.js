@@ -587,8 +587,7 @@ export async function getUpcomingGameLeg(env, roundId, legNumber) {
       const firstPrizeCoverage = {
         knownStarts:firstPrizeCount,
         careerStarts:lifeStarts,
-        complete:completeFirstPrizeCoverage,
-        sourceConflict:candidateLifeStarts != null && !validLifeStarts
+        complete:completeFirstPrizeCoverage
       };
 
       const buildYearSummary = (year, snap) => {
