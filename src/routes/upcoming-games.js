@@ -434,14 +434,13 @@ export async function getUpcomingGameLeg(env, roundId, legNumber) {
   // Include current/previous years and lifetime records.
   const [{ results:statSnapshots }, { results:recordSnapshots }, { results:priorResults }, { results:moneyObservations }] = await Promise.all([
     env.DB.prepare(`
-      WITH scoped_stats AS (
+      WITH current_horses AS (
+        SELECT DISTINCT horse_id FROM race_entries WHERE race_id=?
+      ), scoped_stats AS (
         SELECT hss.*
-        FROM horse_stat_snapshots hss
+        FROM current_horses ch
+        JOIN horse_stat_snapshots hss ON hss.horse_id=ch.horse_id
         WHERE hss.snapshot_scope IN ('life', ?, ?)
-          AND EXISTS (
-            SELECT 1 FROM race_entries current_re
-            WHERE current_re.race_id=? AND current_re.horse_id=hss.horse_id
-          )
       ), stat_events AS (
         SELECT scoped_stats.*,
           scoped_stats.observed_at AS effective_observed_at,
@@ -480,7 +479,7 @@ export async function getUpcomingGameLeg(env, roundId, legNumber) {
         AND julianday(hss_source.fetched_at)<=julianday(?)
       ORDER BY cur.horse_id,hss.snapshot_scope,
         julianday(hss.effective_observed_at) DESC,hss.effective_source_record_id DESC,hss.id DESC
-    `).bind(prevYearScope, currentYearScope, leg.raceId, targetStart, leg.raceId, targetStart, targetStart).all(),
+    `).bind(leg.raceId, prevYearScope, currentYearScope, targetStart, leg.raceId, targetStart, targetStart).all(),
     env.DB.prepare(`
       SELECT cur.horse_id,hrs.start_method,hrs.distance_group,hrs.time_minutes,hrs.time_seconds,hrs.time_tenths
       FROM race_entries cur
