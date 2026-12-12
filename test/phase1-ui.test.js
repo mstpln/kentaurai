@@ -275,7 +275,8 @@ test('starter cards render verified scratch, handicap and equipment states rathe
   const context = {
     expandedHorses: new Set(), formScores: new Map(), profiles: new Map(),
     localData: { notes: [] }, esc1: (value) => String(value),
-    formSequence: () => [], formHtml: () => '<span>–</span>',
+    formSequence: (starts) => starts.map(start=>String(start.placing)),
+    formHtml: (values) => '<span>'+(values.length?values.join('-'):'–')+'</span>',
     metric: (label, value) => '<div>' + label + ':' + value + '</div>',
     pace1: (value) => value ?? '–', pct1: (value) => String(value)
   };
@@ -303,7 +304,11 @@ test('starter cards render verified scratch, handicap and equipment states rathe
   assert.match(verified, /aria-label="Barfota"/);
   assert.match(verified, /aria-label="Skor på"/);
   assert.match(verified, /p1-equipment-changed/);
-  assert.match(html, /sequenceHost\.innerHTML=formHtml/);
+  context.profiles.set('horse-1',{starts:[{placing:99}]});
+  const withForm=context.card({...example,recentStarts:[{placing:1},{placing:2}]},{},{},false);
+  assert.match(withForm,/data-p1-form-sequence="horse-1"><span>1-2<\/span>/);
+  assert.doesNotMatch(withForm,/<span>99<\/span>/);
+  assert.doesNotMatch(html,/sequenceHost\.innerHTML=formHtml/);
 });
 
 
