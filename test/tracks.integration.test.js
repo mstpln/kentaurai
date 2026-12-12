@@ -5,6 +5,7 @@ import worker from '../src/worker-settings.js';
 import { createAppSessionCookie } from '../src/app-auth.js';
 import {
   getTrackDetail,
+  getTrackCoverage,
   getTrackHomeTrainers,
   getTrackLaneStats,
   listTracks,
@@ -252,4 +253,44 @@ test('track statistics exclude unverified results while retaining factual start 
   const detail=await getTrackDetail(env,'track-a',{includeHomeTrainerCount:false});
   assert.equal(detail.coverage.starts,8);
   assert.equal(detail.coverage.resultStarts,7);
+});
+
+
+test('track shell is immediately available when historical coverage queries would stall',async()=>{
+  const {env,db}=createTestEnv();seedTrackData(db);
+  let historicalReads=0;
+  const normalDB=env.DB;
+  const guardedEnv={...env,DB:{
+    prepare(sql){
+      if(/COUNT\(DISTINCT r\.id\)|GROUP BY r\.distance_m|COUNT\(rr\.race_entry_id\)/i.test(String(sql))){
+        historicalReads++;
+        throw new Error('simulated expensive history must not block profile shell');
+      }
+      return normalDB.prepare(sql);
+    }
+  }};
+  const detail=await getTrackDetail(guardedEnv,'track-a',{includeHomeTrainerCount:false,includeCoverage:false});
+  assert.equal(historicalReads,0);
+  assert.equal(detail.name,'Synthetic Track');
+  assert.equal(detail.profile.lapLengthM,1000);
+  assert.equal(detail.coverageReady,false);
+  assert.equal(detail.coverage.races,null);
+  assert.equal(detail.coverage.resultStarts,null);
+  assert.deepEqual(detail.distanceGroups,[]);
+});
+
+test('deferred coverage matches full track facts with exact official result denominators',async()=>{
+  const {env,db}=createTestEnv();seedTrackData(db);
+  db.prepare("UPDATE race_results SET result_status='provisional' WHERE race_entry_id='entry-1'").run();
+  const deferred=await getTrackCoverage(env,'track-a');
+  const full=await getTrackDetail(env,'track-a',{includeHomeTrainerCount:false});
+  assert.equal(deferred.coverage.races,6);
+  assert.equal(deferred.coverage.starts,8);
+  assert.equal(deferred.coverage.resultStarts,7);
+  assert.equal(deferred.coverage.racesWithResults,6);
+  assert.equal(deferred.coverage.racesWithResults,full.coverage.racesWithResults);
+  assert.equal(deferred.coverage.starts,full.coverage.starts);
+  assert.equal(deferred.coverage.resultStarts,full.coverage.resultStarts);
+  assert.deepEqual(deferred.distanceGroups,full.distanceGroups);
+  assert.equal(await getTrackCoverage(env,'missing-track'),null);
 });
