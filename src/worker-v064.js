@@ -223,6 +223,17 @@ export default {
       } catch (error) { console.error(error); return json({ error: 'request_failed', message: error.message }, 400); }
     }
 
+    // Private detailed measurements are optional, not part of the one-query shell.
+    const trackFactsMatch=path.match(/^\/app\/api\/tracks\/([^/]+)\/profile-facts$/);
+    if(request.method==='GET' && trackFactsMatch){
+      const denied=await requireSession(request,env);if(denied)return denied;
+      try{
+        const data=await getTrackDetailV064(env,decodeURIComponent(trackFactsMatch[1]),
+          {includeHomeTrainerCount:false,includeCoverage:false});
+        return data?json({profile:data.profile,description:data.description}):json({error:'not_found'},404);
+      }catch(error){console.error(error);return json({error:'request_failed'},503)}
+    }
+
     // Load the historical numbers after the track profile is already visible.
     // This private endpoint cannot block the core track-detail page.
     const trackCoverageMatch = path.match(/^\/app\/api\/tracks\/([^/]+)\/coverage$/);
@@ -237,7 +248,7 @@ export default {
     const trackDetailMatch = path.match(/^\/app\/api\/tracks\/([^/]+)$/);
     if (request.method === 'GET' && trackDetailMatch) {
       const denied = await requireSession(request, env); if (denied) return denied;
-      try { const data = await getTrackDetailV064(env, decodeURIComponent(trackDetailMatch[1]), { includeHomeTrainerCount: false, includeCoverage: false }); return data ? json(data) : json({ error: 'not_found' }, 404); }
+      try { const data = await getTrackDetailV064(env, decodeURIComponent(trackDetailMatch[1]), { includeHomeTrainerCount: false, includeCoverage: false, includeProfileFacts: false }); return data ? json(data) : json({ error: 'not_found' }, 404); }
       catch (error) { console.error(error); return json({ error: 'request_failed', message: error.message }, 400); }
     }
 
