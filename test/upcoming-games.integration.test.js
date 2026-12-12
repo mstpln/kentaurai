@@ -171,16 +171,16 @@ test('upcoming leg uses fastest first 200 from matching start method and fastest
 test('career money per start matches verified official ATG values and suppresses partial-first-prize averages', async () => {
   const { env, db } = createTestEnv();
   seedUpcoming(db);
-  db.prepare("UPDATE horses SET career_earnings_sek=291297,birth_year=2096 WHERE id='horse_1'").run();
+  db.prepare("UPDATE horses SET career_earnings_sek=235199,birth_year=2096 WHERE id='horse_1'").run();
   db.prepare("INSERT INTO horse_profile_snapshots (id,horse_id,observed_at,age_years,source_record_id) VALUES ('age_now','horse_1','2099-09-19T09:05:00Z',5,'src_current')").run();
-  db.prepare("INSERT INTO horse_stat_snapshots (id,horse_id,observed_at,snapshot_scope,starts,earnings_raw,earnings_per_start_raw,wins,win_percentage_raw,source_record_id) VALUES ('life_stats','horse_1','2099-09-19T09:05:00Z','life',30,291297,9709,4,1300,'src_current')").run();
+  db.prepare("INSERT INTO horse_stat_snapshots (id,horse_id,observed_at,snapshot_scope,starts,earnings_raw,earnings_per_start_raw,wins,win_percentage_raw,source_record_id) VALUES ('life_stats','horse_1','2099-09-19T09:05:00Z','life',30,235199,7839,4,1300,'src_current')").run();
   db.prepare("INSERT INTO horse_stat_snapshots (id,horse_id,observed_at,snapshot_scope,stat_year,starts,wins,seconds,thirds,source_record_id) VALUES ('yr_old','horse_1','2099-09-19T09:05:00Z','year:2098',2098,15,1,1,3,'src_current'),('yr_now','horse_1','2099-09-19T09:05:00Z','year:2099',2099,5,1,2,0,'src_current')").run();
   db.prepare("INSERT INTO race_entries (id,race_id,horse_id,start_number,scratched) VALUES ('entry_no_history','race_1','horse_2',9,0)").run();
 
   const result = await getUpcomingGameLeg(env, 'round_up', 1);
   const horse = result.entries.find(e => e.horseId === 'horse_1');
-  assert.equal(horse.careerEarningsSek, 291297);
-  assert.equal(horse.averageEarningsPerStartSek, 9709, 'use the official floor-based SEK/start field, not 9710 or partial history');
+  assert.equal(horse.careerEarningsSek, 235199);
+  assert.equal(horse.averageEarningsPerStartSek, 7839, 'use the official floor-based SEK/start field, not 7840 or partial history');
   assert.equal(horse.averageFirstPrizeSek, null, 'three stored race prizes do not prove thirty career starts');
   assert.deepEqual(horse.firstPrizeCoverage, { knownStarts:3, careerStarts:30, complete:false });
   assert.equal(horse.careerWinRate, 0.13, 'the official career win percentage outranks the partial local record');
@@ -219,13 +219,13 @@ test('first-prize career mean is only available when every career start has a ve
 test('career earnings fallback uses verified lifetime statistics and truncates like official kr/start', async () => {
   const { env, db } = createTestEnv();
   seedUpcoming(db);
-  db.prepare("UPDATE horses SET career_earnings_sek=281300 WHERE id='horse_1'").run();
-  db.prepare("INSERT INTO horse_stat_snapshots (id,horse_id,observed_at,snapshot_scope,starts,earnings_raw,source_record_id) VALUES ('life_stats','horse_1','2099-09-19T09:05:00Z','life',20,281300,'src_current')").run();
+  db.prepare("UPDATE horses SET career_earnings_sek=230059 WHERE id='horse_1'").run();
+  db.prepare("INSERT INTO horse_stat_snapshots (id,horse_id,observed_at,snapshot_scope,starts,earnings_raw,source_record_id) VALUES ('life_stats','horse_1','2099-09-19T09:05:00Z','life',20,230059,'src_current')").run();
   let horse = (await getUpcomingGameLeg(env, 'round_up', 1)).entries[0];
-  assert.equal(horse.averageEarningsPerStartSek, 14065);
-  db.prepare("UPDATE horse_stat_snapshots SET earnings_raw=281301 WHERE id='life_stats'").run();
+  assert.equal(horse.averageEarningsPerStartSek, 11502);
+  db.prepare("UPDATE horse_stat_snapshots SET earnings_raw=230058 WHERE id='life_stats'").run();
   horse = (await getUpcomingGameLeg(env, 'round_up', 1)).entries[0];
-  assert.equal(horse.averageEarningsPerStartSek, 14065, 'official SEK-per-start is truncated, not rounded');
+  assert.equal(horse.averageEarningsPerStartSek, 11502, 'official SEK-per-start is truncated, not rounded');
   db.prepare("DELETE FROM horse_stat_snapshots WHERE id='life_stats'").run();
   horse = (await getUpcomingGameLeg(env, 'round_up', 1)).entries[0];
   assert.equal(horse.averageEarningsPerStartSek, null, 'partial stored results are never a career denominator');
