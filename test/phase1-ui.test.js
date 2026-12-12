@@ -433,6 +433,13 @@ test('upcoming horse cards group Streck and Seger in header, show Pengar, yearly
   assert.match(restored, /Pengar: 328900 kr/);
   assert.match(restored, /Motstridiga officiella belopp/);
   assert.match(restored, /2026: minst 4 \(1-1-0\)/);
+  const disputed=context.card({raceEntryId:'entry-disputed',horseId:'horse-disputed',startNumber:7,
+    yearStats:{prevYear:{year:2025,starts:4,wins:4,seconds:0,thirds:0,partial:true}},
+    annualSourceConflicts:{prevYear:{official:{year:2025,starts:12,wins:3,seconds:2,thirds:1},knownMinimum:{year:2025,starts:4,wins:4,seconds:0,thirds:0},reason:'podium_below_known'}}},
+    {id:'round-1',gameType:'V75',roundDate:'2026-12-12'},{startMethod:'auto'},false);
+  assert.match(disputed,/2025: minst 4 \(4-0-0\)/);
+  assert.match(disputed,/Motstridig årsstatistik/);
+  assert.match(disputed,/ATG 2025: 12 \(3-2-1\)/);
   assert.match(restored, /Intjänat snitt: –/);
   assert.doesNotMatch(restored, /3\/null lopp kända/);
 

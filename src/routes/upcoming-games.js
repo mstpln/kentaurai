@@ -477,7 +477,7 @@ export async function getUpcomingGameLeg(env, roundId, legNumber) {
           AND oso.observed_at=scoped_stats.observed_at)
       )
       SELECT hss.horse_id,hss.snapshot_scope,hss.starts,hss.wins,hss.seconds,hss.thirds,
-        hss.effective_source_record_id,
+        hss.effective_source_record_id,hss_source.external_id AS source_external_id,
         ${sourceDate('hss_source','hss.effective_observed_at')} AS event_date,
         (
           SELECT CAST(json_extract(no.fields_json,'$.careerEarningsSek') AS INTEGER)
@@ -633,11 +633,32 @@ export async function getUpcomingGameLeg(env, roundId, legNumber) {
     }
     return minimum<=starts;
   }
-  const statsByHorse=new Map();
+  const statsByHorse=new Map(),annualConflictsByHorse=new Map(),currentAnnualSeen=new Set();
   for (const snap of [...(rawFacts?.stats||[]),...(statSnapshots||[])]) {
     const known=snap.snapshot_scope==='life'?(knownFinalByHorse.get(snap.horse_id)||emptyCounts())
       :(knownFinalByHorseYear.get(snap.horse_id)?.get(Number(snap.snapshot_scope.slice(5)))||emptyCounts());
-    if (!validAggregate(snap,known)) continue;
+    const valid=validAggregate(snap,known);
+    // An internally plausible aggregate from the exact current game can
+    // disagree with the stored distinct finalized results. Preserve both
+    // facts and explicitly label the lower-bound display. Never silently
+    // replace this contradiction with an older apparently exact total.
+    if (snap.snapshot_scope!=='life'&&snap.source_external_id===gameSourceId) {
+      const key=snap.horse_id+'|'+snap.snapshot_scope;
+      if (!currentAnnualSeen.has(key)) {
+        currentAnnualSeen.add(key);
+        if (!valid&&validAggregate(snap,emptyCounts())) {
+          const year=Number(snap.snapshot_scope.slice(5));
+          const official={year,starts:Number(snap.starts),wins:snap.wins==null?null:Number(snap.wins),
+            seconds:snap.seconds==null?null:Number(snap.seconds),thirds:snap.thirds==null?null:Number(snap.thirds)};
+          const knownMinimum={year,starts:known.starts,wins:known.wins,seconds:known.seconds,thirds:known.thirds};
+          const reason=official.starts<known.starts?'starts_below_known':
+            placingKeys.some(name=>official[name]!=null&&official[name]<known[name])?'podium_below_known':'capacity_below_known';
+          if (!annualConflictsByHorse.has(snap.horse_id)) annualConflictsByHorse.set(snap.horse_id,new Map());
+          annualConflictsByHorse.get(snap.horse_id).set(year,{official,knownMinimum,reason});
+        }
+      }
+    }
+    if (!valid) continue;
     if (!statsByHorse.has(snap.horse_id)) statsByHorse.set(snap.horse_id,new Map());
     const scopes=statsByHorse.get(snap.horse_id);
     if (!scopes.has(snap.snapshot_scope)) scopes.set(snap.snapshot_scope,[]);
@@ -754,7 +775,10 @@ export async function getUpcomingGameLeg(env, roundId, legNumber) {
         complete:completeFirstPrizeCoverage
       };
 
+      const yearConflicts=annualConflictsByHorse.get(row.horse_id)||new Map();
       const buildYearSummary = (year, snap) => {
+        const conflict=yearConflicts.get(year);
+        if (conflict) return {...conflict.knownMinimum,partial:true};
         if (snap && snap.starts != null && Number.isSafeInteger(Number(snap.starts))
           && Number(snap.starts) >= (verifiedYearStarts.get(year) || 0)) {
           const knownPlacings = [snap.wins,snap.seconds,snap.thirds].filter(value => value != null).map(Number);
@@ -807,6 +831,10 @@ export async function getUpcomingGameLeg(env, roundId, legNumber) {
         yearStats:{
           prevYear:buildYearSummary(prevYear, prevSnap),
           currentYear:buildYearSummary(currentYear, currSnap)
+        },
+        annualSourceConflicts:{
+          prevYear:yearConflicts.get(prevYear)||null,
+          currentYear:yearConflicts.get(currentYear)||null
         },
         matchingRecord:{
           value:bestRecord?.value || null,

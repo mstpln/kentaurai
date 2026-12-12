@@ -70,7 +70,8 @@ export async function readCurrentGameHorseFacts(env, round, leg, cutoff, entries
           if (!aggregate) continue;
           stats.push({horse_id:row.horse_id,snapshot_scope:scope,starts:aggregate.starts,
             wins:aggregate.wins,seconds:aggregate.seconds,thirds:aggregate.thirds,
-            effective_source_record_id:source.id,event_date:round.roundDate,verified_career_earnings_sek:amount});
+            effective_source_record_id:source.id,source_external_id:source.external_id,
+            event_date:round.roundDate,verified_career_earnings_sek:amount});
         } catch { /* A malformed optional aggregate is unknown, not zero. */ }
       }
       const lifetime=horse.statistics?.life?.records;
