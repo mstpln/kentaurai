@@ -461,9 +461,11 @@ export async function getUpcomingGameLeg(env, roundId, legNumber) {
       JOIN race_entries hre ON hre.horse_id=cur.horse_id AND hre.id<>cur.id AND COALESCE(hre.scratched,0)=0
       JOIN races hr ON hr.id=hre.race_id
       JOIN race_results rr ON rr.race_entry_id=hre.id
+      LEFT JOIN source_records result_source ON result_source.id=rr.source_record_id
       WHERE cur.race_id=?
         AND ${priorRaceCondition('hr')}
-    `).bind(leg.raceId, targetStart, round.roundDate).all()
+        AND (rr.source_record_id IS NULL OR datetime(result_source.fetched_at)<=datetime(?))
+    `).bind(leg.raceId, targetStart, round.roundDate, targetStart).all()
   ]);
 
   const statsByHorse = new Map();
