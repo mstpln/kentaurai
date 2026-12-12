@@ -721,7 +721,8 @@ export async function getTrackAnalysisV1(env,trackIdValue,options={}){
     if(!track.country_code || (!exactPos.length && !exactScen.length && !exactEarly.length)){
       return {exactPos,baselinePos:[],exactScen,baselineScen:[],exactEarly,baselineEarly:[]};
     }
-    const cacheKey=`${track.country_code}|${context.startMethod}|${context.distanceGroup}|${context.asOf||''}`;
+    const requested={position:exactPos.length>0,scenario:exactScen.length>0,early:exactEarly.length>0};
+    const cacheKey=`${track.country_code}|${context.startMethod}|${context.distanceGroup}|${context.asOf||''}|${Number(requested.position)}${Number(requested.scenario)}${Number(requested.early)}`;
     let population=populationCache?.get(cacheKey);
     if(!population){
       population=(async()=>{
@@ -731,9 +732,11 @@ export async function getTrackAnalysisV1(env,trackIdValue,options={}){
         // track, for any context with actual track evidence. Shard by year to
         // avoid unbounded single-query country scans.
         for(const shard of shards){
-          pos.push(...await loadPositionRows(env,{countryCode:track.country_code,...context,...shard}));
-          scen.push(...await loadScenarioRows(env,{countryCode:track.country_code,...context,...shard}));
-          early.push(...await loadEarly500Rows(env,{countryCode:track.country_code,...context,...shard}));
+          // Do not load country-wide evidence families that cannot be compared
+          // to any measurements on the selected track. Cache by family mask.
+          if(requested.position)pos.push(...await loadPositionRows(env,{countryCode:track.country_code,...context,...shard}));
+          if(requested.scenario)scen.push(...await loadScenarioRows(env,{countryCode:track.country_code,...context,...shard}));
+          if(requested.early)early.push(...await loadEarly500Rows(env,{countryCode:track.country_code,...context,...shard}));
         }
         return {pos,scen,early};
       })();
