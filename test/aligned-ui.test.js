@@ -72,8 +72,8 @@ test('Bana Spårstatistik follows the canonical filter icon and dropdown interac
   assert.match(html, /data-canonical-track-class-filters="true"/);
   assert.match(html, /document\.querySelectorAll\('\[data-track-race-scope\]'\)\.forEach\(s=>s\.onchange/);
   assert.match(html, /document\.querySelectorAll\('\[data-track-distance\]'\)\.forEach\(s=>s\.onchange/);
-  assert.match(html, /if\(f\.stlClass!=='all'\)q\.set\('stl_class',f\.stlClass\)/);
-  assert.match(html, /if\(f\.raceType!=='all'\)q\.set\('race_type',f\.raceType\)/);
+  assert.match(html, /if\(requested\.stlClass!=='all'\)q\.set\('stl_class',requested\.stlClass\)/);
+  assert.match(html, /if\(requested\.raceType!=='all'\)q\.set\('race_type',requested\.raceType\)/);
   assert.doesNotMatch(html, /trackFilterButtons/);
 });
 
@@ -131,7 +131,7 @@ test('Bana Bananalys uses the agreed compact filters, winner focus and analysis 
   assert.match(html, /track-analysis-copy ul/);
   assert.match(html, /const copy=\(data\.short_analysis\|\|\[\]\)\.length\?'<ul>'/);
   assert.match(html, /map\(x=>'<li>'\+esc\(x\)\+'<\/li>'\)/);
-  assert.match(html, /Bananalysen kunde inte läsas just nu/);
+  assert.match(html, /Bananalysen kunde inte hämtas/);
   assert.match(html, /current\.startMethod!==requestMethod/);
   assert.match(html, /current\.distanceGroup!==requestDistance/);
   assert.doesNotMatch(html, /Exakt kombination/);
