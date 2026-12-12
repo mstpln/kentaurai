@@ -118,3 +118,21 @@ test('first stored actual start has unknown rest status and form detail is not l
   assert.equal(detail.formLast10.usedStarts,1);assert.equal(detail.formLast10.averagePlacing,12);
   assert.equal(detail.currentStartPoints,null);assert.deepEqual(detail.startPointHistory,[]);
 });
+
+
+test('all-period horse statistics respect historical as-of dates',async()=>{
+  const {db,env}=createTestEnv();seedBase(db);horse(db,'h-asof','Synthetic AsOf Horse');
+  race(db,'r-asof-1','2026-09-10');race(db,'r-asof-2','2026-09-12');
+  entry(db,'e-asof-1','r-asof-1','h-asof',{placing:1,prize:5000});
+  entry(db,'e-asof-2','r-asof-2','h-asof',{placing:5,prize:0});
+  const earlier=await getHorseRankings(env,{mode:'core',period:'all',asOfDate:'2026-09-11'});
+  const before=earlier.rankings.highestWinRate.find(row=>row.id==='h-asof');
+  assert.equal(before.starts,1);
+  assert.equal(before.wins,1);
+  assert.equal(before.winRate,1);
+  const later=await getHorseRankings(env,{mode:'core',period:'all',asOfDate:'2026-09-13'});
+  const after=later.rankings.highestWinRate.find(row=>row.id==='h-asof');
+  assert.equal(after.starts,2);
+  assert.equal(after.wins,1);
+  assert.equal(after.winRate,0.5);
+});

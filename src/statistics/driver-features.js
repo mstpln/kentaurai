@@ -18,6 +18,9 @@ export function voltLaneQuality({ startMethod, actualLane } = {}) {
 
 export function verifiedHandicapBucket({ startMethod, handicapM, actualStartDistanceM, raceDistanceM } = {}) {
   if (canonicalMethod(startMethod) !== 'volt') return null;
+  // Missing numeric facts must not silently become zero via Number(null).
+  if ([handicapM, actualStartDistanceM, raceDistanceM].some(value =>
+    value === null || value === undefined || value === '')) return null;
   const handicap = Number(handicapM);
   const actual = Number(actualStartDistanceM);
   const base = Number(raceDistanceM);
