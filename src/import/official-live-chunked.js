@@ -3,6 +3,7 @@ import { finishImportRun, startImportRun } from './common.js';
 import { validateOfficialGamePayload } from './official-live.js';
 import { markOfficialSourceNormalized, officialSourceCanNormalize } from './official-source-gap.js';
 import { officialScheduledStartAt } from '../official-time.js';
+import { canonicalHorseMoneyUpdateSql, officialHorseMoney } from './official-horse-money.js';
 
 const SOURCE_TYPE = 'official_provider';
 const EXTERNAL_SOURCE = 'official';
@@ -203,7 +204,7 @@ export async function upsertHorse(env, horse, trainerId, ctx) {
   const pedigree = horse.pedigree && typeof horse.pedigree === 'object' ? horse.pedigree : {};
   const owner = maybeText(horse.owner?.name);
   const breeder = maybeText(horse.breeder?.name);
-  const careerEarningsSek = finiteNumber(horse.money);
+  const careerEarningsSek = officialHorseMoney(horse.money);
 
   await env.DB.prepare(`
     INSERT INTO horses
@@ -222,7 +223,7 @@ export async function upsertHorse(env, horse, trainerId, ctx) {
       current_trainer_id = COALESCE(excluded.current_trainer_id, horses.current_trainer_id),
       home_track_id = COALESCE(excluded.home_track_id, horses.home_track_id),
       country_code = COALESCE(excluded.country_code, horses.country_code),
-      career_earnings_sek = COALESCE(excluded.career_earnings_sek, horses.career_earnings_sek),
+      career_earnings_sek = ${canonicalHorseMoneyUpdateSql},
       updated_at = CURRENT_TIMESTAMP
   `).bind(
     id,
@@ -237,7 +238,7 @@ export async function upsertHorse(env, horse, trainerId, ctx) {
     trainerId,
     homeTrackId,
     maybeText(horse.nationality),
-    careerEarningsSek
+    nameConflict ? null : careerEarningsSek, ctx.sourceRecordId
   ).run();
   await env.DB.prepare(`
     INSERT INTO horse_external_ids (horse_id, source_type, external_id)

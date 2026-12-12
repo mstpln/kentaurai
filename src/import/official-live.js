@@ -4,6 +4,7 @@ import { markOfficialSourceNormalized, officialSourceCanNormalize } from './offi
 import { getGameLegCount, normalizeGameType, isSupportedGameDate, V75_RELAUNCH_DATE } from '../game-types.js';
 import { validateGameId, validateIsoDate } from '../provider/official.js';
 import { officialScheduledStartAt } from '../official-time.js';
+import { canonicalHorseMoneyUpdateSql, officialHorseMoney } from './official-horse-money.js';
 
 const SOURCE_TYPE = 'official_provider';
 const EXTERNAL_SOURCE = 'official';
@@ -193,7 +194,7 @@ async function upsertHorse(env, horseValue, trainerId, ctx) {
   const pedigree = horse.pedigree && typeof horse.pedigree === 'object' ? horse.pedigree : {};
   const owner = maybeText(horse.owner?.name);
   const breeder = maybeText(horse.breeder?.name);
-  const careerEarningsSek = finiteNumber(horse.money);
+  const careerEarningsSek = officialHorseMoney(horse.money);
 
   await env.DB.prepare(`
     INSERT INTO horses
@@ -207,15 +208,11 @@ async function upsertHorse(env, horseValue, trainerId, ctx) {
       damsire_name = COALESCE(excluded.damsire_name, horses.damsire_name), breeder = COALESCE(excluded.breeder, horses.breeder),
       owner = COALESCE(excluded.owner, horses.owner), current_trainer_id = COALESCE(excluded.current_trainer_id, horses.current_trainer_id),
       home_track_id = COALESCE(excluded.home_track_id, horses.home_track_id), country_code = COALESCE(excluded.country_code, horses.country_code),
-      career_earnings_sek = CASE
-        WHEN excluded.career_earnings_sek IS NULL THEN horses.career_earnings_sek
-        WHEN horses.career_earnings_sek IS NULL THEN excluded.career_earnings_sek
-        WHEN excluded.career_earnings_sek >= horses.career_earnings_sek THEN excluded.career_earnings_sek
-        ELSE horses.career_earnings_sek END, updated_at = CURRENT_TIMESTAMP
+      career_earnings_sek = ${canonicalHorseMoneyUpdateSql}, updated_at = CURRENT_TIMESTAMP
   `).bind(
     id, name, maybeText(horse.sex), maybeText(horse.color), maybeText(pedigree.father?.name),
     maybeText(pedigree.mother?.name), maybeText(pedigree.grandfather?.name), breeder, owner,
-    trainerId, homeTrackId, maybeText(horse.nationality), careerEarningsSek
+    trainerId, homeTrackId, maybeText(horse.nationality), nameConflict ? null : careerEarningsSek, ctx.sourceRecordId
   ).run();
   await env.DB.prepare(`
     INSERT INTO horse_external_ids (horse_id, source_type, external_id)
