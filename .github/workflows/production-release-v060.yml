@@ -469,17 +469,7 @@ jobs:
           token="$(<"$token_file")"
           denied="$(curl --silent --show-error --max-time 15 --output /dev/null --write-out '%{http_code}' "$WORKER_URL/v1/diagnostics/horse-cards")"
           test "$denied" = 401
-          status="$(curl --silent --show-error --max-time 90 --output "$report" --write-out '%{http_code}' --header "Authorization: Bearer $token" "$WORKER_URL/v1/diagnostics/horse-cards")"
-          REPORT="$report" STATUS="$status" node --input-type=module <<'NODE'
-          import { readFileSync } from 'node:fs';
-          const d=JSON.parse(readFileSync(process.env.REPORT,'utf8'));
-          if(d.readOnly!==true||d.mode!=='raw'||d.deploymentSha!==process.env.GITHUB_SHA||typeof d.passed!=='boolean') {
-            console.error('horse_card_raw_verification_unavailable');process.exit(1);
-          }
-          // The exact reviewed Worker returns only fixed aggregate counters.
-          console.log(JSON.stringify({mode:d.mode,passed:d.passed,reports:d.reports,cost:d.cost}));
-          if(process.env.STATUS!=='200'||!d.passed)process.exit(1);
-          NODE
+          node scripts/verify-deployed-horse-cards.mjs
 
       - name: Verify private app login remains available
         shell: bash

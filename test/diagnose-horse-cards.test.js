@@ -42,6 +42,10 @@ test('horse-card verification capability is scoped to fresh exact-deployment GET
   assert.equal(horseCardVerificationAuthorized(request(HORSE_CARD_VERIFY_PATH,'POST'),env,now),false);
   assert.equal(horseCardVerificationAuthorized(request('/v1/admin/anything'),env,now),false);
   assert.equal(horseCardVerificationAuthorized(request(HORSE_CARD_VERIFY_PATH+'?other=1'),env,now),false);
+  assert.equal(horseCardVerificationAuthorized(request(HORSE_CARD_VERIFY_PATH+'?product=V75&leg=7'),env,now),true);
+  assert.equal(horseCardVerificationAuthorized(request(HORSE_CARD_VERIFY_PATH+'?product=V86&leg=8'),env,now),true);
+  assert.equal(horseCardVerificationAuthorized(request(HORSE_CARD_VERIFY_PATH+'?product=V75&leg=8'),env,now),false);
+  assert.equal(horseCardVerificationAuthorized(request(HORSE_CARD_VERIFY_PATH+'?product=V86&leg=1&round=arbitrary'),env,now),false);
   assert.equal(horseCardVerificationAuthorized(request(),{...env,KENTAURAI_DEPLOY_SHA:'c'.repeat(40)},now),false);
   assert.equal(horseCardVerificationAuthorized(request(),env,now+60001),false);
   assert.equal(horseCardVerificationAuthorized(request(HORSE_CARD_VERIFY_PATH,'GET','Bearer wrong'),env,now),false);

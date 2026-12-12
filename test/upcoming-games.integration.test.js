@@ -649,6 +649,19 @@ for (const gameType of ['V75','V86']) test(gameType+' card independently restore
   assert.equal(raw[gameType].checks.currentYear.matched,1);
   assert.equal(raw[gameType].checks.previousYear.matched,1);
   assert.equal(summarizeHorseCardReports(raw).passed,true);
+  // Sample every leg, including V75 leg seven and V86 leg eight, with
+  // the extended private release comparison on each synthetic payload.
+  for(let legNumber=1;legNumber<=legs;legNumber++){
+    const complete=await diagnoseHorseCards(env,diagnosticDate,{product:gameType,legNumber,includeExtended:true});
+    const report=complete[gameType];
+    assert.equal(summarizeHorseCardReports(complete).passed,true,JSON.stringify(report));
+    assert.equal(report.checks.record.matched,1);
+    assert.equal(report.checks.formSequence.matched,1);
+    assert.equal(report.checks.firstPrizeCoverage.matched,1);
+    assert.equal(report.checks.market.matched,1);
+    assert.equal(report.checks.firstPrize.unknown,1);
+    assert.equal(report.checks.formArithmetic.unknown,1);
+  }
   assert.doesNotMatch(JSON.stringify(raw),/Synthetic Horse|300000|2099-12-19/);
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM horse_stat_snapshots').get().n,0);
   // Four distinct finalized wins contradict the current official prior-year

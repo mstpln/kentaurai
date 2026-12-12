@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import {
   HORSE_FORM_RECENCY_WEIGHTS,
   calculateHorseFormIndex,
+  parsePaceSeconds,
   fieldPercentileScore,
   prizeDifficultyScore,
   relativeChallengeScore,

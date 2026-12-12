@@ -12,9 +12,16 @@ function json(data,status) {
 
 // No permanent admin credential, no query parameters, no mutation routes.
 // The release injects a short-lived capability bound to the exact code SHA.
+// Only fixed product/leg selectors are permitted, never arbitrary IDs or SQL.
+function verificationSelection(url){
+  if(!url.search)return {};
+  const m=/^\?product=(V75|V86)&leg=([1-8])$/.exec(url.search);
+  if(!m||m[1]==='V75'&&m[2]==='8')return null;
+  return {product:m[1],legNumber:Number(m[2])};
+}
 export function horseCardVerificationAuthorized(request,env,now=Date.now()) {
   const url=new URL(request.url);
-  if (request.method!=='GET'||url.pathname!==HORSE_CARD_VERIFY_PATH||url.search) return false;
+  if (request.method!=='GET'||url.pathname!==HORSE_CARD_VERIFY_PATH||!verificationSelection(url)) return false;
   const raw=env?.HORSE_CARD_VERIFY_CAPABILITY;
   if (typeof raw!=='string'||raw.length>512||!Number.isSafeInteger(now)) return false;
   let c;try {c=JSON.parse(raw);} catch {return false;}
@@ -32,7 +39,9 @@ export function horseCardVerificationAuthorized(request,env,now=Date.now()) {
 export async function handleHorseCardVerification(request,env) {
   if (!horseCardVerificationAuthorized(request,env)) return json({error:'unauthorized'},401);
   if (!env.DB||!env.RAW_BUCKET?.get) return json({error:'horse_card_verification_unavailable'},503);
-  // At most one selected first leg per product. Each object is bounded and
+  const selection=verificationSelection(new URL(request.url));
+  // One bounded selected leg per request (legacy no-query first-leg mode
+  // remains supported). Each object is bounded and
   // content-addressed. No raw bytes or identities can enter the response.
   let rawReads=0;
   const bucket={async get(key){
@@ -43,11 +52,14 @@ export async function handleHorseCardVerification(request,env) {
   }};
   try {
     const observed=await observeD1Operation({DB:env.DB,RAW_BUCKET:bucket},'horse_card_release_verification',
-      safeEnv=>diagnoseHorseCards(safeEnv));
+      safeEnv=>diagnoseHorseCards(safeEnv,new Date(),{...selection,includeExtended:true}));
     const summary=summarizeHorseCardReports(observed.value);
-    const passed=summary.passed&&!observed.safetyStop&&observed.metrics.rowsWritten===0;
-    return json({readOnly:true,mode:'raw',deploymentSha:env.KENTAURAI_DEPLOY_SHA,passed,
-      reports:observed.value,cost:{rowsRead:observed.metrics.rowsRead,rowsWritten:observed.metrics.rowsWritten,rawReads}},passed?200:409);
+    const safe=!observed.safetyStop&&observed.metrics.rowsWritten===0;
+    const passed=summary.passed&&safe;
+    const noSample=safe&&selection.product!=null&&selection.legNumber===1
+      &&observed.value[selection.product]?.sampleAvailable===false&&!observed.value[selection.product]?.errorStage;
+    return json({readOnly:true,mode:'raw',deploymentSha:env.KENTAURAI_DEPLOY_SHA,passed,noSample,
+      selection, reports:observed.value,cost:{rowsRead:observed.metrics.rowsRead,rowsWritten:observed.metrics.rowsWritten,rawReads}},passed||noSample?200:409);
   } catch {
     return json({error:'horse_card_verification_unavailable'},503);
   }

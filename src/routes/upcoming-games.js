@@ -100,8 +100,8 @@ export function roundMarketCutoff(round, leg) {
 }
 export function roundFormOptions(round,leg,options={}) {
   const requestedDate=String(options.asOfDate||swedenDateKey());
-  const requestedInstant=options.asOfDate
-    ?Date.parse(normalizeOfficialStockholmTime(requestedDate+'T23:59:59.999')||'')
+  const requestedInstant=options.asOfInstant!=null?Date.parse(options.asOfInstant)
+    :options.asOfDate?Date.parse(normalizeOfficialStockholmTime(requestedDate+'T23:59:59.999')||'')
     :Date.now();
   const cutoff=Date.parse(roundHistoryCutoff(round,leg));
   const asOfInstant=new Date(Math.min(requestedInstant,cutoff)).toISOString();
@@ -862,6 +862,7 @@ export async function getUpcomingGameLeg(env, roundId, legNumber) {
         lane:row.actual_lane == null ? null : Number(row.actual_lane),
         startTier:row.start_tier == null ? null : Number(row.start_tier),
         handicapM:row.handicap_m == null ? 0 : Number(row.handicap_m),
+        actualStartDistanceM:row.actual_start_distance_m == null ? null : Number(row.actual_start_distance_m),
         scratched:Number(row.scratched) === 1,
         betPercent:numeric(row.bet_percent),
         recentStarts:prior.filter(isFinal).slice(0,5).map(item=>{
