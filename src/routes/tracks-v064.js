@@ -132,7 +132,7 @@ export async function getTrackLaneStatsV064(env, id, options = {}) {
       SUM(CASE WHEN rr.race_entry_id IS NOT NULL AND rr.gallop = 1 THEN 1 ELSE 0 END) AS gallops
     FROM race_entries re
     JOIN races r ON r.id = re.race_id
-    LEFT JOIN race_results rr ON rr.race_entry_id = re.id
+    LEFT JOIN race_results rr ON rr.race_entry_id = re.id AND rr.result_status = 'official'
     WHERE ${conditions.join(' AND ')}
     GROUP BY re.actual_lane
     ORDER BY re.actual_lane ASC

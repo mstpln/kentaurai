@@ -710,43 +710,46 @@ export async function getTrackAnalysisV1(env,trackIdValue,options={}){
   const basisContext={startMethod:resolved.startMethod,distanceGroup:resolved.distanceGroup,asOf};
   const sameBasis=resolved.backoffLevel==='exact';
   async function positionFamilies(context){
-    // A country-baseline read already covers almost the whole country. Include
-    // the current track in that one read and split exact/baseline in memory,
-    // eliminating a second broad family of D1 queries.
-    if(track.country_code){
-      const cacheKey=`${track.country_code}|${context.startMethod}|${context.distanceGroup}|${context.asOf||''}`;
-      let population=populationCache?.get(cacheKey);
-      if(!population){
-        population=(async()=>{
-          const shards=await countryDateShards(env,track.country_code,context.asOf);
-          const pos=[],scen=[],early=[];
-          // Country baselines are the widest Bananalys reads in Step 1. Keep
-          // every D1 statement inside one calendar year, then merge rows in
-          // memory. Race entries belong to exactly one date shard, so this is
-          // semantically identical to the former all-history statement.
-          for(const shard of shards){
-            pos.push(...await loadPositionRows(env,{countryCode:track.country_code,...context,...shard}));
-            scen.push(...await loadScenarioRows(env,{countryCode:track.country_code,...context,...shard}));
-            early.push(...await loadEarly500Rows(env,{countryCode:track.country_code,...context,...shard}));
-          }
-          return {pos,scen,early};
-        })();
-        populationCache?.set(cacheKey,population);
-      }
-      const {pos:allPos,scen:allScen,early:allEarly}=await population;
-      return {
-        exactPos:allPos.filter((row)=>row.trackId===trackId),
-        baselinePos:allPos.filter((row)=>row.trackId!==trackId),
-        exactScen:allScen.filter((row)=>row.trackId===trackId),
-        baselineScen:allScen.filter((row)=>row.trackId!==trackId),
-        exactEarly:allEarly.filter((row)=>row.trackId===trackId),
-        baselineEarly:allEarly.filter((row)=>row.trackId!==trackId)
-      };
+    // Check the exact track first. A blank track cannot use national baseline
+    // measurements to manufacture facts, so do not scan nationwide years when
+    // there is no verified position/scenario evidence for this track.
+    const [exactPos,exactScen,exactEarly]=await Promise.all([
+      loadPositionRows(env,{trackId,...context}),
+      loadScenarioRows(env,{trackId,...context}),
+      loadEarly500Rows(env,{trackId,...context})
+    ]);
+    if(!track.country_code || (!exactPos.length && !exactScen.length && !exactEarly.length)){
+      return {exactPos,baselinePos:[],exactScen,baselineScen:[],exactEarly,baselineEarly:[]};
     }
+    const requested={position:exactPos.length>0,scenario:exactScen.length>0,early:exactEarly.length>0};
+    const cacheKey=`${track.country_code}|${context.startMethod}|${context.distanceGroup}|${context.asOf||''}|${Number(requested.position)}${Number(requested.scenario)}${Number(requested.early)}`;
+    let population=populationCache?.get(cacheKey);
+    if(!population){
+      population=(async()=>{
+        const shards=await countryDateShards(env,track.country_code,context.asOf);
+        const pos=[],scen=[],early=[];
+        // Preserve the full same-country comparison, including the selected
+        // track, for any context with actual track evidence. Shard by year to
+        // avoid unbounded single-query country scans.
+        for(const shard of shards){
+          // Do not load country-wide evidence families that cannot be compared
+          // to any measurements on the selected track. Cache by family mask.
+          if(requested.position)pos.push(...await loadPositionRows(env,{countryCode:track.country_code,...context,...shard}));
+          if(requested.scenario)scen.push(...await loadScenarioRows(env,{countryCode:track.country_code,...context,...shard}));
+          if(requested.early)early.push(...await loadEarly500Rows(env,{countryCode:track.country_code,...context,...shard}));
+        }
+        return {pos,scen,early};
+      })();
+      populationCache?.set(cacheKey,population);
+    }
+    const {pos:allPos,scen:allScen,early:allEarly}=await population;
     return {
-      exactPos:await loadPositionRows(env,{trackId,...context}),baselinePos:[],
-      exactScen:await loadScenarioRows(env,{trackId,...context}),baselineScen:[],
-      exactEarly:await loadEarly500Rows(env,{trackId,...context}),baselineEarly:[]
+      exactPos,
+      baselinePos:allPos.filter(row=>row.trackId!==trackId),
+      exactScen,
+      baselineScen:allScen.filter(row=>row.trackId!==trackId),
+      exactEarly,
+      baselineEarly:allEarly.filter(row=>row.trackId!==trackId)
     };
   }
   const exactFamilies=await positionFamilies(selectedContext);

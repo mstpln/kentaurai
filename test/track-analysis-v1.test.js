@@ -352,3 +352,62 @@ test('500m track analysis uses context-appropriate checkpoint indexes', () => {
   assert.match(loader,/idx_position_checkpoints_track_analysis/);
   assert.match(loader,/const checkpointIndex = trackId/);
 });
+
+
+test('track with no verified X-Labs data avoids nationwide baseline reads without fabricating rates', async () => {
+  const {env,db}=createTestEnv();
+  seedTrackAnalysis(db);
+  db.prepare("DELETE FROM race_position_checkpoints WHERE race_entry_id IN (SELECT re.id FROM race_entries re JOIN races r ON r.id=re.race_id WHERE r.track_id='track-a')").run();
+  db.prepare("DELETE FROM race_positions WHERE race_entry_id IN (SELECT re.id FROM race_entries re JOIN races r ON r.id=re.race_id WHERE r.track_id='track-a')").run();
+  let nationwideQueries=0;
+  const original=env.DB;
+  env.DB={
+    prepare(sql){
+      if(String(sql).includes('t.country_code = ?')){
+        nationwideQueries++;
+        throw new Error('nationwide scan must be skipped when no exact measurement exists');
+      }
+      return original.prepare(sql);
+    }
+  };
+  const data=await getTrackAnalysisV1(env,'track-a',{startMethod:'all',distanceGroup:'all'});
+  assert.equal(nationwideQueries,0);
+  assert.equal(data.selected_sample.races,0);
+  assert.equal(data.coverage.position_200m.observations,0);
+  assert.ok(data.coverage.eligible.official_starts>0);
+  for(const section of data.start_position_200m.sections){
+    assert.equal(section.observations,0);
+    for(const lane of section.rows){
+      assert.equal(lane.observations,0);
+      assert.equal(lane.lead_rate,null);
+      assert.equal(lane.baseline.observations,0);
+      assert.equal(lane.baseline.lead_rate,null);
+    }
+  }
+});
+
+
+test('scenario-only track loads only relevant same-country evidence family', async () => {
+  const {env,db}=createTestEnv();
+  seedTrackAnalysis(db);
+  db.prepare("DELETE FROM race_position_checkpoints WHERE race_entry_id IN (SELECT re.id FROM race_entries re JOIN races r ON r.id=re.race_id WHERE r.track_id='track-a')").run();
+  const original=env.DB;
+  let countryPositionReads=0;
+  let countryScenarioReads=0;
+  env.DB={
+    prepare(sql){
+      const text=String(sql);
+      if(text.includes('t.country_code = ?')){
+        if(text.includes('FROM eligible_entries e') && text.includes('race_position_checkpoints'))countryPositionReads++;
+        if(text.includes('FROM eligible_entries e') && text.includes('race_positions rp'))countryScenarioReads++;
+      }
+      return original.prepare(sql);
+    }
+  };
+  const data=await getTrackAnalysisV1(env,'track-a',{startMethod:'auto',distanceGroup:'2140'});
+  assert.equal(countryPositionReads,0);
+  assert.ok(countryScenarioReads>0);
+  assert.equal(data.coverage.position_200m.observations,0);
+  assert.ok(data.coverage.trip_scenario.observations>0);
+  assert.equal(data.selected_sample.races,30);
+});
