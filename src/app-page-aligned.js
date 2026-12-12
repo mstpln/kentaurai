@@ -186,7 +186,7 @@ async function trackAnalysisView(detail){
   bindTrackAnalysisFilters(detail);
   const q=new URLSearchParams({start_method:requestMethod,distance_group:requestDistance});
   try{
-    const data=await api('/tracks/'+encodeURIComponent(detail.id)+'/analysis?'+q.toString());
+    const data=await trackApiWithTimeout('/tracks/'+encodeURIComponent(detail.id)+'/analysis?'+q.toString());
     const current=trackAnalysisFiltersFor(detail);
     if(requestId!==trackPanelRequest||state.trackDetail!==detail.id||state.trackTab!=='analysis'||current.startMethod!==requestMethod||current.distanceGroup!==requestDistance)return;
     const target=document.getElementById('trackAnalysisBody');
@@ -220,7 +220,7 @@ async function trackLaneView(detail){
   if(requested.stlClass!=='all')q.set('stl_class',requested.stlClass);
   if(requested.raceType!=='all')q.set('race_type',requested.raceType);
   try{
-    const data=await api('/tracks/'+encodeURIComponent(detail.id)+'/lane-stats?'+q.toString());
+    const data=await trackApiWithTimeout('/tracks/'+encodeURIComponent(detail.id)+'/lane-stats?'+q.toString());
     if(requestId!==trackPanelRequest||state.trackDetail!==detail.id||state.trackTab!=='lanes')return;
     if(!data||!Array.isArray(data.rows))throw new Error('invalid_track_lane_response');
     const withResults=Number(data.totals?.resultStarts||0);
@@ -238,7 +238,7 @@ async function trackHomeView(detail){
   const requestId=++trackPanelRequest,key=trackFilterKey(detail.id),offset=Number(state.trackTrainerOffsets[key]||0);
   replaceTrackTabBody('<div class="card stat-filter-loading" role="status">Läser hemmatränare…</div>');
   try{
-    const data=await api('/tracks/'+encodeURIComponent(detail.id)+'/home-trainers?limit=20&offset='+offset);
+    const data=await trackApiWithTimeout('/tracks/'+encodeURIComponent(detail.id)+'/home-trainers?limit=20&offset='+offset);
     if(requestId!==trackPanelRequest||state.trackDetail!==detail.id||state.trackTab!=='home')return;
     if(!data||!Array.isArray(data.items))throw new Error('invalid_track_trainer_response');
     if(data.total>0&&!data.items.length&&offset>0){
@@ -259,15 +259,16 @@ function replaceTrackTabBody(html){const host=document.getElementById('trackTabB
 function bindTrackTabs(detail){document.querySelectorAll('[data-track-tab]').forEach(b=>b.onclick=()=>{trackPanelRequest++;state.trackTab=b.dataset.trackTab;renderTrackDetail(detail.id,detail)})}
 function patchTrackHistory(id,tab){const current=history.state;if(!current||current.marker!=='kentaurai-nav-v1'||!current.view)return;history.replaceState({...current,view:{...current.view,page:'tracks',trackDetail:id||null,trackTab:tab||'overview'},signature:JSON.stringify({...current.view,page:'tracks',trackDetail:id||null,trackTab:tab||'overview'})},'')}
 async function openTrackDetail(id){trackPanelRequest++;state.trackDetail=id;state.trackTab='overview';state.trackTrainerOffsets[trackFilterKey(id)]=0;return renderTrackDetail(id)}
-async function requestTrackDetail(id){
+async function trackApiWithTimeout(path){
   let timeoutId;
-  try {
+  try{
     return await Promise.race([
-      api('/tracks/'+encodeURIComponent(id)),
-      new Promise((_,reject)=>{timeoutId=setTimeout(()=>reject(new Error('track_detail_timeout')),15000)})
+      api(path),
+      new Promise((_,reject)=>{timeoutId=setTimeout(()=>reject(new Error('track_request_timeout')),15000)})
     ]);
-  } finally {clearTimeout(timeoutId)}
+  }finally{clearTimeout(timeoutId)}
 }
+function requestTrackDetail(id){return trackApiWithTimeout('/tracks/'+encodeURIComponent(id))}
 async function renderTrackDetail(id,cached=null){
   state.detail=null;state.gameDetail=null;state.gameSystemId=null;state.trackDetail=id;state.page='tracks';setNav('tracks');
   let detail=cached;
