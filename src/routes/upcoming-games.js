@@ -431,7 +431,7 @@ export async function getUpcomingGameLeg(env, roundId, legNumber) {
   const prevYearScope = `year:${prevYear}`;
 
   // Batched official stat snapshots (life + current/previous year) and life records.
-  const [{ results:statSnapshots }, { results:recordSnapshots }, { results:priorResults }] = await Promise.all([
+  const [{ results:statSnapshots }, { results:recordSnapshots }, { results:priorResults }, { results:moneyObservations }] = await Promise.all([
     env.DB.prepare(`
       SELECT cur.horse_id,hss.snapshot_scope,hss.starts,hss.wins,hss.seconds,hss.thirds,
         hss.earnings_raw,hss.earnings_per_start_raw,hss.win_percentage_raw,
@@ -478,8 +478,41 @@ export async function getUpcomingGameLeg(env, roundId, legNumber) {
       WHERE cur.race_id=?
         AND ${priorRaceCondition('hr')}
         AND (rr.source_record_id IS NULL OR datetime(result_source.fetched_at)<=datetime(?))
-    `).bind(leg.raceId, targetStart, round.roundDate, targetStart).all()
+    `).bind(leg.raceId, targetStart, round.roundDate, targetStart).all(),
+    // Historical game payloads preserve immutable horse.money observations.
+    // The mutable horses table is not an as-of money source: subsequent
+    // captures can report lower contradictory values for a cumulative field.
+    env.DB.prepare(`
+      SELECT cur.horse_id,CAST(json_extract(no.fields_json,'$.careerEarningsSek') AS INTEGER) AS money_sek,
+        sr.fetched_at AS source_fetched_at
+      FROM race_entries cur
+      JOIN normalized_observations no ON no.entity_type='horse' AND no.entity_id=cur.horse_id
+      JOIN source_records sr ON sr.id=no.source_record_id
+      WHERE cur.race_id=?
+        AND no.quality_status='normalized_verified_subset'
+        AND sr.source_type='official_provider'
+        AND sr.quality_status='normalized_verified_subset'
+        AND julianday(no.observed_at)<=julianday(?)
+        AND julianday(sr.fetched_at)<=julianday(?)
+        AND json_type(no.fields_json,'$.careerEarningsSek')='integer'
+        AND CAST(json_extract(no.fields_json,'$.careerEarningsSek') AS INTEGER)>=0
+      ORDER BY cur.horse_id,julianday(sr.fetched_at) DESC,no.id DESC
+    `).bind(leg.raceId, targetStart, targetStart).all()
   ]);
+
+  const moneyByHorse = new Map();
+  for (const observed of moneyObservations || []) {
+    const moneySek = Number(observed.money_sek);
+    if (!Number.isSafeInteger(moneySek) || moneySek < 0) continue;
+    if (!moneyByHorse.has(observed.horse_id)) {
+      moneyByHorse.set(observed.horse_id, {
+        cumulativeMaxSek:moneySek, mostRecentSek:moneySek, sourceCount:0
+      });
+    }
+    const value = moneyByHorse.get(observed.horse_id);
+    value.sourceCount += 1;
+    value.cumulativeMaxSek = Math.max(value.cumulativeMaxSek, moneySek);
+  }
 
   const statsByHorse = new Map();
   for (const snap of statSnapshots || []) {
@@ -569,12 +602,16 @@ export async function getUpcomingGameLeg(env, roundId, legNumber) {
       // horse-money observation must never be divided by an older snapshot.
       const verifiedCareerEarnings = lifeSnap?.verified_career_earnings_sek == null
         ? null : Number(lifeSnap.verified_career_earnings_sek);
-      const careerEarningsSek = verifiedCareerEarnings != null
-        ? verifiedCareerEarnings
-        : (row.career_earnings_sek == null ? null : Number(row.career_earnings_sek));
+      const moneyRecord = moneyByHorse.get(row.horse_id) || null;
+      const careerEarningsSek = moneyRecord?.cumulativeMaxSek ?? null;
+      const careerMoneySourceConflict = moneyRecord != null
+        && moneyRecord.mostRecentSek < moneyRecord.cumulativeMaxSek;
+      // A lifetime ratio is only publishable if the same-source life
+      // numerator agrees with the supported cumulative SEK value. This
+      // prevents hiding a source conflict behind apparently precise math.
       const averageEarningsPerStartSek = lifeStarts != null
         && verifiedCareerEarnings != null && Number.isSafeInteger(verifiedCareerEarnings)
-        && verifiedCareerEarnings >= 0
+        && verifiedCareerEarnings >= 0 && verifiedCareerEarnings === careerEarningsSek
         ? Math.floor(verifiedCareerEarnings / lifeStarts)
         : null;
 
@@ -630,6 +667,7 @@ export async function getUpcomingGameLeg(env, roundId, legNumber) {
         betPercent:numeric(row.bet_percent),
         careerWinRate,
         careerEarningsSek,
+        careerMoneySourceConflict,
         averageFirstPrizeSek,
         firstPrizeCoverage,
         averageEarningsPerStartSek,
