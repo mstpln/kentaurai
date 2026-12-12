@@ -16,7 +16,7 @@ This is a repository and synthetic-test audit. The authenticated live browser co
 
 ## Other validation gaps
 - **Live browser freeze:** track requests have abortable 15-second limits and stale-response guards; this does not prove that the private D1 query plans are bounded on historical production volume. Add safe read-only elapsed-time/rows-read sampling for all four track tabs.
-- **Visual QA:** responsive CSS includes scroll wrappers and breakpoints, but production Chromium checks are for horse-card layout rather than Banprofil, Bananalys, Spårstatistik, Hemmatränare, entity rankings and entity detail statistic tables. Extend visual checks across 320, 375, 390, 430, 768 and 1280 px, and exercise both filled and empty/error states. A read-only authenticated browser check is still needed.
+- **Visual QA:** this branch adds synthetic Chromium checks for Bananalys/Spårstatistik tables, entity-detail statistics and horse/driver/trainer ranking layouts at 320, 360, 375, 390, 768 and 1280 px. This exercises the actual app CSS, but is not an authenticated end-to-end screenshot comparison. Empty/error-state visual assertions and a read-only authenticated live browser check remain necessary.
 - **Operational correctness:** synthetic fixtures verify many formulas, but no production-safe aggregate comparison was made for a representative official round, its starters/winners, sample coverage, filters and display values.
 - **User-facing errors:** failures in some entity detail flows embed error messages in notices; confirm sanitization and clear retry behavior rather than raw server text.
 
