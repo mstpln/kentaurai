@@ -143,15 +143,21 @@ export function compareExtendedHorseCards(cards,raw,leg,evidence){
     check(checks.firstPrizeCoverage,true,card.firstPrizeCoverage?.knownStarts===validPrizes.length&&card.firstPrizeCoverage?.complete===complete);
     check(checks.firstPrize,complete?validPrizes.reduce((a,b)=>a+b,0)/life:null,card.averageFirstPrizeSek);
     const startMethod=method(leg.startMethod);
-    check(checks.first200,minimum(telemetry.filter(x=>method(x.start_method)===startMethod).map(x=>pace(x.first_200_time))),pace(card.fastestFirst200?.value));
-    check(checks.last400,minimum(telemetry.map(x=>pace(x.last_400_time))),pace(card.fastestLast400?.value));
+    const first200=minimum(telemetry.filter(x=>startMethod!=='unknown'&&method(x.start_method)===startMethod).map(x=>pace(x.first_200_time)));
+    const last400=minimum(telemetry.map(x=>pace(x.last_400_time)));
+    for(const [key,expected,value] of [['first200',first200,card.fastestFirst200?.value],['last400',last400,card.fastestLast400?.value]]){
+      const actual=pace(value);
+      if(value!=null&&actual==null)checks[key].mismatched++;
+      else check(checks[key],expected,actual);
+    }
     const distanceGroup=group(card.actualStartDistanceM??(leg.distanceM==null?null:leg.distanceM+(card.handicapM||0)));
-    const fromResults=prior.filter(x=>x.disqualified!==1&&method(x.start_method)===startMethod&&distanceGroup!=='unknown'
+    const fromResults=prior.filter(x=>x.disqualified!==1&&startMethod!=='unknown'&&method(x.start_method)===startMethod&&distanceGroup!=='unknown'
       &&group(x.actual_start_distance_m??(x.distance_m==null?null:x.distance_m+(x.handicap_m||0)))===distanceGroup).map(x=>pace(x.km_time));
     const fromRecords=[...(evidence.records.get(card.horseId)||[]),...(rawRecords.get(card.horseId)||[])]
-      .filter(x=>method(x.start_method)===startMethod&&recordGroupMatches(String(x.distance_group??'').toLowerCase(),distanceGroup)).map(paceRecord);
-    check(checks.record,true,card.matchingRecord?.distanceGroup===distanceGroup
-      &&card.matchingRecord?.startMethod===startMethod&&same(minimum([...fromResults,...fromRecords]),pace(card.matchingRecord?.value)));
+      .filter(x=>startMethod!=='unknown'&&method(x.start_method)===startMethod&&recordGroupMatches(String(x.distance_group??'').toLowerCase(),distanceGroup)).map(paceRecord);
+    const expectedRecord=minimum([...fromResults,...fromRecords]),recordValue=card.matchingRecord?.value,actualRecord=pace(recordValue);
+    if(card.matchingRecord?.distanceGroup!==distanceGroup||card.matchingRecord?.startMethod!==startMethod||recordValue!=null&&actualRecord==null)checks.record.mismatched++;
+    else check(checks.record,expectedRecord,actualRecord);
     const expected=prior.slice(0,5),actual=card.recentStarts||[];
     check(checks.formSequence,true,actual.length===expected.length&&expected.every((x,i)=>
       actual[i]?.raceEntryId===x.prior_entry_id&&actual[i]?.race_date===x.race_date&&same(actual[i]?.placing,x.placing)

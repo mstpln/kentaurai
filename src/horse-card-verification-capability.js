@@ -10,7 +10,7 @@ function json(data,status) {
   }});
 }
 
-// No permanent admin credential, no query parameters, no mutation routes.
+// No permanent admin credential, arbitrary query inputs or mutation routes.
 // The release injects a short-lived capability bound to the exact code SHA.
 // Only fixed product/leg selectors are permitted, never arbitrary IDs or SQL.
 function verificationSelection(url){

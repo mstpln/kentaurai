@@ -765,7 +765,7 @@ export async function getUpcomingGameLeg(env, roundId, legNumber) {
           const itemMethod = canonicalStartMethod(item.start_method);
           const effectiveDist = item.actual_start_distance_m??
             (item.distance_m==null?null:Number(item.distance_m)+Number(item.handicap_m||0));
-          if (itemMethod === leg.startMethod && distanceGroupForMeters(effectiveDist).key === legDistanceGroup.key && legDistanceGroup.key !== 'unknown') {
+          if (leg.startMethod!=='unknown' && itemMethod === leg.startMethod && distanceGroupForMeters(effectiveDist).key === legDistanceGroup.key && legDistanceGroup.key !== 'unknown') {
             const sec = parsePaceSeconds(item.km_time);
             if (sec != null && (!bestRecord || sec < bestRecord.seconds)) {
               bestRecord = { seconds:sec, value:item.km_time };
@@ -775,7 +775,7 @@ export async function getUpcomingGameLeg(env, roundId, legNumber) {
       }
 
       for (const rec of recordsByHorse.get(row.horse_id) || []) {
-        if (canonicalStartMethod(rec.start_method) !== leg.startMethod) continue;
+        if (leg.startMethod==='unknown'||canonicalStartMethod(rec.start_method) !== leg.startMethod) continue;
         if (!recordSnapshotMatchesDistanceGroup(rec.distance_group, legDistanceGroup.key)) continue;
         const formatted = formatRecordSnapshotTime(rec.time_minutes, rec.time_seconds, rec.time_tenths);
         const sec = formatted ? parsePaceSeconds(formatted) : null;
@@ -895,7 +895,7 @@ export async function getUpcomingGameLeg(env, roundId, legNumber) {
           distanceGroup:legDistanceGroup.key,
           startMethod:leg.startMethod
         },
-        fastestFirst200:formatBest(rows, 'first_200_time', (item) => canonicalStartMethod(item.start_method) === leg.startMethod),
+        fastestFirst200:formatBest(rows, 'first_200_time', (item) => leg.startMethod!=='unknown'&&canonicalStartMethod(item.start_method) === leg.startMethod),
         fastestLast400:formatBest(rows, 'last_400_time')
       };
     })
