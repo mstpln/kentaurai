@@ -335,7 +335,12 @@ function horseCard(e,round,leg,isDemo){
  const topRight='<div class="p1-horse-top-right"><div class="p1-horse-headline-metrics"><div class="p1-horse-headline-metric seger"><small>Seger</small><strong>'+esc1(segerVal)+'</strong></div><div class="p1-horse-headline-metric streck"><small>Streck</small><strong>'+esc1(streckVal)+'</strong></div></div><button type="button" class="p1-expand-btn" aria-label="'+(opened?'Dölj':'Visa')+' häststatistik" data-p1-horse-open="'+esc1(entryId)+'" data-p1-entry="'+esc1(horseId)+'" data-p1-source="'+(isDemo?'synthetic':'live')+'">'+(opened?'⌃':'⌄')+'</button></div>';
  const lane=esc1(e.lane??e.actual_lane??'–');
  const pengarVal=e.careerEarningsSek==null?'–':(typeof moneyWhole1==='function'?moneyWhole1(e.careerEarningsSek):Math.round(Number(e.careerEarningsSek))+' kr');
-  const firstPrizeAvg=e.averageFirstPrizeSek==null?'–':(typeof moneyWhole1==='function'?moneyWhole1(e.averageFirstPrizeSek):Math.round(Number(e.averageFirstPrizeSek))+' kr');
+  const coverage=e.firstPrizeCoverage;
+  const firstPrizeCoverageText=coverage && Number.isSafeInteger(Number(coverage.careerStarts))
+    && Number(coverage.careerStarts)>0 && Number.isSafeInteger(Number(coverage.knownStarts))
+    ?' ('+Number(coverage.knownStarts)+'/'+Number(coverage.careerStarts)+' lopp kända)' : '';
+  const firstPrizeAvg=e.averageFirstPrizeSek==null?'–'+firstPrizeCoverageText
+    :(typeof moneyWhole1==='function'?moneyWhole1(e.averageFirstPrizeSek):Math.round(Number(e.averageFirstPrizeSek))+' kr');
   const earningsPerStart=e.averageEarningsPerStartSek==null?'–':(typeof moneyWhole1==='function'?moneyWhole1(e.averageEarningsPerStartSek):Math.round(Number(e.averageEarningsPerStartSek))+' kr');
  const line2='<div class="p1-horse-info"><span class="p1-info-unit">Kusk: '+esc1(e.driverName||e.driver_name||e.driver?.name||'Okänd kusk')+'</span>'+equipmentLine(e)+'</div>';
   const line3='<div class="p1-horse-info"><span class="p1-info-unit">Spår: '+lane+'</span><span class="p1-info-unit">Pengar: '+esc1(pengarVal)+'</span><span class="p1-info-unit">Förstapris snitt: '+esc1(firstPrizeAvg)+'</span><span class="p1-info-unit">Intjänat snitt: '+esc1(earningsPerStart)+'</span>'+(hasHandicap?'<span class="p1-handicap-badge">+'+esc1(handicap)+' m tillägg</span>':'')+'</div>';
