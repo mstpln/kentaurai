@@ -3,7 +3,12 @@
 import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 
-const MAX_ROWS=500000,MAX_MS=12*60_000;
+// One owner-authorized release can audit at most one round of each product.
+// Match the established bounded manual audit envelope per product. The
+// Worker still enforces the ordinary 250k/45s per-operation safety stop.
+// No automatic retries, continuation, historical scan or write is enabled.
+const MAX_PRODUCT_ROWS=1_000_000,MAX_TOTAL_ROWS=2*MAX_PRODUCT_ROWS;
+const MAX_LEG_ROWS=250_000,MAX_MS=12*60_000;
 const fields=['money','winRate','earningsPerStart','age','currentYear','previousYear','firstPrize','firstPrizeCoverage','first200','last400','record','formSequence','formArithmetic','equipment','market'];
 const reasons=['starts_below_known','podium_below_known','capacity_below_known'];
 const counters=['matched','mismatched','unknown','sourceConflicts'];
@@ -15,11 +20,11 @@ const fail=code=>{throw new VerificationFailure(code);};
 function count(n){if(!Number.isSafeInteger(n)||n<0)fail('invalid_counter');return n;}
 function fixedCounts(value,names){return Object.fromEntries(names.map(k=>[k,count(value?.[k])]));}
 
-// Keep the existing cumulative and per-request safety gates. In particular,
+// Keep separate bounded product, total and per-request gates. In particular,
 // a failed source comparison is never converted into a successful release.
 export async function verifyDeployedHorseCards({workerUrl,token,deploymentSha,fetchImpl=fetch,now=Date.now,log=()=>{}}){
   let available=0,rowsRead=0,rowsWritten=0,rawReads=0,legsVerified=0;
-  let product=null,legNumber=null,httpStatus=null,workerStage=null;
+  let product=null,legNumber=null,httpStatus=null,workerStage=null,productRowsRead=0;
   try {
     let base;
     try{base=new URL(workerUrl);}catch{fail('invalid_configuration');}
@@ -28,10 +33,11 @@ export async function verifyDeployedHorseCards({workerUrl,token,deploymentSha,fe
     const deadline=now()+MAX_MS;
     for(const type of ['V75','V86']){
       const legCount=type==='V75'?7:8;
+      productRowsRead=0;
       for(let leg=1;leg<=legCount;leg++){
         product=type;legNumber=leg;httpStatus=null;workerStage=null;
         if(now()>deadline)fail('time_budget');
-        if(rowsRead>MAX_ROWS)fail('row_budget');
+        if(rowsRead>=MAX_TOTAL_ROWS||productRowsRead>=MAX_PRODUCT_ROWS)fail('row_budget');
         const url=new URL('/v1/diagnostics/horse-cards?product='+product+'&leg='+leg,base);
         let response;
         try{response=await fetchImpl(url,{headers:{authorization:'Bearer '+token},redirect:'manual',signal:AbortSignal.timeout(90000)});}
@@ -43,15 +49,16 @@ export async function verifyDeployedHorseCards({workerUrl,token,deploymentSha,fe
         if(d?.readOnly!==true||d.mode!=='raw'||d.deploymentSha!==deploymentSha||
           d.selection?.product!==product||d.selection?.legNumber!==leg||typeof d.passed!=='boolean')fail('response_contract');
         const cost={rowsRead:count(d.cost?.rowsRead),rowsWritten:count(d.cost?.rowsWritten),rawReads:count(d.cost?.rawReads)};
-        rowsRead+=cost.rowsRead;rowsWritten+=cost.rowsWritten;rawReads+=cost.rawReads;
+        rowsRead+=cost.rowsRead;productRowsRead+=cost.rowsRead;rowsWritten+=cost.rowsWritten;rawReads+=cost.rawReads;
         const report=d.reports?.[product];
         if(workerStages.has(report?.errorStage))workerStage=report.errorStage;
         // Report bounded, aggregate cost and stage before applying the gate.
         // Never print the remote response or exception body.
-        log({event:'horse_card_leg_cost',product,legNumber,httpStatus,workerStage,cost,cumulativeRowsRead:rowsRead});
+        log({event:'horse_card_leg_cost',product,legNumber,httpStatus,workerStage,cost,cumulativeRowsRead:rowsRead,productRowsRead});
         if(rowsWritten!==0)fail('unexpected_write');
         if(cost.rawReads>4)fail('raw_read_budget');
-        if(rowsRead>MAX_ROWS)fail('row_budget');
+        if(cost.rowsRead>MAX_LEG_ROWS)fail('leg_row_budget');
+        if(rowsRead>MAX_TOTAL_ROWS||productRowsRead>MAX_PRODUCT_ROWS)fail('row_budget');
         if(leg===1&&httpStatus===200&&d.noSample===true&&report?.sampleAvailable===false&&!report.errorStage){
           log({product,sampleAvailable:false});break;
         }
@@ -74,7 +81,7 @@ export async function verifyDeployedHorseCards({workerUrl,token,deploymentSha,fe
   }catch(error){
     return {readOnly:rowsWritten===0,mode:'raw',passed:false,
       reason:error instanceof VerificationFailure?error.code:'verification_failed',
-      product,legNumber,httpStatus,workerStage,availableProducts:available,legsVerified,rowsRead,rowsWritten,rawReads};
+      product,legNumber,httpStatus,workerStage,availableProducts:available,legsVerified,rowsRead,rowsWritten,rawReads,productRowsRead};
   }
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
