@@ -265,6 +265,29 @@ test('a pending racing result cannot make a partial first-prize history appear c
   assert.deepEqual(horse.firstPrizeCoverage, { knownStarts:2, careerStarts:3, complete:false });
 });
 
+test('later-imported historical results cannot leak into a pre-race first-prize mean', async () => {
+  const { env, db } = createTestEnv();
+  seedUpcoming(db);
+  db.prepare("INSERT INTO horse_stat_snapshots (id,horse_id,observed_at,snapshot_scope,starts,source_record_id) VALUES ('life_fact','horse_1','2099-09-19T09:05:00Z','life',3,'src_current')").run();
+  db.prepare("INSERT INTO source_records (id,source_type,external_id,fetched_at,quality_status) VALUES ('result_later','official_provider','synthetic-late-race','2099-09-21T09:05:00Z','normalized_verified_subset')").run();
+  db.prepare("UPDATE race_results SET result_status='official',source_record_id='result_later' WHERE race_entry_id='hist_auto_high_entry'").run();
+  let horse = (await getUpcomingGameLeg(env, 'round_up', 1)).entries[0];
+  assert.equal(horse.averageFirstPrizeSek, null, 'one result imported only after the round cannot contribute to the pre-race mean');
+  assert.deepEqual(horse.firstPrizeCoverage, {knownStarts:2,careerStarts:3,complete:false});
+  db.prepare("UPDATE source_records SET fetched_at='2099-09-19T09:05:00Z' WHERE id='result_later'").run();
+  horse = (await getUpcomingGameLeg(env, 'round_up', 1)).entries[0];
+  assert.equal(horse.averageFirstPrizeSek, 60000);
+});
+
+test('a negative recorded first prize is unknown rather than polluting the average', async () => {
+  const { env, db } = createTestEnv();
+  seedUpcoming(db);
+  db.prepare("INSERT INTO horse_stat_snapshots (id,horse_id,observed_at,snapshot_scope,starts,source_record_id) VALUES ('life_fact','horse_1','2099-09-19T09:05:00Z','life',3,'src_current')").run();
+  db.prepare("UPDATE races SET first_prize_sek=-1 WHERE id='hist_auto_high'").run();
+  const horse = (await getUpcomingGameLeg(env, 'round_up', 1)).entries[0];
+  assert.equal(horse.averageFirstPrizeSek, null);
+  assert.deepEqual(horse.firstPrizeCoverage, {knownStarts:2,careerStarts:3,complete:false});
+});
 test('unknown annual placements remain null even when year start count is known', async () => {
   const { env, db } = createTestEnv();
   seedUpcoming(db);
