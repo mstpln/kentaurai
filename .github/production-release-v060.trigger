@@ -1,3 +1,3 @@
 release=kentaurai-v0.6.0
-source_main=8844cd6761fb46c975215212035290de62088cba
-release_nonce=2026-12-12-horse-unit-provenance-pr361
+source_main=6955c6a7e0af65603a2324defff5a4509ed5c57c
+release_nonce=2026-12-12-horse-card-regressions-pr363
