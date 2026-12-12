@@ -833,9 +833,13 @@ export async function getUpcomingLegHorseForms(env, roundId, legNumber, options 
     WHERE race_id=? AND COALESCE(scratched,0)=0
     ORDER BY start_number ASC,id ASC
   `).bind(leg.raceId).all();
-  const asOfDate = String(options.asOfDate || swedenDateKey());
+  const requestedDate=String(options.asOfDate||swedenDateKey());
+  const asOfDate=requestedDate<round.roundDate?requestedDate:round.roundDate;
+  const requestedInstant=options.asOfDate?Date.parse(requestedDate+'T23:59:59.999Z'):Date.now();
+  const targetInstant=Date.parse(roundHistoryCutoff(round,leg));
+  const asOfInstant=new Date(Math.min(requestedInstant,targetInstant)).toISOString();
   const formOptions = {
-    asOfDate,
+    asOfDate,asOfInstant,
     year:Number(asOfDate.slice(0, 4)),
     raceScope:'all',
     startMethod:'all',
@@ -843,7 +847,7 @@ export async function getUpcomingLegHorseForms(env, roundId, legNumber, options 
   };
   // The existing calendar-year calculator already has a verified bulk path.
   // Use it for all starters in this leg instead of N per-horse form queries.
-  // No historical starts are dropped: scoring logic and cutoff remain unchanged.
+  // Scoring weights remain unchanged; only finalized as-of results enter.
   const horses = [...new Set((results || []).map((entry) => String(entry.horse_id)).filter(Boolean))];
   const formByHorse = await getCalendarYearHorseFormsBatch(env, horses, formOptions);
   const forms = (results || []).map((entry) => {
@@ -933,14 +937,17 @@ export async function getUpcomingEntryFacts(env, roundId, legNumber, raceEntryId
     FROM race_entries hre
     JOIN races hr ON hr.id=hre.race_id
     JOIN race_results rr ON rr.race_entry_id=hre.id
+    LEFT JOIN source_records result_source ON result_source.id=rr.source_record_id
     WHERE hre.horse_id=?
       AND COALESCE(hre.scratched,0)=0
+      AND rr.result_status IN ('official','final')
       AND ${priorRaceCondition('hr')}
+      AND (rr.source_record_id IS NULL OR julianday(result_source.fetched_at)<=julianday(?))
   `).bind(
     twelveMonthStart,twelveMonthStart,
     entry.driver_id,entry.driver_id,
     leg.trackId,leg.trackId,
-    entry.horse_id,targetStart,priorDate
+    entry.horse_id,targetStart,priorDate,targetStart
   ).first();
 
   const formOptions = {

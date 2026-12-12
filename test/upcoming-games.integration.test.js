@@ -481,6 +481,7 @@ test('upcoming horse forms use a single batch, preserve existing scoring and inc
     db.prepare("INSERT INTO race_results (race_entry_id,placing,result_status) VALUES (?,?,'official')")
       .run('leg1_old_entry_'+number,number%3+1);
   }
+  db.prepare("UPDATE race_results SET source_record_id='src_current' WHERE source_record_id IS NULL").run();
   const batch = countedEnv(env);
   const result = await getUpcomingLegHorseForms(batch.env, 'round_up', 1, { asOfDate:'2099-09-19' });
   assert.equal(result.forms.length,12);
@@ -622,7 +623,7 @@ for (const gameType of ['V75','V86']) test(gameType+' card independently restore
         }},driver:{id:820000+i,firstName:'Synthetic',lastName:'Driver '+i},pools:{[gameType]:{betDistribution:10000}}}]}))};
   const source=await archiveRawPayload(env,{sourceType:'official_provider',externalId:'game:'+gameId,
     fetchedAt:'2099-12-18T10:00:00.000Z',payload,qualityStatus:'captured_unmapped'});
-  await normalizeCapturedOfficialGameSequential(env,source.sourceRecordId);
+  for(let cursor=0;cursor<=legs;cursor++) await normalizeCapturedOfficialGameSequential(env,source.sourceRecordId,cursor);
   let card=(await getUpcomingGameLeg(env,gameId,1)).entries[0];
   assert.equal(card.careerEarningsSek,300000);
   assert.equal(card.averageEarningsPerStartSek,10000);
@@ -637,4 +638,19 @@ for (const gameType of ['V75','V86']) test(gameType+' card independently restore
   assert.equal(card.careerWinRate,null,'a mismatched raw hash must not supply statistics');
   assert.equal(card.averageEarningsPerStartSek,null);
   assert.equal(card.careerEarningsSek,300000,'independent normalized money survives an unavailable raw object');
+});
+
+
+test('horse form score excludes pending and after-cutoff results',async()=>{
+  const {env,db}=createTestEnv();seedUpcoming(db);
+  db.prepare("UPDATE race_results SET source_record_id='src_current' WHERE source_record_id IS NULL").run();
+  let result=await getUpcomingLegHorseForms(env,'round_up',1,{asOfDate:'2099-09-20'});
+  assert.equal(result.forms[0].usedStarts,3);
+  db.prepare("UPDATE race_results SET result_status='pending' WHERE race_entry_id='hist_auto_high_entry'").run();
+  result=await getUpcomingLegHorseForms(env,'round_up',1,{asOfDate:'2099-09-20'});
+  assert.equal(result.forms[0].usedStarts,2);
+  db.prepare("UPDATE source_records SET fetched_at='2099-09-21T09:05:00Z' WHERE id='src_current'").run();
+  result=await getUpcomingLegHorseForms(env,'round_up',1,{asOfDate:'2099-09-20'});
+  assert.equal(result.forms[0].usedStarts,0);
+  assert.equal(result.forms[0].score,null);
 });
