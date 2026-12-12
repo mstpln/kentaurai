@@ -434,7 +434,18 @@ export async function getUpcomingGameLeg(env, roundId, legNumber) {
   const [{ results:statSnapshots }, { results:recordSnapshots }, { results:priorResults }] = await Promise.all([
     env.DB.prepare(`
       SELECT cur.horse_id,hss.snapshot_scope,hss.starts,hss.wins,hss.seconds,hss.thirds,
-        hss.earnings_raw,hss.earnings_per_start_raw,hss.win_percentage_raw
+        hss.earnings_raw,hss.earnings_per_start_raw,hss.win_percentage_raw,
+        (
+          SELECT CAST(json_extract(no.fields_json,'$.careerEarningsSek') AS INTEGER)
+          FROM normalized_observations no
+          WHERE no.entity_type='horse' AND no.entity_id=cur.horse_id
+            AND no.source_record_id=hss.source_record_id
+            AND no.quality_status='normalized_verified_subset'
+            AND datetime(no.observed_at)<=datetime(?)
+            AND json_type(no.fields_json,'$.careerEarningsSek')='integer'
+            AND CAST(json_extract(no.fields_json,'$.careerEarningsSek') AS INTEGER)>=0
+          LIMIT 1
+        ) verified_career_earnings_sek
       FROM race_entries cur
       JOIN horse_stat_snapshots hss ON hss.horse_id=cur.horse_id
       JOIN official_snapshot_source_sync hss_sync ON hss_sync.source_record_id=hss.source_record_id AND hss_sync.status='complete'
@@ -445,7 +456,7 @@ export async function getUpcomingGameLeg(env, roundId, legNumber) {
         AND datetime(hss.observed_at)<=datetime(?)
         AND datetime(hss_source.fetched_at)<=datetime(?)
       ORDER BY cur.horse_id,hss.snapshot_scope,datetime(hss.observed_at) DESC,hss.id DESC
-    `).bind(leg.raceId, prevYearScope, currentYearScope, targetStart, targetStart).all(),
+    `).bind(targetStart, leg.raceId, prevYearScope, currentYearScope, targetStart, targetStart).all(),
     env.DB.prepare(`
       SELECT cur.horse_id,hrs.start_method,hrs.distance_group,hrs.time_minutes,hrs.time_seconds,hrs.time_tenths
       FROM race_entries cur
@@ -505,11 +516,14 @@ export async function getUpcomingGameLeg(env, roundId, legNumber) {
       // Stored previous races are only a *subset* of the horse's career unless
       // their count matches the verified official lifetime start total.
       let storedResultStarts = 0, totalFirstPrize = 0, firstPrizeCount = 0;
+      const verifiedYearStarts = new Map();
       let bestRecord = null;
       for (const item of prior) {
         // A placeholder result is not proof of a completed career start.
         if (item.result_status === 'official' || item.result_status === 'final') {
           storedResultStarts += 1;
+          const resultYear = Number(String(item.race_date || '').slice(0,4));
+          if (Number.isSafeInteger(resultYear)) verifiedYearStarts.set(resultYear, (verifiedYearStarts.get(resultYear) || 0) + 1);
           if (item.first_prize_sek != null && Number.isFinite(Number(item.first_prize_sek)) && Number(item.first_prize_sek) >= 0) {
             totalFirstPrize += Number(item.first_prize_sek);
             firstPrizeCount += 1;
@@ -537,37 +551,35 @@ export async function getUpcomingGameLeg(env, roundId, legNumber) {
         }
       }
 
-      const lifeStarts = Number.isSafeInteger(Number(lifeSnap?.starts)) && Number(lifeSnap?.starts) > 0
-        ? Number(lifeSnap.starts)
+      // The provider exposes multiple raw aggregates with UNVERIFIED money units.
+      // None of earnings_raw / earnings_per_start_raw is a proven SEK field.
+      // Never use them for a kronor display; career winnings in the verified
+      // horse observation are explicitly normalized as SEK.
+      const candidateLifeStarts = lifeSnap?.starts == null ? null : Number(lifeSnap.starts);
+      const candidateLifeWins = lifeSnap?.wins == null ? null : Number(lifeSnap.wins);
+      const validLifeStarts = Number.isSafeInteger(candidateLifeStarts) && candidateLifeStarts > 0
+        && candidateLifeStarts >= storedResultStarts
+        && (candidateLifeWins == null || (Number.isSafeInteger(candidateLifeWins)
+          && candidateLifeWins >= 0 && candidateLifeWins <= candidateLifeStarts));
+      const lifeStarts = validLifeStarts ? candidateLifeStarts : null;
+      const careerWinRate = lifeStarts != null && candidateLifeWins != null
+        ? candidateLifeWins / lifeStarts : null;
+      // Both the SEK numerator and life-start denominator must be obtained
+      // from the exact same immutable official source record. A newer mutable
+      // horse-money observation must never be divided by an older snapshot.
+      const verifiedCareerEarnings = lifeSnap?.verified_career_earnings_sek == null
+        ? null : Number(lifeSnap.verified_career_earnings_sek);
+      const careerEarningsSek = verifiedCareerEarnings != null
+        ? verifiedCareerEarnings
+        : (row.career_earnings_sek == null ? null : Number(row.career_earnings_sek));
+      const averageEarningsPerStartSek = lifeStarts != null
+        && verifiedCareerEarnings != null && Number.isSafeInteger(verifiedCareerEarnings)
+        && verifiedCareerEarnings >= 0
+        ? Math.floor(verifiedCareerEarnings / lifeStarts)
         : null;
-      const lifeWinPercentage = lifeSnap?.win_percentage_raw != null
-        ? Number(lifeSnap.win_percentage_raw)
-        : null;
-      // The official per-start field uses the provider's SEK rounding convention
-      // (e.g. 100099 / 10 is displayed as 10009, not rounded up to 10010).
-      // Never derive a *career* figure from an incomplete local race subset.
-      const officialPerStart = lifeSnap?.earnings_per_start_raw != null
-        && Number.isSafeInteger(Number(lifeSnap.earnings_per_start_raw))
-        && Number(lifeSnap.earnings_per_start_raw) >= 0
-        ? Number(lifeSnap.earnings_per_start_raw) : null;
-      const officialLifeEarnings = lifeSnap?.earnings_raw != null
-        && Number.isFinite(Number(lifeSnap.earnings_raw))
-        && Number(lifeSnap.earnings_raw) >= 0
-        ? Number(lifeSnap.earnings_raw) : null;
-      const careerWinRate = lifeWinPercentage != null && Number.isFinite(lifeWinPercentage)
-        && lifeWinPercentage >= 0 && lifeWinPercentage <= 10000
-        ? lifeWinPercentage / 10000
-        : (lifeStarts != null && lifeSnap?.wins != null && Number.isFinite(Number(lifeSnap.wins))
-          ? Number(lifeSnap.wins) / lifeStarts : null);
-      const careerEarningsSek = row.career_earnings_sek != null
-        ? Number(row.career_earnings_sek) : officialLifeEarnings;
-      const averageEarningsPerStartSek = officialPerStart != null
-        ? officialPerStart
-        : (lifeStarts != null && officialLifeEarnings != null
-          ? Math.floor(officialLifeEarnings / lifeStarts) : null);
 
-      // True first-prize-per-start means EVERY career start must have a verified
-      // race first prize. A mean of only the stored subset is not a career mean.
+      // A disputed lifetime total may not be used as a first-prize
+      // denominator, even if a raw snapshot import was marked complete.
       const completeFirstPrizeCoverage = lifeStarts != null
         && storedResultStarts === lifeStarts && firstPrizeCount === lifeStarts;
       const averageFirstPrizeSek = completeFirstPrizeCoverage
@@ -579,7 +591,11 @@ export async function getUpcomingGameLeg(env, roundId, legNumber) {
       };
 
       const buildYearSummary = (year, snap) => {
-        if (snap && snap.starts != null) {
+        if (snap && snap.starts != null && Number.isSafeInteger(Number(snap.starts))
+          && Number(snap.starts) >= (verifiedYearStarts.get(year) || 0)) {
+          const knownPlacings = [snap.wins,snap.seconds,snap.thirds].filter(value => value != null).map(Number);
+          if (knownPlacings.some(value => !Number.isSafeInteger(value) || value < 0)
+            || knownPlacings.reduce((sum,value) => sum + value,0) > Number(snap.starts)) return null;
           return {
             year,
             starts:Number(snap.starts),
