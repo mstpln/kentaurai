@@ -95,3 +95,11 @@ test('track analytics explains missing official/X-Labs evidence rather than dump
   assert.match(source, /trackAnalysisScenarioTable\(data\)\{const rows=\(data.trip_scenario_500m_remaining\?\.rows\|\|\[\]\)\.filter\(r=>Number\(r.starts\|\|0\)>0\)/);
   assert.match(source, /Se fliken Hemmatränare/);
 });
+
+
+test('track pagination refuses zero-sized pages and stops repeated empty pages', () => {
+  assert.match(source, /Number\(data.limit\)<=0\)throw new Error\('invalid_track_list'\)/);
+  assert.match(source, /corrected===offset\)throw new Error\('track_list_pagination_stalled'\)/);
+  assert.match(source, /corrected===offset\)throw new Error\('home_trainer_pagination_stalled'\)/);
+  assert.match(source, /Number\(data.limit\)<=0\)throw new Error\('invalid_track_trainer_response'\)/);
+});
