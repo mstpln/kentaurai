@@ -366,7 +366,21 @@ jobs:
           set -euo pipefail
           runtime_secrets_file="$RUNNER_TEMP/kentaurai-runtime-secrets.json"
           trap 'rm -f "$runtime_secrets_file"' EXIT
-          RUNTIME_SECRETS_FILE="$runtime_secrets_file" node -e "const fs=require('fs');const values={CLOUDFLARE_ACCOUNT_ID:process.env.CLOUDFLARE_ACCOUNT_ID,CLOUDFLARE_USAGE_API_TOKEN:process.env.CLOUDFLARE_USAGE_API_TOKEN,KENTAURAI_DEPLOY_SHA:process.env.GITHUB_SHA};if(Object.values(values).some(v=>!v))process.exit(1);fs.writeFileSync(process.env.RUNTIME_SECRETS_FILE,JSON.stringify(values),{mode:0o600});"
+          HORSE_CARD_VERIFY_REQUIRED=false
+          if grep -Fxq 'horse_card_verify=required' .github/production-release-v060.trigger; then HORSE_CARD_VERIFY_REQUIRED=true; fi
+          RUNTIME_SECRETS_FILE="$runtime_secrets_file" HORSE_CARD_VERIFY_REQUIRED="$HORSE_CARD_VERIFY_REQUIRED" node --input-type=module <<'NODE'
+          import { writeFileSync } from 'node:fs';
+          import { randomBytes } from 'node:crypto';
+          const values={CLOUDFLARE_ACCOUNT_ID:process.env.CLOUDFLARE_ACCOUNT_ID,CLOUDFLARE_USAGE_API_TOKEN:process.env.CLOUDFLARE_USAGE_API_TOKEN,KENTAURAI_DEPLOY_SHA:process.env.GITHUB_SHA};
+          if(Object.values(values).some(v=>!v))process.exit(1);
+          if(process.env.HORSE_CARD_VERIFY_REQUIRED==='true'){
+            const token=randomBytes(32).toString('hex'),issued_at=Date.now();
+            console.log('::add-mask::'+token);
+            values.HORSE_CARD_VERIFY_CAPABILITY=JSON.stringify({token,issued_at,expires_at:issued_at+30*60_000,deployment_sha:process.env.GITHUB_SHA});
+            writeFileSync(process.env.RUNNER_TEMP+'/kentaurai-horse-card-verify-token',token,{mode:0o600});
+          }
+          writeFileSync(process.env.RUNTIME_SECRETS_FILE,JSON.stringify(values),{mode:0o600});
+          NODE
           # Wrangler can fail after upload on a transient Cloudflare control-plane
           # GET. Retry only the precisely observed malformed 200 / 504 GET
           # cases, never auth, write, secret, D1 or unknown failures.
@@ -440,6 +454,32 @@ jobs:
           node -e "const fs=require('fs');try{const h=JSON.parse(fs.readFileSync('/tmp/health.json','utf8'));const e={deploymentSha:process.env.GITHUB_SHA,ok:true,service:'kentaurai-api',version:'0.6.0',analysisWorkflow:'v3',analysisCutoverVersion:'analysis-v3-default-f4',analysisUiVersion:'external-analysis-canonical-v1',legacyAnalysisCreationEnabled:false};console.error('Health contract mismatch keys: '+Object.keys(e).filter(k=>h[k]!==e[k]).join(', '));}catch{console.error('Health response was unavailable or not JSON');}process.exit(1);"
           echo "::error::Production health/version verification failed closed."
           exit 1
+
+      - name: Verify private horse-card raw source parity when required
+        shell: bash
+        env:
+          WORKER_URL: ${{ steps.deploy.outputs.worker_url }}
+        run: |
+          set -euo pipefail
+          if ! grep -Fxq 'horse_card_verify=required' .github/production-release-v060.trigger; then exit 0; fi
+          token_file="$RUNNER_TEMP/kentaurai-horse-card-verify-token"
+          report="$RUNNER_TEMP/kentaurai-horse-card-report.json"
+          trap 'rm -f "$token_file" "$report"' EXIT
+          test -s "$token_file"
+          token="$(<"$token_file")"
+          denied="$(curl --silent --show-error --max-time 15 --output /dev/null --write-out '%{http_code}' "$WORKER_URL/v1/diagnostics/horse-cards")"
+          test "$denied" = 401
+          status="$(curl --silent --show-error --max-time 90 --output "$report" --write-out '%{http_code}' --header "Authorization: Bearer $token" "$WORKER_URL/v1/diagnostics/horse-cards")"
+          REPORT="$report" STATUS="$status" node --input-type=module <<'NODE'
+          import { readFileSync } from 'node:fs';
+          const d=JSON.parse(readFileSync(process.env.REPORT,'utf8'));
+          if(d.readOnly!==true||d.mode!=='raw'||d.deploymentSha!==process.env.GITHUB_SHA||typeof d.passed!=='boolean') {
+            console.error('horse_card_raw_verification_unavailable');process.exit(1);
+          }
+          // The exact reviewed Worker returns only fixed aggregate counters.
+          console.log(JSON.stringify({mode:d.mode,passed:d.passed,reports:d.reports,cost:d.cost}));
+          if(process.env.STATUS!=='200'||!d.passed)process.exit(1);
+          NODE
 
       - name: Verify private app login remains available
         shell: bash
