@@ -5,6 +5,7 @@ import { enhancePhase1Html } from './phase1-ui.js';
 import { enhanceTravdataHtml, travdataAssetResponse } from './travdata-brand.js';
 import { getAutomationControl, getDriftOverview, setAutomationControl } from './settings-drift.js';
 import { getTravdataPersonal, syncTravdataPersonal } from './travdata-personal.js';
+import { HORSE_CARD_VERIFY_PATH, handleHorseCardVerification } from './horse-card-verification-capability.js';
 
 function json(data, status = 200) {
   return new Response(JSON.stringify(data, null, 2), {
@@ -58,6 +59,7 @@ export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
     const path = url.pathname;
+    if (path===HORSE_CARD_VERIFY_PATH) return handleHorseCardVerification(request,env);
     const brandAsset = travdataAssetResponse(request);
     if (brandAsset) return brandAsset;
 

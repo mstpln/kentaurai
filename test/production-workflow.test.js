@@ -189,3 +189,17 @@ test('reviewed production release marker has a validated immutable source SHA an
   assert.match(releaseWorkflow, /- '\.github\/production-release-v060\.trigger'/);
   assert.match(releaseWorkflow, /git merge-base --is-ancestor/);
 });
+
+
+test('horse-card raw verification is optional marker-gated, exact-deployment scoped and follows deployment',()=>{
+  const deploy=releaseWorkflow.indexOf('Deploy Worker');
+  const health=releaseWorkflow.indexOf('Verify deployed public health endpoint and exact app version');
+  const check=releaseWorkflow.indexOf('Verify private horse-card raw source parity when required');
+  assert.ok(deploy>=0&&deploy<health&&health<check);
+  assert.match(releaseWorkflow,/horse_card_verify=required/);
+  assert.match(releaseWorkflow,/HORSE_CARD_VERIFY_CAPABILITY/);
+  assert.match(releaseWorkflow,/randomBytes\(32\)/);
+  assert.match(releaseWorkflow,/deployment_sha:process\.env\.GITHUB_SHA/);
+  assert.match(releaseWorkflow,/v1\/diagnostics\/horse-cards/);
+  assert.match(releaseWorkflow,/test "\$denied" = 401/);
+});

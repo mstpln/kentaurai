@@ -15,10 +15,10 @@ test('production horse-card comparison exposes counts and detects mismatches wit
   assert.equal(report.checks.money.mismatched,1);
 });
 
-test('production diagnostic rejects writes and arbitrary R2 object keys',async()=>{
+test('production diagnostic rejects writes and cannot access R2 directly',async()=>{
   const {env}=createReadOnlyHorseCardEnv({CLOUDFLARE_ACCOUNT_ID:'a'.repeat(32),D1_DATABASE_ID:'a'.repeat(36),CLOUDFLARE_API_TOKEN:'synthetic'},{fetchImpl:()=>{throw new Error('must not fetch')}});
   assert.throws(()=>env.DB.prepare('UPDATE horses SET career_earnings_sek=1'),/diagnostic_unavailable/);
-  await assert.rejects(()=>env.RAW_BUCKET.get('private/arbitrary.json'),/diagnostic_unavailable/);
+  assert.equal(env.RAW_BUCKET,undefined,'the runner does not have or require direct R2 object access');
 });
 
 
@@ -30,4 +30,20 @@ test('read-only diagnostics classify remote D1 failures without revealing SQL or
   assert.deepEqual(adapter.errors,{money:'http_504'});
   assert.equal(adapter.stages.money.requests,1);
   assert.doesNotMatch(JSON.stringify(adapter.errors),/private error details/);
+});
+
+
+test('horse-card verification capability is scoped to fresh exact-deployment GET only',async()=>{
+  const {horseCardVerificationAuthorized,handleHorseCardVerification,HORSE_CARD_VERIFY_PATH}=await import('../src/horse-card-verification-capability.js');
+  const now=Date.now(),token='a'.repeat(64),sha='b'.repeat(40);
+  const env={KENTAURAI_DEPLOY_SHA:sha,HORSE_CARD_VERIFY_CAPABILITY:JSON.stringify({token,issued_at:now-1,expires_at:now+60000,deployment_sha:sha})};
+  const request=(path=HORSE_CARD_VERIFY_PATH,method='GET',auth='Bearer '+token)=>new Request('https://synthetic.example'+path,{method,headers:{authorization:auth}});
+  assert.equal(horseCardVerificationAuthorized(request(),env,now),true);
+  assert.equal(horseCardVerificationAuthorized(request(HORSE_CARD_VERIFY_PATH,'POST'),env,now),false);
+  assert.equal(horseCardVerificationAuthorized(request('/v1/admin/anything'),env,now),false);
+  assert.equal(horseCardVerificationAuthorized(request(HORSE_CARD_VERIFY_PATH+'?other=1'),env,now),false);
+  assert.equal(horseCardVerificationAuthorized(request(),{...env,KENTAURAI_DEPLOY_SHA:'c'.repeat(40)},now),false);
+  assert.equal(horseCardVerificationAuthorized(request(),env,now+60001),false);
+  assert.equal(horseCardVerificationAuthorized(request(HORSE_CARD_VERIFY_PATH,'GET','Bearer wrong'),env,now),false);
+  assert.equal((await handleHorseCardVerification(request(HORSE_CARD_VERIFY_PATH,'GET','Bearer wrong'),env)).status,401);
 });
