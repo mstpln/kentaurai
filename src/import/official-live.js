@@ -187,13 +187,22 @@ async function upsertHorse(env, horseValue, trainerId, ctx) {
   if (!ext) return null;
   let id = await resolveExternalMapping(env, 'horse_external_ids', 'horse_id', ext);
   if (!id) id = stableId('horse', EXTERNAL_SOURCE, ext);
-  const priorName = await existingName(env, 'horses', id);
+  // Horse-money is a cumulative career field. Read its prior accepted value
+  // once so source drops are recorded without destroying earlier facts.
+  const priorHorse = await env.DB.prepare('SELECT canonical_name,career_earnings_sek FROM horses WHERE id=? LIMIT 1')
+    .bind(id).first();
+  const priorName = maybeText(priorHorse?.canonical_name);
   const nameConflict = priorName != null && priorName !== name;
   const homeTrackId = horse.homeTrack ? await upsertTrack(env, horse.homeTrack, ctx) : null;
   const pedigree = horse.pedigree && typeof horse.pedigree === 'object' ? horse.pedigree : {};
   const owner = maybeText(horse.owner?.name);
   const breeder = maybeText(horse.breeder?.name);
   const careerEarningsSek = finiteNumber(horse.money);
+  const priorCareerEarningsSek = finiteNumber(priorHorse?.career_earnings_sek);
+  // A lower current observation cannot silently erase previously accepted
+  // cumulative career earnings. Store the conflicting observation separately.
+  const careerEarningsDrop = careerEarningsSek != null && priorCareerEarningsSek != null
+    && careerEarningsSek < priorCareerEarningsSek;
 
   await env.DB.prepare(`
     INSERT INTO horses
@@ -207,7 +216,11 @@ async function upsertHorse(env, horseValue, trainerId, ctx) {
       damsire_name = COALESCE(excluded.damsire_name, horses.damsire_name), breeder = COALESCE(excluded.breeder, horses.breeder),
       owner = COALESCE(excluded.owner, horses.owner), current_trainer_id = COALESCE(excluded.current_trainer_id, horses.current_trainer_id),
       home_track_id = COALESCE(excluded.home_track_id, horses.home_track_id), country_code = COALESCE(excluded.country_code, horses.country_code),
-      career_earnings_sek = COALESCE(excluded.career_earnings_sek, horses.career_earnings_sek), updated_at = CURRENT_TIMESTAMP
+      career_earnings_sek = CASE
+        WHEN excluded.career_earnings_sek IS NULL THEN horses.career_earnings_sek
+        WHEN horses.career_earnings_sek IS NULL THEN excluded.career_earnings_sek
+        WHEN excluded.career_earnings_sek >= horses.career_earnings_sek THEN excluded.career_earnings_sek
+        ELSE horses.career_earnings_sek END, updated_at = CURRENT_TIMESTAMP
   `).bind(
     id, name, maybeText(horse.sex), maybeText(horse.color), maybeText(pedigree.father?.name),
     maybeText(pedigree.mother?.name), maybeText(pedigree.grandfather?.name), breeder, owner,
@@ -223,6 +236,7 @@ async function upsertHorse(env, horseValue, trainerId, ctx) {
     externalId: ext, name, priorCanonicalName: priorName, nameConflict,
     ageYears: finiteNumber(horse.age), sex: maybeText(horse.sex), nationality: maybeText(horse.nationality),
     color: maybeText(horse.color), careerEarningsSek,
+    careerEarningsDrop, priorCareerEarningsSek:careerEarningsDrop ? priorCareerEarningsSek : null,
     homeTrackExternalId: horse.homeTrack?.id == null ? null : String(horse.homeTrack.id),
     homeTrackName: maybeText(horse.homeTrack?.name), owner, breeder,
     sireName: maybeText(pedigree.father?.name), damName: maybeText(pedigree.mother?.name),
