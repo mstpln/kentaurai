@@ -63,6 +63,10 @@ function addHorseFilters(conditions, bindings, filters, { raceAlias = 'r', horse
     const window = trendDateWindow(filters.period, filters.asOfDate);
     conditions.push(`${raceAlias}.race_date >= ?`, `${raceAlias}.race_date <= ?`);
     bindings.push(window.startDate, window.endDate);
+  } else {
+    // All historical starts must still respect the caller's as-of date.
+    conditions.push(`${raceAlias}.race_date <= ?`);
+    bindings.push(filters.asOfDate);
   }
   if (filters.trackId) {
     conditions.push(`${raceAlias}.track_id = ?`);
