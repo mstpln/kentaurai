@@ -192,7 +192,8 @@ export async function getTrackDetail(env, id, options = {}) {
       angled_mobile_wing, start_notes, track_notes, street_address, postal_code, website_url
     FROM tracks WHERE id = ? LIMIT 1
   `).bind(trackId).first();
-  const summaryPromise = env.DB.prepare(`
+  const includeCoverage = options.includeCoverage !== false;
+  const summaryPromise = includeCoverage ? env.DB.prepare(`
     SELECT
       COUNT(DISTINCT r.id) AS races,
       COUNT(DISTINCT CASE WHEN rr.race_entry_id IS NOT NULL THEN r.id END) AS races_with_results,
@@ -204,15 +205,15 @@ export async function getTrackDetail(env, id, options = {}) {
     LEFT JOIN race_entries re ON re.race_id = r.id
     LEFT JOIN race_results rr ON rr.race_entry_id = re.id AND rr.result_status = 'official'
     WHERE r.track_id = ?
-  `).bind(trackId).first();
-  const distancePromise = env.DB.prepare(`
+  `).bind(trackId).first() : Promise.resolve(null);
+  const distancePromise = includeCoverage ? env.DB.prepare(`
     SELECT r.distance_m, COUNT(*) AS starts
     FROM race_entries re
     JOIN races r ON r.id = re.race_id
     WHERE r.track_id = ? AND re.scratched = 0 AND r.distance_m IS NOT NULL
     GROUP BY r.distance_m
     ORDER BY r.distance_m ASC
-  `).bind(trackId).all();
+  `).bind(trackId).all() : Promise.resolve({results:[]});
   const profileFactsPromise = env.DB.prepare(`
     SELECT fact_type, numeric_value, evidence_type, source_type, source_url, verified_at, layout_effective_from
     FROM (
@@ -296,16 +297,62 @@ export async function getTrackDetail(env, id, options = {}) {
         trackNotes: track.track_notes
       };
     })(),
+    coverageReady: includeCoverage,
     coverage: {
-      races: Number(summary?.races ?? 0),
-      racesWithResults: Number(summary?.races_with_results ?? 0),
-      starts: Number(summary?.starts ?? 0),
-      resultStarts: Number(summary?.result_starts ?? 0),
-      firstRaceDate: summary?.first_race_date || null,
-      lastRaceDate: summary?.last_race_date || null,
+      races: includeCoverage ? Number(summary?.races ?? 0) : null,
+      racesWithResults: includeCoverage ? Number(summary?.races_with_results ?? 0) : null,
+      starts: includeCoverage ? Number(summary?.starts ?? 0) : null,
+      resultStarts: includeCoverage ? Number(summary?.result_starts ?? 0) : null,
+      firstRaceDate: includeCoverage ? (summary?.first_race_date || null) : null,
+      lastRaceDate: includeCoverage ? (summary?.last_race_date || null) : null,
       homeTrainers: includeHomeTrainerCount ? Number(homeTrainerCountRow?.total ?? 0) : null
     },
-    distanceGroups: mapDistanceGroups(distanceRows?.results || [])
+    distanceGroups: includeCoverage ? mapDistanceGroups(distanceRows?.results || []) : []
+  };
+}
+
+// Called independently of the visible track profile. Historical aggregation may
+// be expensive on a large D1 database and must never gate the first profile paint.
+export async function getTrackCoverage(env,id){
+  if(!env.DB)throw new Error('DB is not configured');
+  const trackId=String(id||'').trim();
+  if(!trackId)return null;
+  const track=await env.DB.prepare('SELECT id FROM tracks WHERE id=? LIMIT 1').bind(trackId).first();
+  if(!track)return null;
+  const races=await env.DB.prepare(`
+    SELECT COUNT(*) AS races, MIN(race_date) AS first_race_date,
+      MAX(race_date) AS last_race_date,
+      SUM(CASE WHEN EXISTS (
+        SELECT 1 FROM race_entries re
+        JOIN race_results rr ON rr.race_entry_id=re.id AND rr.result_status='official'
+        WHERE re.race_id=r.id AND re.scratched=0
+      ) THEN 1 ELSE 0 END) AS races_with_results
+    FROM races r WHERE r.track_id=?
+  `).bind(trackId).first();
+  const entries=await env.DB.prepare(`
+    SELECT COUNT(*) AS starts, COUNT(rr.race_entry_id) AS result_starts
+    FROM races r
+    JOIN race_entries re ON re.race_id=r.id AND re.scratched=0
+    LEFT JOIN race_results rr ON rr.race_entry_id=re.id AND rr.result_status='official'
+    WHERE r.track_id=?
+  `).bind(trackId).first();
+  const distances=await env.DB.prepare(`
+    SELECT r.distance_m,COUNT(*) AS starts
+    FROM races r JOIN race_entries re ON re.race_id=r.id AND re.scratched=0
+    WHERE r.track_id=? AND r.distance_m IS NOT NULL
+    GROUP BY r.distance_m ORDER BY r.distance_m
+  `).bind(trackId).all();
+  return {
+    coverage:{
+      races:Number(races?.races??0),
+      racesWithResults:Number(races?.races_with_results??0),
+      starts:Number(entries?.starts??0),
+      resultStarts:Number(entries?.result_starts??0),
+      firstRaceDate:races?.first_race_date||null,
+      lastRaceDate:races?.last_race_date||null,
+      homeTrainers:null
+    },
+    distanceGroups:mapDistanceGroups(distances?.results||[])
   };
 }
 
