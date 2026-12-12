@@ -58,7 +58,7 @@ const yearStatText=(stat,year)=>stat&&stat.starts!=null?year+': '+(stat.partial?
 const date1=value=>{if(!value)return '–';const d=new Date(String(value).length===10?value+'T12:00:00Z':value);return Number.isNaN(d.getTime())?String(value):new Intl.DateTimeFormat('sv-SE',{day:'numeric',month:'short',year:'numeric',timeZone:'Europe/Stockholm'}).format(d)};
 const time1=value=>{if(!value)return '–';const d=new Date(value);return Number.isNaN(d.getTime())?String(value):new Intl.DateTimeFormat('sv-SE',{hour:'2-digit',minute:'2-digit',timeZone:'Europe/Stockholm'}).format(d)};
 const method1=value=>{const key=String(value||'').toLowerCase();if(['auto','autostart'].includes(key))return 'Auto';if(['volt','voltstart','volte'].includes(key))return 'Volt';if(key==='monte'||key==='monté')return 'Monté';return value||'–'};
-const pace1=value=>{if(value==null||value==='')return '–';const text=String(value).trim().replace(/\\s*min\\s*\\/\\s*km\\s*$/i,'').trim();const match=text.match(/^(?:1[.:])?(\\d{2})[,.](\\d)$/);return match?'1.'+match[1]+','+match[2]:text};
+const pace1=value=>{if(value==null||value==='')return '–';const text=String(value).trim().replace(/\\s*min\\s*\\/\\s*km\\s*$/i,'').trim();const match=text.match(/^(?:(\\d+)[.:])?(\\d{2})[,.](\\d)$/);if(!match)return '–';const m=Number(match[1]??1),s=Number(match[2]),t=Number(match[3]);return s<60&&m*60+s+t/10>0?m+'.'+match[2]+','+match[3]:'–'};
 const storedRead=()=>{try{const raw=localStorage.getItem(storageKey);if(!raw)return{ok:true,value:{version:1,notes:[],systems:[]}};const value=JSON.parse(raw);if(value?.version!==1||!Array.isArray(value.notes)||!Array.isArray(value.systems))throw new Error('Lokal lagring har ett okänt format. Inga data har ändrats.');return{ok:true,value}}catch(error){return{ok:false,value:{version:1,notes:[],systems:[]},error:error?.message||'Kunde inte läsa lokal lagring.'}}};
 let storeResult=storedRead();
 let localData=storeResult.value;
@@ -149,7 +149,7 @@ let currentRoute='trend',spelView='upcoming',roundFilter='all',activeRound=null,
 let upcomingItems=[],historyRounds=[],builderType='V75',builderRoundId='',builderRound=null,builderLegs=emptyBuilderLegs();
 let builderName='',builderDemo=false,expandedSystems=new Set(),expandedHorses=new Set();
 let roundDrafts=new Map();
-let profiles=new Map(),facts=new Map(),formScores=new Map(),activeNoteDraft=null,deleteTarget=null,groupFilter='all';
+let profiles=new Map(),formScores=new Map(),activeNoteDraft=null,deleteTarget=null,groupFilter='all';
 let builderRoundsCache={};
 function persist(next){
  if(storageReadBlocked){renderStorageNotice();return false}
@@ -211,8 +211,8 @@ async function openRound(id,isDemo=false){
  activeRound=null;activeLeg=1;expandedHorses.clear();const token=++roundToken;
  if(isDemo&&!demoEnabled)return;
  const found=isDemo?demoRounds.find(x=>x.id===id):null;
- try{activeRound=found||await phase1Api.upcomingRound(id);if(token!==roundToken||!activeRound)return;activeRound.gameType=activeRound.gameType||activeRound.game_type;activeRound.roundDate=activeRound.roundDate||activeRound.round_date;activeRound.source=isDemo?'synthetic':'live';activeRound.legs=(activeRound.legs||[]).map((leg,index)=>({...leg,number:leg.number||leg.legNumber||index+1,startMethod:leg.startMethod||leg.start_method,trackName:leg.trackName||leg.track_name}));renderRound()}
- catch(error){const host=document.getElementById('p1-upcoming-host');if(host)host.innerHTML=errorBox('Omgången kunde inte öppnas: '+error.message,'retry-upcoming')}
+ try{const received=found||await phase1Api.upcomingRound(id);if(token!==roundToken||!received)return;activeRound=received;activeRound.gameType=activeRound.gameType||activeRound.game_type;activeRound.roundDate=activeRound.roundDate||activeRound.round_date;activeRound.source=isDemo?'synthetic':'live';activeRound.legs=(activeRound.legs||[]).map((leg,index)=>({...leg,number:leg.number||leg.legNumber||index+1,startMethod:leg.startMethod||leg.start_method,trackName:leg.trackName||leg.track_name}));renderRound()}
+ catch(error){if(token!==roundToken)return;const host=document.getElementById('p1-upcoming-host');if(host)host.innerHTML=errorBox('Omgången kunde inte öppnas: '+error.message,'retry-upcoming')}
 }
 function roundDraft(round){
  const key=String(round?.id||''),count=legCount1(round?.gameType);
@@ -267,7 +267,7 @@ function saveRoundDraftSystem(){
  refreshRoundCouponUi(r);
 }
 function renderRound(){
- const r=activeRound;if(!r)return;
+ const r=activeRound;if(!r)return;expandedHorses.clear();
  const backIcon='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 20v-7a4 4 0 0 0-4-4H4"/><path d="M9 14 4 9l5-5"/></svg>';
  const heading='<div class="p1-page-head"><div><div class="p1-kicker">Travdata</div><h1 class="p1-round-head-title"><span class="p1-game '+(r.gameType==='V86'?'v86':'')+'">'+esc1(r.gameType||'–')+'</span><span>'+esc1(r.trackNames||r.legs?.[0]?.trackName||'')+'</span></h1><p>'+esc1(date1(r.roundDate)+' · Start '+time1(r.scheduledStartAt)+' · Spelstopp '+time1(r.betStopAt))+'</p></div></div>';
  appEl.innerHTML='<div class="p1-round-view" data-p1-game-theme="'+esc1(r.gameType||'')+'"><div class="p1-row" style="justify-content:space-between;margin-bottom:12px"><button class="back" type="button" data-p1-action="back-upcoming">'+backIcon+'<span>Kommande omgångar</span></button>'+sourceTag(r.source)+'</div>'+heading+'<div id="p1-legs-host"></div><div id="p1-coupon-host"></div><div id="p1-leg-host"><div class="p1-loading-line"></div></div></div>';
@@ -290,8 +290,8 @@ function renderLeg(leg,isDemo){
 }
 function shoeMark(barefoot,shoes,changed){
  const text=String(shoes||'').toLowerCase();
- const isBarefoot=barefoot===true||(!Number.isNaN(Number(barefoot))&&barefoot===1)||text.includes('barfota')||text.includes('barefoot');
- const known=barefoot!=null||Boolean(text);
+ const isBarefoot=barefoot===true||barefoot===1||(barefoot==null&&['barfota','barefoot'].includes(text));
+ const known=[true,false,1,0].includes(barefoot)||['barfota','barefoot','shod','skor på'].includes(text);
  if(!known)return '<span class="p1-shoe-unknown" title="Skostatus saknas">–</span>';
  return '<span class="p1-shoe-symbol'+(changed===true?' p1-equipment-changed':'')+'" aria-label="'+(isBarefoot?'Barfota':'Skor på')+'" title="'+(isBarefoot?'Barfota':'Skor på')+'"><svg aria-hidden="true" viewBox="0 0 15 17" width="10" height="12"><path d="M12 3 C3 0 2 4 2 9 C2 14 6 16 12 14" fill="none" stroke="currentColor" stroke-width="2"/>'+(isBarefoot?'<path d="M13 2 L3 15" stroke="currentColor" stroke-width="1.6"/>':'')+'</svg></span>';
 }
@@ -317,7 +317,7 @@ function horseCard(e,round,leg,isDemo){
  const handicap=Number(e.handicapM??e.handicap_m);
  const hasHandicap=Number.isFinite(handicap)&&handicap>0;
  const sex=String(e.sex||'').toLowerCase();
- const sexCode=['sto','mare','female','f'].includes(sex)?'s':['hingst','stallion','male','h'].includes(sex)?'h':['valack','gelding','v'].includes(sex)?'v':null;
+ const sexCode=['sto','mare','female','f'].includes(sex)?'s':['hingst','stallion','male','h','m'].includes(sex)?'h':['valack','gelding','v'].includes(sex)?'v':null;
  const age=Number(e.age);
  const description=(sexCode||'')+(Number.isInteger(age)&&age>0&&age<50?age:'');
  const trainer=e.trainerName||e.trainer_name;
@@ -327,7 +327,7 @@ function horseCard(e,round,leg,isDemo){
  const label='<button type="button" class="p1-horse-select" '+selectAttrs+'><span class="p1-horse-num">'+esc1(startNumber??'–')+'</span><span class="p1-horse-name" title="'+name+'">'+name+'</span>'+(meta?'<span class="p1-horse-meta" title="'+esc1(meta)+'">'+esc1(meta)+'</span>':'')+(scratched?'<span class="p1-scratched-label">STRUKEN</span>':'')+(noteCount?'<span class="p1-note-dot" data-p1-note-indicator="'+esc1(horseId)+'">Anteckning</span>':'<span class="p1-note-dot" data-p1-note-indicator="'+esc1(horseId)+'" hidden>Anteckning</span>')+'</button>';
  const streckVal=e.betPercent==null&&e.bet_percent==null?'–':pct1(Number(e.betPercent??e.bet_percent)/100);
  const segerVal=e.careerWinRate==null?'–':(typeof pctWhole1==='function'?pctWhole1(e.careerWinRate):Math.round(Number(e.careerWinRate)*100)+' %');
- const topRight='<div class="p1-horse-top-right"><div class="p1-horse-headline-metrics"><div class="p1-horse-headline-metric seger"><small>Seger</small><strong>'+esc1(segerVal)+'</strong></div><div class="p1-horse-headline-metric streck"><small>Streck</small><strong>'+esc1(streckVal)+'</strong></div></div><button type="button" class="p1-expand-btn" aria-label="'+(opened?'Dölj':'Visa')+' häststatistik" data-p1-horse-open="'+esc1(entryId)+'" data-p1-entry="'+esc1(horseId)+'" data-p1-source="'+(isDemo?'synthetic':'live')+'">'+(opened?'⌃':'⌄')+'</button></div>';
+ const topRight='<div class="p1-horse-top-right"><div class="p1-horse-headline-metrics"><div class="p1-horse-headline-metric seger"><small>Seger</small><strong>'+esc1(segerVal)+'</strong></div><div class="p1-horse-headline-metric streck"><small>Streck</small><strong>'+esc1(streckVal)+'</strong></div></div><button type="button" class="p1-expand-btn" aria-expanded="'+opened+'" aria-label="'+(opened?'Dölj':'Visa')+' häststatistik" data-p1-horse-open="'+esc1(entryId)+'" data-p1-entry="'+esc1(horseId)+'" data-p1-source="'+(isDemo?'synthetic':'live')+'">'+(opened?'⌃':'⌄')+'</button></div>';
  const lane=esc1(e.lane??e.actual_lane??'–');
  const pengarVal=e.careerEarningsSek==null?'–':(typeof moneyWhole1==='function'?moneyWhole1(e.careerEarningsSek):Math.round(Number(e.careerEarningsSek))+' kr');
   const coverage=e.firstPrizeCoverage;
@@ -359,19 +359,24 @@ function formSequence(starts){return (starts||[]).slice(0,5).map(start=>displayS
 async function toggleHorse(entryId,horseId,isDemo,leg){
  const key=String(entryId),host=document.querySelector('[data-p1-expanded="'+CSS.escape(key)+'"]');
  if(!host)return;
- if(expandedHorses.has(key)){expandedHorses.delete(key);host.hidden=true;host.innerHTML='';return}
- expandedHorses.add(key);host.hidden=false;host.innerHTML='<div class="p1-loading-line"></div>';
+ const expandButton=host.closest('.p1-horse')?.querySelector('[data-p1-horse-open]');
+ const requestToken=(host.p1RequestToken||0)+1;host.p1RequestToken=requestToken;
+ const setExpanded=value=>{if(expandButton){expandButton.setAttribute('aria-expanded',String(value));expandButton.setAttribute('aria-label',(value?'Dölj':'Visa')+' häststatistik');expandButton.textContent=value?'⌃':'⌄'}};
+ if(expandedHorses.has(key)){expandedHorses.delete(key);host.hidden=true;host.innerHTML='';setExpanded(false);return}
+ expandedHorses.add(key);host.hidden=false;host.innerHTML='<div class="p1-loading-line"></div>';setExpanded(true);
+ const round=activeRound,number=activeLeg,token=roundToken;
  let profile=null,factData=null;
  if(isDemo){const demo=leg.entries.find(x=>String(x.horseId)===String(horseId));profile={starts:(demo?.history||[]).map((item,index)=>demoHistory(item,index,horseId)),entity:{name:demo?.horseName}};factData=demo}
  else{
-  const round=activeRound;
-  [profile,factData]=await Promise.all([
-   profiles.get(String(horseId))?Promise.resolve(profiles.get(String(horseId))):phase1Api.horseProfile(horseId).then(x=>{profiles.set(String(horseId),x);return x}).catch(error=>({error:error.message,starts:[]})),
-   facts.get(key)?Promise.resolve(facts.get(key)):phase1Api.horseFacts(round.id,activeLeg,entryId).then(x=>{facts.set(key,x);return x}).catch(error=>({error:error.message}))
-  ]);
+  // Exactly the same finalized round-specific starts as the compact form
+  // row; never substitute an unrestricted cached horse profile.
+  const entry=leg.entries.find(x=>String(x.raceEntryId)===key);
+  profile={starts:entry?.recentStarts||[]};
+  try{factData=await phase1Api.horseFacts(round.id,number,entryId)}
+  catch(error){factData={error:error.message}}
  }
- if(!host.isConnected||!expandedHorses.has(key))return;
-  host.innerHTML=expandedHorseContent(horseId,profile,factData,isDemo,leg,activeRound);
+ if(!host.isConnected||host.p1RequestToken!==requestToken||!expandedHorses.has(key)||token!==roundToken||activeRound!==round||activeLeg!==number)return;
+ host.innerHTML=expandedHorseContent(horseId,profile,factData,isDemo,leg,round);
  bindNotePanel(host.querySelector('.p1-notes'));
 }
 function demoHistory(item,index,horseId){return{race_date:item.date,track_name:item.track,race_number:item.raceNumber,distance_m:item.distanceM,start_method:item.startMethod,actual_lane:item.lane,driver_name:item.driverName,placing_text:item.placing,km_time:item.kmTime,entry_id:horseId+'-start-'+item.date+'-'+item.raceNumber,xlabs:{first200Time:item.first200,last400Time:item.last400}}}
@@ -423,7 +428,7 @@ function expandedHorseContent(horseId,profile,factsData,isDemo,leg,round){
  const historyError=(profile?.error||profile?.historyError)?'<div class="p1-notice p1-error">Historik kunde inte läsas: '+esc1(profile.error||profile.historyError)+'</div>':'';
  return '<div class="p1-horse-expanded">'+statsError+'<section><div class="p1-section-title"><h2>Statistik under liknande förutsättningar</h2><span>'+(isDemo?'Syntetiska exempel':'Verifierade värden · saknade värden visas som –')+'</span></div><div class="p1-stat-grid">'+cards.map(([label,value,note])=>'<div class="p1-stat-card"><div class="p1-stat-label">'+esc1(label)+'</div>'+(value!==''?'<div class="p1-stat-value">'+esc1(value)+'</div>':'')+'<div class="p1-stat-note">'+note+'</div></div>').join('')+'</div></section><section class="p1-section"><div class="p1-section-title"><h2>Senaste fem starterna</h2><span>Nyaste först</span></div>'+historyError+historyMarkup(starts.slice(0,5))+'</section><section class="p1-section"><div class="p1-section-title"><h2>Mina hästanteckningar</h2><span>Gemensamt med hästprofilen</span></div>'+notePanelMarkup(horseId,starts,isDemo)+'</section></div>'
 }
-function normalizeStart(start,index){return{raceEntryId:start.raceEntryId||start.race_entry_id||start.entry_id||start.id||null,date:start.date||start.race_date,track:start.track||start.track_name,raceNumber:start.raceNumber||start.race_number,distanceM:start.distanceM||start.distance_m,startMethod:start.startMethod||start.start_method,lane:start.lane||start.actual_lane,driverName:start.driverName||start.driver_name||start.rider_name,placing:displayStartResult(start),kmTime:start.kmTime||start.km_time,xlabs:start.xlabs||null,index}}
+function normalizeStart(start,index){return{raceEntryId:start.raceEntryId||start.race_entry_id||start.entry_id||start.id||null,date:start.date||start.race_date,track:start.track||start.track_name,raceNumber:start.raceNumber||start.race_number,distanceM:start.actual_start_distance_m??start.distanceM??start.distance_m,startMethod:start.startMethod||start.start_method,lane:start.lane||start.actual_lane,driverName:start.driverName||start.driver_name||start.rider_name,placing:displayStartResult(start),kmTime:start.kmTime||start.km_time,xlabs:start.xlabs||null,index}}
 function historyMarkup(rows){
  if(!rows?.length)return '<div class="p1-card p1-empty"><strong>Ingen historik att visa</strong>Verifierade starter saknas eller är ofullständiga.</div>';
  const list=rows.map((raw,index)=>{const r=normalizeStart(raw,index);const dateTrack=[date1(r.date),r.track,r.raceNumber?'Lopp '+r.raceNumber:null].filter(Boolean).join(' · ');const facts=[r.distanceM!=null?r.distanceM+' m':null,method1(r.startMethod),r.lane!=null?'Spår '+r.lane:null].filter(Boolean).join(' · ');return{r,dateTrack,facts}}).map(({r,dateTrack,facts})=>'<div class="p1-history-item"><div class="p1-history-main">'+esc1(dateTrack)+'</div><div class="p1-history-result">'+esc1(r.placing||'–')+' · '+esc1(r.kmTime||'–')+'</div><div class="p1-history-sub">'+esc1(facts)+' · '+esc1(r.driverName||'Kusk/ryttare saknas')+'</div></div>').join('');

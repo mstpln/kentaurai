@@ -165,7 +165,10 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
 .avatar{background:#EEF2FA!important;border-color:#DCE2F0!important;color:#0070F3!important}
 .p1-chip,.trip-chip,.learning-chip{background:#EEF2FA!important;border-color:#DCE2F0!important;color:#545A75!important}
 .trend-metric-pill{background:#FFFFFF!important;border-color:#DCE2F0!important;color:#0A0047!important}
-.p1-form{color:#545A75}
+.p1-form,.p1-horse-info,.p1-shoe-symbol:not(.p1-equipment-changed){color:#545A75}
+.p1-horse .p1-money-conflict{color:#905100}
+.p1-horse .p1-equipment-changed{color:#B32635}
+.p1-horse .p1-horse-headline-metric.streck strong{color:#0067C7!important}
 .p1-game,.p1-filter.active[data-p1-filter="V75"]{background:linear-gradient(180deg,#026CC5 0%,#0E4899 100%)!important;border-color:#0E4899!important;color:#FFFFFF!important}
 .synthetic-preview-badge{background:#EDF5FF!important;border-color:#1A8CFF!important;color:#0070F3!important;box-shadow:0 2px 8px rgba(10,0,71,.08)!important}
 .p1-chip.demo{background:#EDF5FF!important;border-color:#1A8CFF!important;color:#0070F3!important}

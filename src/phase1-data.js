@@ -41,7 +41,9 @@ export function completedPhase1Starts(items = [], asOfDate) {
   const cutoff = asOfDate || new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Stockholm' }).format(new Date());
   return items.filter(start =>
     !start.scratched && start.race_date && start.race_date <= cutoff &&
-    (start.race_status === 'completed' || start.placing != null || start.placing_text != null)
+    (start.result_status!=null
+      ? ['official','final'].includes(start.result_status)
+      : (start.race_status === 'completed' || start.race_status === 'finished' || start.race_status === 'results'))
   ).slice(0, 5);
 }
 
