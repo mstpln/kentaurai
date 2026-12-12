@@ -430,33 +430,56 @@ export async function getUpcomingGameLeg(env, roundId, legNumber) {
   const currentYearScope = `year:${currentYear}`;
   const prevYearScope = `year:${prevYear}`;
 
-  // Batched official stat snapshots (life + current/previous year) and life records.
+  // Batched official stat snapshots (including complete-source observations of unchanged facts),\n  // current/previous years, and life records.
   const [{ results:statSnapshots }, { results:recordSnapshots }, { results:priorResults }, { results:moneyObservations }] = await Promise.all([
     env.DB.prepare(`
+      WITH scoped_stats AS (
+        SELECT hss.*
+        FROM horse_stat_snapshots hss
+        WHERE hss.snapshot_scope IN ('life', ?, ?)
+          AND EXISTS (
+            SELECT 1 FROM race_entries current_re
+            WHERE current_re.race_id=? AND current_re.horse_id=hss.horse_id
+          )
+      ), stat_events AS (
+        SELECT scoped_stats.*,
+          scoped_stats.observed_at AS effective_observed_at,
+          scoped_stats.source_record_id AS effective_source_record_id
+        FROM scoped_stats
+        UNION ALL
+        SELECT scoped_stats.*, oso.observed_at, oso.source_record_id
+        FROM scoped_stats
+        JOIN official_snapshot_observations oso
+          ON oso.snapshot_family='horse_stat' AND oso.snapshot_id=scoped_stats.id
+        WHERE NOT (oso.source_record_id=scoped_stats.source_record_id
+          AND oso.observed_at=scoped_stats.observed_at)
+      )
       SELECT cur.horse_id,hss.snapshot_scope,hss.starts,hss.wins,hss.seconds,hss.thirds,
         hss.earnings_raw,hss.earnings_per_start_raw,hss.win_percentage_raw,
         (
           SELECT CAST(json_extract(no.fields_json,'$.careerEarningsSek') AS INTEGER)
           FROM normalized_observations no
           WHERE no.entity_type='horse' AND no.entity_id=cur.horse_id
-            AND no.source_record_id=hss.source_record_id
+            AND no.source_record_id=hss.effective_source_record_id
             AND no.quality_status='normalized_verified_subset'
-            AND datetime(no.observed_at)<=datetime(?)
+            AND julianday(no.observed_at)<=julianday(?)
             AND json_type(no.fields_json,'$.careerEarningsSek')='integer'
             AND CAST(json_extract(no.fields_json,'$.careerEarningsSek') AS INTEGER)>=0
           LIMIT 1
         ) verified_career_earnings_sek
       FROM race_entries cur
-      JOIN horse_stat_snapshots hss ON hss.horse_id=cur.horse_id
-      JOIN official_snapshot_source_sync hss_sync ON hss_sync.source_record_id=hss.source_record_id AND hss_sync.status='complete'
-      JOIN source_records hss_source ON hss_source.id=hss.source_record_id AND hss_source.source_type='official_provider'
+      JOIN stat_events hss ON hss.horse_id=cur.horse_id
+      JOIN official_snapshot_source_sync hss_sync ON hss_sync.source_record_id=hss.effective_source_record_id AND hss_sync.status='complete'
+      JOIN source_records hss_source ON hss_source.id=hss.effective_source_record_id
+        AND hss_source.source_type='official_provider'
+        AND hss_source.quality_status='normalized_verified_subset'
       WHERE cur.race_id=?
         AND hss.quality_status='verified_official_snapshot'
-        AND hss.snapshot_scope IN ('life', ?, ?)
-        AND datetime(hss.observed_at)<=datetime(?)
-        AND datetime(hss_source.fetched_at)<=datetime(?)
-      ORDER BY cur.horse_id,hss.snapshot_scope,datetime(hss.observed_at) DESC,hss.id DESC
-    `).bind(targetStart, leg.raceId, prevYearScope, currentYearScope, targetStart, targetStart).all(),
+        AND julianday(hss.effective_observed_at)<=julianday(?)
+        AND julianday(hss_source.fetched_at)<=julianday(?)
+      ORDER BY cur.horse_id,hss.snapshot_scope,
+        julianday(hss.effective_observed_at) DESC,hss.effective_source_record_id DESC,hss.id DESC
+    `).bind(prevYearScope, currentYearScope, leg.raceId, targetStart, leg.raceId, targetStart, targetStart).all(),
     env.DB.prepare(`
       SELECT cur.horse_id,hrs.start_method,hrs.distance_group,hrs.time_minutes,hrs.time_seconds,hrs.time_tenths
       FROM race_entries cur
