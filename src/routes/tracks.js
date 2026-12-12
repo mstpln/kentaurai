@@ -214,7 +214,8 @@ export async function getTrackDetail(env, id, options = {}) {
     GROUP BY r.distance_m
     ORDER BY r.distance_m ASC
   `).bind(trackId).all() : Promise.resolve({results:[]});
-  const profileFactsPromise = env.DB.prepare(`
+  const includeProfileFacts = options.includeProfileFacts !== false;
+  const profileFactsPromise = includeProfileFacts ? env.DB.prepare(`
     SELECT fact_type, numeric_value, evidence_type, source_type, source_url, verified_at, layout_effective_from
     FROM (
       SELECT fact_type, numeric_value, evidence_type, source_type, source_url, verified_at, layout_effective_from, id,
@@ -229,8 +230,8 @@ export async function getTrackDetail(env, id, options = {}) {
     )
     WHERE row_number = 1
     ORDER BY fact_type ASC
-  `).bind(trackId).all();
-  const firstTurnPromise = env.DB.prepare(`
+  `).bind(trackId).all() : Promise.resolve({results:[]});
+  const firstTurnPromise = includeProfileFacts ? env.DB.prepare(`
     SELECT race_distance_m, start_method, distance_to_first_turn_m, evidence_type,
       source_type, source_url, verified_at, layout_effective_from
     FROM (
@@ -247,7 +248,7 @@ export async function getTrackDetail(env, id, options = {}) {
     )
     WHERE row_number = 1
     ORDER BY race_distance_m ASC, start_method ASC
-  `).bind(trackId).all();
+  `).bind(trackId).all() : Promise.resolve({results:[]});
 
   const [track, summary, distanceRows, profileFactRows, firstTurnRows] = await Promise.all([
     trackPromise, summaryPromise, distancePromise, profileFactsPromise, firstTurnPromise
@@ -297,6 +298,7 @@ export async function getTrackDetail(env, id, options = {}) {
         trackNotes: track.track_notes
       };
     })(),
+    profileFactsReady: includeProfileFacts,
     coverageReady: includeCoverage,
     coverage: {
       races: includeCoverage ? Number(summary?.races ?? 0) : null,
