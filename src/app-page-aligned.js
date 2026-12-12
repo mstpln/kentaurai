@@ -149,13 +149,13 @@ function horseStartTableGroup(label,rows,details,upcoming){if(!rows.length)retur
 function horseStartTable(detail){const rows=detail.starts||[];if(!rows.length)return empty('Inga starter att visa','Databasen har ännu inga starter kopplade till denna profil.');const template=document.createElement('template');template.innerHTML=priorAlignedStartCards(detail);const details=[...template.content.querySelectorAll('.start-card')].map(card=>card.querySelector('.start-details')?.outerHTML||'<div class="start-details"></div>');const indexed=rows.map((r,index)=>({r,index}));const upcoming=indexed.filter(x=>alignedUpcoming(x.r));const previous=indexed.filter(x=>!alignedUpcoming(x.r));return '<div class="horse-start-history">'+horseStartTableGroup('Kommande lopp',upcoming,details,true)+horseStartTableGroup('Tidigare starter',previous,details,false)+'</div>'}startCards=function(detail){if(state.detail?.page==='horses'&&state.tab==='starts')return horseStartTable(detail);return priorAlignedStartCards(detail)};
 function trackPager(data,prefix){return pager({...data,items:data.items||[]},prefix)}
 async function renderTracks(){
-  trackPanelRequest++;cancelRankingLifecycle();cancelEntityListLifecycle();
+  const requestId=++trackPanelRequest;cancelRankingLifecycle();cancelEntityListLifecycle();
   state.detail=null;state.gameDetail=null;state.gameSystemId=null;state.trackDetail=null;state.page='tracks';state.trackTab='overview';setNav('tracks');
   const offset=Number(state.trackOffsets||0);
   app.innerHTML=heading('Banor','Utforska banor och banstatistik.')+tabs([['list','Lista']],'list')+'<div class="card stat-filter-loading" role="status">Läser banor…</div>';
   try{
     const data=await trackApiWithTimeout('/tracks?limit=20&offset='+offset);
-    if(state.page!=='tracks'||state.trackDetail)return;
+    if(requestId!==trackPanelRequest||state.page!=='tracks'||state.trackDetail)return;
     if(!data||!Array.isArray(data.items)||!Number.isFinite(Number(data.total))||!Number.isFinite(Number(data.limit)))throw new Error('invalid_track_list');
     if(data.total>0&&!data.items.length&&offset>0){
       state.trackOffsets=Math.max(0,Math.floor((data.total-1)/data.limit)*data.limit);return renderTracks();
@@ -168,7 +168,7 @@ async function renderTracks(){
     if(next)next.onclick=()=>{state.trackOffsets=data.offset+data.limit;renderTracks()};
     patchTrackHistory(null,'overview');
   }catch(error){
-    if(state.page!=='tracks'||state.trackDetail)return;
+    if(requestId!==trackPanelRequest||state.page!=='tracks'||state.trackDetail)return;
     app.innerHTML=heading('Banor','Utforska banor och banstatistik.')+'<div class="track-analysis-empty-state" role="alert">Banlistan kunde inte hämtas. Försök igen.</div><button type="button" class="segment-btn" id="retryTrackList">Försök igen</button>';
     document.getElementById('retryTrackList').onclick=()=>renderTracks();
   }
