@@ -203,12 +203,14 @@ test('later lower horse money is preserved as conflicting evidence and never ove
   await normalizeOfficialGame(env, lower, {sourceRecordId:secondId});
   assert.equal(db.prepare('SELECT career_earnings_sek AS n FROM horses WHERE id=?').get(horseId).n,754001,
     'a later lower cumulative amount may not silently erase accepted career earnings');
+  const firstObs=db.prepare("SELECT fields_json FROM normalized_observations WHERE entity_type='horse' AND entity_id=? AND source_record_id='source_first_money'").get(horseId);
   const lowerObs=db.prepare("SELECT fields_json FROM normalized_observations WHERE entity_type='horse' AND entity_id=? AND source_record_id=?").get(horseId,secondId);
-  assert.deepEqual({
-    money:JSON.parse(lowerObs.fields_json).careerEarningsSek,
-    drop:JSON.parse(lowerObs.fields_json).careerEarningsDrop,
-    previous:JSON.parse(lowerObs.fields_json).priorCareerEarningsSek
-  },{money:187000,drop:true,previous:754001},'retain both measurements and explicitly flag the source conflict');
+  assert.equal(JSON.parse(firstObs.fields_json).careerEarningsSek,754001);
+  assert.equal(JSON.parse(lowerObs.fields_json).careerEarningsSek,187000,
+    'preserve both raw source observations for deterministic conflict detection at read time');
+  await normalizeOfficialGame(env,lower,{sourceRecordId:secondId});
+  assert.equal(db.prepare("SELECT fields_json FROM normalized_observations WHERE entity_type='horse' AND entity_id=? AND source_record_id=?").get(horseId,secondId).fields_json,lowerObs.fields_json,
+    'replaying the same lower source must not mutate immutable provenance');
 
   const higher=syntheticGame();
   higher.races[0].starts[0].horse.money=795003;
@@ -216,7 +218,7 @@ test('later lower horse money is preserved as conflicting evidence and never ove
   await normalizeOfficialGame(env,higher,{sourceRecordId:thirdId});
   assert.equal(db.prepare('SELECT career_earnings_sek AS n FROM horses WHERE id=?').get(horseId).n,795003);
   const higherObs=db.prepare("SELECT fields_json FROM normalized_observations WHERE entity_type='horse' AND entity_id=? AND source_record_id=?").get(horseId,thirdId);
-  assert.equal(JSON.parse(higherObs.fields_json).careerEarningsDrop,false);
+  assert.equal(JSON.parse(higherObs.fields_json).careerEarningsSek,795003);
 });
 test('canonical name conflicts preserve the canonical value and flag the new source observation', async () => {
   const { env, db } = createTestEnv();
