@@ -198,6 +198,48 @@ test('career money per start matches verified official ATG values and suppresses
   assert.equal(unknown.yearStats.currentYear, null);
 });
 
+test('unverified raw money units and a lifetime count below known results fail closed', async () => {
+  const { env, db } = createTestEnv();
+  seedUpcoming(db);
+  db.prepare("UPDATE horses SET career_earnings_sek=256123 WHERE id='horse_1'").run();
+  db.prepare("INSERT INTO normalized_observations (id,entity_type,entity_id,source_record_id,observed_at,fields_json,quality_status) VALUES ('money_verified','horse','horse_1','src_current','2099-09-19T09:05:00Z','{\"careerEarningsSek\":256123}','normalized_verified_subset')").run();
+  db.prepare("INSERT INTO horse_stat_snapshots (id,horse_id,observed_at,snapshot_scope,starts,earnings_raw,earnings_per_start_raw,wins,win_percentage_raw,source_record_id) VALUES ('life_derived','horse_1','2099-09-19T09:05:00Z','life',2,1300000,715000,1,5000,'src_current')").run();
+  let horse = (await getUpcomingGameLeg(env, 'round_up', 1)).entries[0];
+  assert.equal(horse.careerEarningsSek, 256123);
+  assert.equal(horse.averageEarningsPerStartSek, null, 'a spurious two-start career cannot divide verified winnings with three known final past races');
+  assert.equal(horse.careerWinRate, null, 'spurious two-start snapshot must not produce 50% career wins');
+  assert.equal(horse.averageFirstPrizeSek, null);
+  assert.deepEqual(horse.firstPrizeCoverage, {knownStarts:3,careerStarts:null,complete:false});
+  db.prepare("UPDATE horse_stat_snapshots SET starts=18 WHERE id='life_derived'").run();
+  horse = (await getUpcomingGameLeg(env, 'round_up', 1)).entries[0];
+  assert.equal(horse.averageEarningsPerStartSek, 14229, 'trusted 256123 SEK divided by verified 18 starts, truncated');
+  assert.equal(horse.careerWinRate, 1/18);
+  assert.equal(horse.averageFirstPrizeSek, null, 'three known first prizes cannot stand in for eighteen lifetime races');
+  assert.deepEqual(horse.firstPrizeCoverage, {knownStarts:3,careerStarts:18,complete:false});
+});
+
+test('as-of career earnings cannot use mutable post-cutoff horse money', async () => {
+  const { env, db } = createTestEnv();
+  seedUpcoming(db);
+  db.prepare("UPDATE horses SET career_earnings_sek=999999 WHERE id='horse_1'").run();
+  db.prepare("INSERT INTO horse_stat_snapshots (id,horse_id,observed_at,snapshot_scope,starts,earnings_per_start_raw,source_record_id) VALUES ('life_verified','horse_1','2099-09-19T09:05:00Z','life',18,99999999,'src_current')").run();
+  let horse = (await getUpcomingGameLeg(env, 'round_up', 1)).entries[0];
+  assert.equal(horse.averageEarningsPerStartSek, null, 'a later mutable horse balance is never mixed with an older denominator');
+  db.prepare("INSERT INTO normalized_observations (id,entity_type,entity_id,source_record_id,observed_at,fields_json,quality_status) VALUES ('money_late','horse','horse_1','src_current','2099-09-21T09:05:00Z','{\"careerEarningsSek\":270456}','normalized_verified_subset')").run();
+  horse = (await getUpcomingGameLeg(env, 'round_up', 1)).entries[0];
+  assert.equal(horse.averageEarningsPerStartSek, null, 'later observation may not enter the earlier race card');
+  db.prepare("UPDATE normalized_observations SET observed_at='2099-09-19T09:05:00Z' WHERE id='money_late'").run();
+  horse = (await getUpcomingGameLeg(env, 'round_up', 1)).entries[0];
+  assert.equal(horse.averageEarningsPerStartSek, 15025);
+});
+
+test('annual zero starts are suppressed when verified past results contradict them', async () => {
+  const { env, db } = createTestEnv();
+  seedUpcoming(db);
+  db.prepare("INSERT INTO horse_stat_snapshots (id,horse_id,observed_at,snapshot_scope,stat_year,starts,wins,source_record_id) VALUES ('year_zero','horse_1','2099-09-19T09:05:00Z','year:2099',2099,0,0,'src_current')").run();
+  const horse = (await getUpcomingGameLeg(env, 'round_up', 1)).entries[0];
+  assert.equal(horse.yearStats.currentYear, null, 'three real starts in the year disprove the claimed zero');
+});
 test('first-prize career mean is only available when every career start has a verified race first prize', async () => {
   const { env, db } = createTestEnv();
   seedUpcoming(db);
