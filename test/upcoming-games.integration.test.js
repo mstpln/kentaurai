@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createTestEnv } from './helpers/d1.js';
 import { archiveRawPayload } from '../src/raw.js';
+import { diagnoseHorseCards, readIndexedCurrentGameHorseFacts, summarizeHorseCardReports } from '../src/horse-card-verification.js';
 import { normalizeCapturedOfficialGameSequential } from '../src/import/official-live-sequential.js';
 import { getCalendarYearDetailForm } from '../src/entity-detail-calendar-statistics.js';
 import {
@@ -633,6 +634,20 @@ for (const gameType of ['V75','V86']) test(gameType+' card independently restore
   assert.equal(card.matchingRecord.value,'1.12,3');
   assert.equal(card.age,5);
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM horse_stat_snapshots').get().n,0,'card fallback never writes snapshots');
+  const diagnosticDate=new Date('2099-12-18T12:00:00Z');
+  const indexed=await diagnoseHorseCards({DB:env.DB},diagnosticDate,{readFacts:readIndexedCurrentGameHorseFacts});
+  assert.equal(indexed[gameType].checks.money.matched,1);
+  assert.equal(indexed[gameType].checks.age.matched,1);
+  assert.equal(indexed[gameType].checks.winRate.unknown,1,'missing indexed snapshot is not a raw-source proof');
+  assert.equal(summarizeHorseCardReports(indexed).passed,true);
+  const raw=await diagnoseHorseCards(env,diagnosticDate);
+  assert.equal(raw[gameType].checks.winRate.matched,1);
+  assert.equal(raw[gameType].checks.earningsPerStart.matched,1);
+  assert.equal(raw[gameType].checks.currentYear.matched,1);
+  assert.equal(raw[gameType].checks.previousYear.matched,1);
+  assert.equal(summarizeHorseCardReports(raw).passed,true);
+  assert.doesNotMatch(JSON.stringify(raw),/Synthetic Horse|300000|2099-12-19/);
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM horse_stat_snapshots').get().n,0);
   await env.RAW_BUCKET.put(source.objectKey,'{"corrupt":true}');
   card=(await getUpcomingGameLeg(env,gameId,1)).entries[0];
   assert.equal(card.careerWinRate,null,'a mismatched raw hash must not supply statistics');
