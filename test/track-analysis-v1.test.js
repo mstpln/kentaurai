@@ -385,3 +385,29 @@ test('track with no verified X-Labs data avoids nationwide baseline reads withou
     }
   }
 });
+
+
+test('scenario-only track loads only relevant same-country evidence family', async () => {
+  const {env,db}=createTestEnv();
+  seedTrackAnalysis(db);
+  db.prepare("DELETE FROM race_position_checkpoints WHERE race_entry_id IN (SELECT re.id FROM race_entries re JOIN races r ON r.id=re.race_id WHERE r.track_id='track-a')").run();
+  const original=env.DB;
+  let countryPositionReads=0;
+  let countryScenarioReads=0;
+  env.DB={
+    prepare(sql){
+      const text=String(sql);
+      if(text.includes('t.country_code = ?')){
+        if(text.includes('FROM eligible_entries e') && text.includes('race_position_checkpoints'))countryPositionReads++;
+        if(text.includes('FROM eligible_entries e') && text.includes('race_positions rp'))countryScenarioReads++;
+      }
+      return original.prepare(sql);
+    }
+  };
+  const data=await getTrackAnalysisV1(env,'track-a',{startMethod:'auto',distanceGroup:'2140'});
+  assert.equal(countryPositionReads,0);
+  assert.ok(countryScenarioReads>0);
+  assert.equal(data.coverage.position_200m.observations,0);
+  assert.ok(data.coverage.trip_scenario.observations>0);
+  assert.equal(data.selected_sample.races,30);
+});
