@@ -319,6 +319,20 @@ test('upcoming form batch retains the null/zero convention for horses with no re
 });
 
 
+test('verified live official horse age overrides a conflicting imported birth year without allowing future observations', async () => {
+  const { env, db } = createTestEnv();
+  seedUpcoming(db);
+  db.prepare("UPDATE horses SET birth_year=2096 WHERE id='horse_1'").run();
+  db.prepare("INSERT INTO normalized_observations (id,entity_type,entity_id,source_record_id,observed_at,fields_json,quality_status) VALUES ('age_live','horse','horse_1','src_current','2099-09-19T09:05:00Z','{\"ageYears\":5}','normalized_verified_subset')").run();
+  let horse = (await getUpcomingGameLeg(env, 'round_up', 1)).entries[0];
+  assert.equal(horse.age, 5, 'the current game official age is more authoritative than old inferred birth year');
+  db.prepare("UPDATE normalized_observations SET observed_at='2099-09-21T09:05:00Z' WHERE id='age_live'").run();
+  horse = (await getUpcomingGameLeg(env, 'round_up', 1)).entries[0];
+  assert.equal(horse.age, 3, 'a post-cutoff age observation must not leak into pre-race context');
+  db.prepare("UPDATE normalized_observations SET observed_at='2099-09-19T09:05:00Z',quality_status='source_conflict' WHERE id='age_live'").run();
+  horse = (await getUpcomingGameLeg(env, 'round_up', 1)).entries[0];
+  assert.equal(horse.age, 3, 'conflicting unverified observations must not replace verified age');
+});
 test('upcoming card age uses verified same-year horse profile when normalized birth year is missing', async () => {
   const { env, db } = createTestEnv();
   seedUpcoming(db);
