@@ -76,3 +76,13 @@ test('track request timeout aborts the underlying fetch and clears the timer', a
   assert.equal(receivedSignal.aborted, true);
   assert.equal(cleared, 1);
 });
+
+test('track list uses bounded requests, ignores stale pages, and has retry on failure', () => {
+  const section=source.slice(source.indexOf('async function renderTracks()'),source.indexOf('function trackCountry('));
+  assert.match(section,/Läser banor…/);
+  assert.match(section,/await trackApiWithTimeout\('/);
+  assert.match(section,/requestId!==trackPanelRequest/);
+  assert.match(section,/invalid_track_list/);
+  assert.match(section,/id="retryTrackList"/);
+  assert.match(section,/Banlistan kunde inte hämtas/);
+});
