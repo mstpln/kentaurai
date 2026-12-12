@@ -202,7 +202,7 @@ export async function getTrackDetail(env, id, options = {}) {
       MAX(r.race_date) AS last_race_date
     FROM races r
     LEFT JOIN race_entries re ON re.race_id = r.id
-    LEFT JOIN race_results rr ON rr.race_entry_id = re.id
+    LEFT JOIN race_results rr ON rr.race_entry_id = re.id AND rr.result_status = 'official'
     WHERE r.track_id = ?
   `).bind(trackId).first();
   const distancePromise = env.DB.prepare(`
@@ -424,7 +424,7 @@ export async function getTrackLaneStats(env, id, options = {}) {
       SUM(CASE WHEN rr.gallop = 1 THEN 1 ELSE 0 END) AS gallops
     FROM race_entries re
     JOIN races r ON r.id = re.race_id
-    LEFT JOIN race_results rr ON rr.race_entry_id = re.id
+    LEFT JOIN race_results rr ON rr.race_entry_id = re.id AND rr.result_status = 'official'
     WHERE ${conditions.join(' AND ')}
     GROUP BY re.actual_lane
     ORDER BY re.actual_lane ASC
