@@ -250,7 +250,7 @@ test('career money survives a later lower source while impossible lifetime total
   const {env,db}=createTestEnv();
   seedUpcoming(db);
   // Synthetic replay: older official career amount, later lower same-horse
-  // observation, and only a five-start scope despite three known results.
+  // observation, and only a two-start scope despite three known results.
   db.prepare("INSERT INTO normalized_observations (id,entity_type,entity_id,source_record_id,observed_at,fields_json,quality_status) VALUES ('money_high','horse','horse_1','src_current','2099-09-19T09:05:00Z','{\"careerEarningsSek\":328900}','normalized_verified_subset')").run();
   db.prepare("INSERT INTO source_records (id,source_type,external_id,fetched_at,quality_status) VALUES ('src_lower','official_provider','synthetic-lower','2099-09-20T01:00:00Z','normalized_verified_subset')").run();
   db.prepare("INSERT INTO normalized_observations (id,entity_type,entity_id,source_record_id,observed_at,fields_json,quality_status) VALUES ('money_lower','horse','horse_1','src_lower','2099-09-20T01:00:00Z','{\"careerEarningsSek\":87000}','normalized_verified_subset')").run();
@@ -279,7 +279,7 @@ test('a later invalid aggregate does not suppress an older completed and consist
   seedUpcoming(db);
   db.prepare("INSERT INTO normalized_observations (id,entity_type,entity_id,source_record_id,observed_at,fields_json,quality_status) VALUES ('money_good','horse','horse_1','src_current','2099-09-19T09:05:00Z','{\"careerEarningsSek\":328900}','normalized_verified_subset')").run();
   db.prepare("INSERT INTO horse_stat_snapshots (id,horse_id,observed_at,snapshot_scope,starts,wins,source_record_id) VALUES ('life_valid','horse_1','2099-09-19T09:05:00Z','life',30,4,'src_current')").run();
-  db.prepare("INSERT INTO horse_stat_snapshots (id,horse_id,observed_at,snapshot_scope,starts,wins,source_record_id) VALUES ('year_good','horse_1','2099-09-19T09:05:00Z','year:2099',2099,8,2,'src_current')").run();
+  db.prepare("INSERT INTO horse_stat_snapshots (id,horse_id,observed_at,snapshot_scope,stat_year,starts,wins,source_record_id) VALUES ('year_good','horse_1','2099-09-19T09:05:00Z','year:2099',2099,8,2,'src_current')").run();
   db.prepare("INSERT INTO source_records (id,source_type,external_id,fetched_at,quality_status) VALUES ('src_bad','official_provider','synthetic-bad','2099-09-20T01:00:00Z','normalized_verified_subset')").run();
   db.prepare("INSERT INTO official_snapshot_source_sync (source_record_id,status) VALUES ('src_bad','complete')").run();
   db.prepare("INSERT INTO horse_stat_snapshots (id,horse_id,observed_at,snapshot_scope,starts,wins,source_record_id) VALUES ('life_bad','horse_1','2099-09-20T01:00:00Z','life',1,1,'src_bad')").run();
