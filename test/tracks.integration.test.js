@@ -271,7 +271,7 @@ test('track shell is immediately available when historical coverage queries woul
       return normalDB.prepare(sql);
     }
   }};
-  const detail=await getTrackDetail(guardedEnv,'track-a',{includeHomeTrainerCount:false,includeCoverage:false});
+  const detail=await getTrackDetail(guardedEnv,'track-a',{includeHomeTrainerCount:false,includeCoverage:false,includeProfileFacts:false});
   assert.equal(historicalReads,0);
   assert.equal(allReads,1,'first track paint must execute exactly one indexed track-row query');
   assert.equal(detail.name,'Synthetic Track');
