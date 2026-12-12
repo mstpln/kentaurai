@@ -244,7 +244,51 @@ test('annual zero starts are suppressed when verified past results contradict th
   seedUpcoming(db);
   db.prepare("INSERT INTO horse_stat_snapshots (id,horse_id,observed_at,snapshot_scope,stat_year,starts,wins,source_record_id) VALUES ('year_zero','horse_1','2099-09-19T09:05:00Z','year:2099',2099,0,0,'src_current')").run();
   const horse = (await getUpcomingGameLeg(env, 'round_up', 1)).entries[0];
-  assert.equal(horse.yearStats.currentYear, null, 'three real starts in the year disprove the claimed zero');
+  assert.deepEqual(horse.yearStats.currentYear, {year:2099,starts:3,wins:2,seconds:1,thirds:0,partial:true}, 'a contradicted zero must fall back to explicitly labeled verified minimum annual history');
+});
+test('career money survives a later lower source while impossible lifetime totals and unknown annuals stay honest', async () => {
+  const {env,db}=createTestEnv();
+  seedUpcoming(db);
+  // Synthetic replay: older official career amount, later lower same-horse
+  // observation, and only a five-start scope despite three known results.
+  db.prepare("INSERT INTO normalized_observations (id,entity_type,entity_id,source_record_id,observed_at,fields_json,quality_status) VALUES ('money_high','horse','horse_1','src_current','2099-09-19T09:05:00Z','{\"careerEarningsSek\":328900}','normalized_verified_subset')").run();
+  db.prepare("INSERT INTO source_records (id,source_type,external_id,fetched_at,quality_status) VALUES ('src_lower','official_provider','synthetic-lower','2099-09-20T01:00:00Z','normalized_verified_subset')").run();
+  db.prepare("INSERT INTO normalized_observations (id,entity_type,entity_id,source_record_id,observed_at,fields_json,quality_status) VALUES ('money_lower','horse','horse_1','src_lower','2099-09-20T01:00:00Z','{\"careerEarningsSek\":87000}','normalized_verified_subset')").run();
+  db.prepare("UPDATE horses SET career_earnings_sek=87000 WHERE id='horse_1'").run();
+  db.prepare("INSERT INTO horse_stat_snapshots (id,horse_id,observed_at,snapshot_scope,starts,wins,source_record_id) VALUES ('life_wrong','horse_1','2099-09-20T01:00:00Z','life',2,1,'src_lower')").run();
+  db.prepare("INSERT INTO official_snapshot_source_sync (source_record_id,status) VALUES ('src_lower','complete')").run();
+
+  let horse=(await getUpcomingGameLeg(env,'round_up',1)).entries[0];
+  assert.equal(horse.careerEarningsSek,328900,'restore archived pre-race cumulative amount despite a lower mutable value');
+  assert.equal(horse.careerMoneySourceConflict,true);
+  assert.equal(horse.careerWinRate,null,'a two-start aggregate contradicts three finalized starts');
+  assert.equal(horse.averageEarningsPerStartSek,null);
+  assert.equal(horse.averageFirstPrizeSek,null);
+  assert.deepEqual(horse.firstPrizeCoverage,{knownStarts:3,careerStarts:null,complete:false});
+  assert.deepEqual(horse.yearStats.currentYear,{year:2099,starts:3,wins:2,seconds:1,thirds:0,partial:true},
+    'show clearly labeled minimum verified annual starts instead of a misleading zero or blank');
+
+  db.prepare("UPDATE source_records SET fetched_at='2099-09-21T01:00:00Z' WHERE id='src_lower'").run();
+  horse=(await getUpcomingGameLeg(env,'round_up',1)).entries[0];
+  assert.equal(horse.careerEarningsSek,328900,'source captured after race cutoff is excluded');
+  assert.equal(horse.careerMoneySourceConflict,false);
+});
+
+test('a later invalid aggregate does not suppress an older completed and consistent career snapshot', async () => {
+  const {env,db}=createTestEnv();
+  seedUpcoming(db);
+  db.prepare("INSERT INTO normalized_observations (id,entity_type,entity_id,source_record_id,observed_at,fields_json,quality_status) VALUES ('money_good','horse','horse_1','src_current','2099-09-19T09:05:00Z','{\"careerEarningsSek\":328900}','normalized_verified_subset')").run();
+  db.prepare("INSERT INTO horse_stat_snapshots (id,horse_id,observed_at,snapshot_scope,starts,wins,source_record_id) VALUES ('life_valid','horse_1','2099-09-19T09:05:00Z','life',30,4,'src_current')").run();
+  db.prepare("INSERT INTO horse_stat_snapshots (id,horse_id,observed_at,snapshot_scope,starts,wins,source_record_id) VALUES ('year_good','horse_1','2099-09-19T09:05:00Z','year:2099',2099,8,2,'src_current')").run();
+  db.prepare("INSERT INTO source_records (id,source_type,external_id,fetched_at,quality_status) VALUES ('src_bad','official_provider','synthetic-bad','2099-09-20T01:00:00Z','normalized_verified_subset')").run();
+  db.prepare("INSERT INTO official_snapshot_source_sync (source_record_id,status) VALUES ('src_bad','complete')").run();
+  db.prepare("INSERT INTO horse_stat_snapshots (id,horse_id,observed_at,snapshot_scope,starts,wins,source_record_id) VALUES ('life_bad','horse_1','2099-09-20T01:00:00Z','life',1,1,'src_bad')").run();
+  db.prepare("INSERT INTO horse_stat_snapshots (id,horse_id,observed_at,snapshot_scope,stat_year,starts,wins,source_record_id) VALUES ('year_bad','horse_1','2099-09-20T01:00:00Z','year:2099',2099,0,0,'src_bad')").run();
+  const horse=(await getUpcomingGameLeg(env,'round_up',1)).entries[0];
+  assert.equal(horse.careerEarningsSek,328900);
+  assert.equal(horse.careerWinRate,4/30,'use prior consistent completed-source lifetime when newer aggregate is contradicted');
+  assert.deepEqual(horse.yearStats.currentYear,{year:2099,starts:8,wins:2,seconds:null,thirds:null});
+  assert.equal(horse.averageEarningsPerStartSek,Math.floor(328900/30));
 });
 test('first-prize career mean is only available when every career start has a verified race first prize', async () => {
   const { env, db } = createTestEnv();
