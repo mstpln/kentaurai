@@ -182,3 +182,28 @@ test('chunked final normalization prefers canonical horse identity when source-s
   assert.equal(storedB.source_start_id,secondStoredStart);
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM race_entries WHERE race_id=?').get(race.id).n,2);
 });
+
+
+test('scheduled chunked importer and historical replay use event provenance, not maximum money or fetch order', async () => {
+  const {env,db}=createTestEnv();
+  await seedCapturedGame(env,db);
+  const original=syntheticGame();
+  for(let cursor=0;cursor<=8;cursor++) await normalizeCapturedOfficialGameChunk(env,SOURCE_ID,cursor);
+  const horseId=db.prepare("SELECT horse_id FROM horse_external_ids WHERE source_type='official' AND external_id='990001'").get().horse_id;
+  const balance=()=>db.prepare('SELECT career_earnings_sek AS n FROM horses WHERE id=?').get(horseId).n;
+  assert.equal(balance(),200001);
+  const {upsertHorse}=await import('../src/import/official-live-chunked.js');
+  const source=(id,external,date)=>db.prepare("INSERT INTO source_records (id,source_type,external_id,fetched_at,quality_status) VALUES (?,'official_provider',?,?,'normalized_verified_subset')").run(id,external,date);
+  const horse=original.races[0].starts[0].horse;
+  source('old_race','race:2099-01-01_903_1','2099-02-19T10:00:00Z');
+  await upsertHorse(env,{...horse,money:30000},null,{sourceRecordId:'old_race',observedAt:'2099-02-19T10:00:00Z',counts:{inserted:0}});
+  assert.equal(balance(),200001,'historical replay must not overwrite more recent sporting-event money');
+  const observed=db.prepare("SELECT fields_json FROM normalized_observations WHERE entity_type='horse' AND entity_id=? AND source_record_id='old_race'").get(horseId);
+  assert.equal(JSON.parse(observed.fields_json).careerEarningsSek,30000);
+  source('new_game','game:'+GAME_ID,'2099-02-19T11:00:00Z');
+  await upsertHorse(env,{...horse,money:190000},null,{sourceRecordId:'new_game',observedAt:'2099-02-19T11:00:00Z',counts:{inserted:0}});
+  assert.equal(balance(),190000,'same-event official correction is allowed');
+  source('bad_money','game:'+GAME_ID,'2099-02-19T12:00:00Z');
+  await upsertHorse(env,{...horse,money:-9},null,{sourceRecordId:'bad_money',observedAt:'2099-02-19T12:00:00Z',counts:{inserted:0}});
+  assert.equal(balance(),190000,'invalid money must not replace a valid value');
+});

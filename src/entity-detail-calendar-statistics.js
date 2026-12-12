@@ -176,6 +176,7 @@ async function loadHorseFormsBatch(env,entityIds,filters,config){
     const conditions=['re.scratched=0',`re.horse_id IN (${group.map(()=>'?').join(',')})`,'(rr.placing IS NOT NULL OR rr.disqualified=1)'],bindings=[...group];
     addCommonFilters(conditions,bindings,filters,{includeVolt:false});
     if(filters.asOfInstant){
+      conditions.push("rr.result_status IN ('official','final')");
       conditions.push("((r.scheduled_start_at IS NOT NULL AND julianday(r.scheduled_start_at)<julianday(?)) OR (r.scheduled_start_at IS NULL AND r.race_date<substr(?,1,10)))");
       conditions.push("EXISTS (SELECT 1 FROM source_records result_sr WHERE result_sr.id=rr.source_record_id AND julianday(result_sr.fetched_at)<=julianday(?))");
       bindings.push(filters.asOfInstant,filters.asOfInstant,filters.asOfInstant);
@@ -209,6 +210,7 @@ async function loadHorseFormsBatch(env,entityIds,filters,config){
     const racePlaceholders=raceGroup.map(()=>'?').join(',');
     const historicalResultJoin=filters.asOfInstant
       ? `LEFT JOIN race_results rr ON rr.race_entry_id=re.id
+           AND rr.result_status IN ('official','final')
            AND EXISTS (
              SELECT 1 FROM source_records result_sr
              WHERE result_sr.id=rr.source_record_id

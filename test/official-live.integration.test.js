@@ -190,6 +190,36 @@ test('closing-market repair fails closed instead of overwriting conflicting prov
   assert.equal(db.prepare('SELECT source_record_id FROM betting_snapshots WHERE id=?').get(first.id).source_record_id,'src_other_market');
 });
 
+test('later corrected horse money preserves both immutable observations', async () => {
+  const {env,db} = createTestEnv();
+  const original = syntheticGame();
+  await normalizeOfficialGame(env, original, {sourceRecordId:insertSource(db,'source_first_money')});
+  const horseId = db.prepare("SELECT horse_id FROM horse_external_ids WHERE source_type='official' AND external_id='970001'").get().horse_id;
+  assert.equal(db.prepare('SELECT career_earnings_sek AS n FROM horses WHERE id=?').get(horseId).n,754001);
+
+  const lower = syntheticGame();
+  lower.races[0].starts[0].horse.money = 187000;
+  const secondId=insertSource(db,'source_lower_money','2099-01-13T10:10:00Z');
+  await normalizeOfficialGame(env, lower, {sourceRecordId:secondId});
+  assert.equal(db.prepare('SELECT career_earnings_sek AS n FROM horses WHERE id=?').get(horseId).n,187000,
+    'a newer capture of the same event can correct a prior value; both observations are retained');
+  const firstObs=db.prepare("SELECT fields_json FROM normalized_observations WHERE entity_type='horse' AND entity_id=? AND source_record_id='source_first_money'").get(horseId);
+  const lowerObs=db.prepare("SELECT fields_json FROM normalized_observations WHERE entity_type='horse' AND entity_id=? AND source_record_id=?").get(horseId,secondId);
+  assert.equal(JSON.parse(firstObs.fields_json).careerEarningsSek,754001);
+  assert.equal(JSON.parse(lowerObs.fields_json).careerEarningsSek,187000,
+    'preserve both raw source observations for deterministic conflict detection at read time');
+  await normalizeOfficialGame(env,lower,{sourceRecordId:secondId});
+  assert.equal(db.prepare("SELECT fields_json FROM normalized_observations WHERE entity_type='horse' AND entity_id=? AND source_record_id=?").get(horseId,secondId).fields_json,lowerObs.fields_json,
+    'replaying the same lower source must not mutate immutable provenance');
+
+  const higher=syntheticGame();
+  higher.races[0].starts[0].horse.money=795003;
+  const thirdId=insertSource(db,'source_higher_money','2099-01-13T10:20:00Z');
+  await normalizeOfficialGame(env,higher,{sourceRecordId:thirdId});
+  assert.equal(db.prepare('SELECT career_earnings_sek AS n FROM horses WHERE id=?').get(horseId).n,795003);
+  const higherObs=db.prepare("SELECT fields_json FROM normalized_observations WHERE entity_type='horse' AND entity_id=? AND source_record_id=?").get(horseId,thirdId);
+  assert.equal(JSON.parse(higherObs.fields_json).careerEarningsSek,795003);
+});
 test('canonical name conflicts preserve the canonical value and flag the new source observation', async () => {
   const { env, db } = createTestEnv();
   const firstSource = insertSource(db);

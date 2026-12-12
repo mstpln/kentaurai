@@ -275,7 +275,8 @@ test('starter cards render verified scratch, handicap and equipment states rathe
   const context = {
     expandedHorses: new Set(), formScores: new Map(), profiles: new Map(),
     localData: { notes: [] }, esc1: (value) => String(value),
-    formSequence: () => [], formHtml: () => '<span>–</span>',
+    formSequence: (starts) => starts.map(start=>String(start.placing)),
+    formHtml: (values) => '<span>'+(values.length?values.join('-'):'–')+'</span>',
     metric: (label, value) => '<div>' + label + ':' + value + '</div>',
     pace1: (value) => value ?? '–', pct1: (value) => String(value)
   };
@@ -303,7 +304,11 @@ test('starter cards render verified scratch, handicap and equipment states rathe
   assert.match(verified, /aria-label="Barfota"/);
   assert.match(verified, /aria-label="Skor på"/);
   assert.match(verified, /p1-equipment-changed/);
-  assert.match(html, /sequenceHost\.innerHTML=formHtml/);
+  context.profiles.set('horse-1',{starts:[{placing:99}]});
+  const withForm=context.card({...example,recentStarts:[{placing:1},{placing:2}]},{},{},false);
+  assert.match(withForm,/data-p1-form-sequence="horse-1"><span>1-2<\/span>/);
+  assert.doesNotMatch(withForm,/<span>99<\/span>/);
+  assert.doesNotMatch(html,/sequenceHost\.innerHTML=formHtml/);
 });
 
 
@@ -418,6 +423,19 @@ test('upcoming horse cards group Streck and Seger in header, show Pengar, yearly
     'a source that knows year starts but not individual placings must not fabricate zero placements');
   assert.match(rendered, /2025: 14 \(5-2-0\)/);
   assert.match(rendered, /2026: 7 \(1-3-0\)/);
+  const restored = context.card({
+    raceEntryId:'entry-restored',horseId:'horse-restored',startNumber:6,horseName:'Synthetic Horse Restored',
+    careerEarningsSek:328900,careerMoneySourceConflict:true,careerWinRate:null,
+    averageFirstPrizeSek:null,averageEarningsPerStartSek:null,
+    firstPrizeCoverage:{knownStarts:3,careerStarts:null,complete:false},
+    yearStats:{prevYear:null,currentYear:{year:2026,starts:4,wins:1,seconds:1,thirds:0,partial:true}}
+  }, {id:'round-1',gameType:'V75',roundDate:'2026-12-12'}, {startMethod:'volt'}, false);
+  assert.match(restored, /Pengar: 328900 kr/);
+  assert.match(restored, /Motstridiga officiella belopp/);
+  assert.match(restored, /2026: minst 4 \(1-1-0\)/);
+  assert.match(restored, /Intjänat snitt: –/);
+  assert.doesNotMatch(restored, /3\/null lopp kända/);
+
   assert.match(rendered, /<div>Rekord:1\.12,4<\/div>/);
   assert.match(html, /Bygg .*?-system/);
   assert.match(html, /'save-round-draft'/);
