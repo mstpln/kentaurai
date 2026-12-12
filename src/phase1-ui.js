@@ -278,13 +278,8 @@ function renderRound(){
 async function loadLiveLeg(round,leg){
  const host=document.getElementById('p1-leg-host');if(!host)return;const token=roundToken;host.innerHTML='<div class="p1-loading-line"></div>';
  const isCurrent=()=>token===roundToken&&activeRound===round&&activeLeg===leg&&currentRoute==='upcoming'&&host.isConnected;
-  try{const data=await phase1Api.upcomingLeg(round.id,leg);if(!isCurrent())return;let forms={forms:[]};formLoadIssue='';try{forms=await phase1Api.horseForms(round.id,leg)}catch(error){formLoadIssue=error.message}if(!isCurrent())return;for(const form of forms.forms||[])formScores.set(String(form.raceEntryId),form.score);const normalized={...data.leg,number:leg,entries:data.entries||[]};renderLeg(normalized,false);loadLiveHorseProfiles(normalized.entries||[],token)}
+  try{const data=await phase1Api.upcomingLeg(round.id,leg);if(!isCurrent())return;let forms={forms:[]},issue='';try{forms=await phase1Api.horseForms(round.id,leg)}catch(error){issue=error.message||'Formpoäng saknas'}if(!isCurrent())return;formLoadIssue=issue;for(const entry of data.entries||[])formScores.delete(String(entry.raceEntryId));for(const form of forms.forms||[])formScores.set(String(form.raceEntryId),form.score);const normalized={...data.leg,number:leg,entries:data.entries||[]};renderLeg(normalized,false)}
  catch(error){if(isCurrent())host.innerHTML=errorBox('Kunde inte läsa avdelningen: '+error.message,'retry-leg')}
-}
-async function loadLiveHorseProfiles(entries,token){
- const ids=[...new Set(entries.map(entry=>String(entry.horseId||'')).filter(Boolean))];let next=0;
- async function worker(){while(next<ids.length){const id=ids[next++];try{const profile=profiles.get(id)||await phase1Api.horseProfile(id);if(token!==roundToken)return;profiles.set(id,profile);const sequenceHost=appEl.querySelector('[data-p1-form-sequence="'+CSS.escape(id)+'"]');if(sequenceHost)sequenceHost.innerHTML=formHtml(formSequence(profile.starts||[]));const noteDot=appEl.querySelector('[data-p1-note-indicator="'+CSS.escape(id)+'"]');if(noteDot&&localData.notes.some(note=>String(note.horseId)===id))noteDot.hidden=false}catch{}}}
- await Promise.all(Array.from({length:Math.min(3,ids.length)},worker));
 }
 function renderLeg(leg,isDemo){
  const host=document.getElementById('p1-leg-host');if(!host||!leg)return;
@@ -315,7 +310,7 @@ function horseCard(e,round,leg,isDemo){
  const startNumber=e.startNumber??e.start_number??null;
  const opened=expandedHorses.has(String(entryId));
  const score=isDemo?e.formScore:formScores.get(String(entryId));
- const sequence=isDemo?e.form:formSequence((profiles.get(String(horseId))?.starts)||[]);
+ const sequence=isDemo?e.form:formSequence(e.recentStarts||[]);
  const noteCount=localData.notes.filter(n=>String(n.horseId)===String(horseId)).length;
  const scratched=e.scratched===true||e.scratched===1;
  const selected=!scratched&&startNumber!=null&&typeof roundDraft==='function'&&typeof activeLeg==='number'&&Boolean(roundDraft(round).legs[activeLeg-1]?.includes(Number(startNumber)));

@@ -5,6 +5,7 @@ import { swedenDateKey } from '../statistics/core.js';
 import { raceScopeCondition } from '../race-scope.js';
 import { getCalendarYearDetailForm, getCalendarYearHorseFormsBatch } from '../entity-detail-calendar-statistics.js';
 import { officialSourceEventDateSql } from '../import/official-horse-money.js';
+import { readCurrentGameHorseFacts } from './upcoming-game-raw-facts.js';
 
 
 function clampLimit(value, fallback = 30, max = 100) {
@@ -337,7 +338,7 @@ export async function getUpcomingGameLeg(env, roundId, legNumber) {
 
   const { results:entries } = await env.DB.prepare(`
     SELECT re.id race_entry_id,re.horse_id,re.driver_id,re.trainer_id,re.start_number,re.actual_lane,re.start_tier,
-      re.handicap_m,re.scratched,h.canonical_name horse_name,h.sex,h.birth_year,
+      re.actual_start_distance_m,re.handicap_m,re.scratched,h.canonical_name horse_name,h.sex,h.birth_year,
       d.canonical_name driver_name,tr.canonical_name trainer_name,
       (
         SELECT hp.age_years
@@ -517,6 +518,7 @@ export async function getUpcomingGameLeg(env, roundId, legNumber) {
         JOIN official_snapshot_observations oso
           ON oso.snapshot_family='horse_record' AND oso.snapshot_id=scoped_records.id
           AND oso.entity_key=scoped_records.horse_id
+          AND oso.scope_key=scoped_records.record_scope||':'||scoped_records.record_ordinal
           AND julianday(scoped_records.observed_at)<=julianday(oso.observed_at)
         WHERE NOT (oso.source_record_id=scoped_records.source_record_id AND oso.observed_at=scoped_records.observed_at)
       )
@@ -531,7 +533,7 @@ export async function getUpcomingGameLeg(env, roundId, legNumber) {
     `).bind(leg.raceId,targetStart,targetStart,round.roundDate).all(),
     env.DB.prepare(`
       SELECT cur.id current_entry_id,cur.horse_id,hr.id prior_race_id,hr.race_date,hr.race_number,hr.distance_m,hr.start_method,
-        hr.first_prize_sek,hre.handicap_m,rr.placing,rr.prize_sek,rr.km_time,rr.disqualified,rr.gallop,rr.result_status
+        hr.first_prize_sek,hre.handicap_m,hre.actual_start_distance_m,rr.placing,rr.placing_text,rr.prize_sek,rr.km_time,rr.disqualified,rr.gallop,rr.result_status
       FROM race_entries cur
       JOIN race_entries hre ON hre.horse_id=cur.horse_id AND hre.id<>cur.id AND COALESCE(hre.scratched,0)=0
       JOIN races hr ON hr.id=hre.race_id
@@ -566,8 +568,9 @@ export async function getUpcomingGameLeg(env, roundId, legNumber) {
     `).bind(leg.raceId,targetStart,targetStart,round.roundDate,gameSourceId).all()
   ]);
 
+  const rawFacts=await readCurrentGameHorseFacts(env,round,leg,targetStart,entries||[],statSnapshots||[]);
   const moneyByHorse = new Map();
-  for (const observed of moneyObservations || []) {
+  for (const observed of [...(rawFacts?.money||[]),...(moneyObservations||[])]) {
     const moneySek = Number(observed.money_sek);
     if (!Number.isSafeInteger(moneySek) || moneySek < 0) continue;
     if (!moneyByHorse.has(observed.horse_id)) {
@@ -624,7 +627,7 @@ export async function getUpcomingGameLeg(env, roundId, legNumber) {
   function validAggregate(snap,known) {
     const starts=snap.starts==null?null:Number(snap.starts);
     if (!Number.isSafeInteger(starts)||starts<known.starts) return false;
-    let minimum=0;
+    let minimum=known.classified-known.wins-known.seconds-known.thirds;
     for (const key of placingKeys) {
       const value=snap[key]==null?null:Number(snap[key]);
       if (value!=null&&(!Number.isSafeInteger(value)||value<known[key]||value>starts)) return false;
@@ -633,7 +636,7 @@ export async function getUpcomingGameLeg(env, roundId, legNumber) {
     return minimum<=starts;
   }
   const statsByHorse=new Map();
-  for (const snap of statSnapshots || []) {
+  for (const snap of [...(rawFacts?.stats||[]),...(statSnapshots||[])]) {
     const known=snap.snapshot_scope==='life'?(knownFinalByHorse.get(snap.horse_id)||emptyCounts())
       :(knownFinalByHorseYear.get(snap.horse_id)?.get(Number(snap.snapshot_scope.slice(5)))||emptyCounts());
     if (!validAggregate(snap,known)) continue;
@@ -659,18 +662,18 @@ export async function getUpcomingGameLeg(env, roundId, legNumber) {
   }
 
   const recordsByHorse = new Map();
-  for (const rec of recordSnapshots || []) {
+  for (const rec of [...(rawFacts?.records||[]),...(recordSnapshots||[])]) {
     if (!recordsByHorse.has(rec.horse_id)) recordsByHorse.set(rec.horse_id, []);
     recordsByHorse.get(rec.horse_id).push(rec);
   }
-
-  const legDistanceGroup = distanceGroupForMeters(leg.distanceM);
 
   return {
     round:{ id:round.id, gameType:round.gameType, roundDate:round.roundDate, betStopAt:round.betStopAt },
     leg,
     entries:(entries || []).map((row) => {
       const rows = byEntry.get(row.race_entry_id) || [];
+      const legDistanceGroup=distanceGroupForMeters(row.actual_start_distance_m??
+        (leg.distanceM==null?null:Number(leg.distanceM)+Number(row.handicap_m||0)));
       const scopes = statsByHorse.get(row.horse_id) || new Map();
       const lifeCandidates=scopes.get('life')||[];
       const lifeSnap=selectAggregate(lifeCandidates,knownFinalByHorse.get(row.horse_id)||emptyCounts());
@@ -696,7 +699,8 @@ export async function getUpcomingGameLeg(env, roundId, legNumber) {
         }
         if (isFinal(item) && Number(item.disqualified) !== 1 && item.km_time) {
           const itemMethod = canonicalStartMethod(item.start_method);
-          const effectiveDist = Number(item.distance_m) + Number(item.handicap_m || 0);
+          const effectiveDist = item.actual_start_distance_m??
+            (item.distance_m==null?null:Number(item.distance_m)+Number(item.handicap_m||0));
           if (itemMethod === leg.startMethod && distanceGroupForMeters(effectiveDist).key === legDistanceGroup.key && legDistanceGroup.key !== 'unknown') {
             const sec = parsePaceSeconds(item.km_time);
             if (sec != null && (!bestRecord || sec < bestRecord.seconds)) {
@@ -779,9 +783,9 @@ export async function getUpcomingGameLeg(env, roundId, legNumber) {
         horseName:row.horse_name,
         sex:row.sex || null,
         // Latest verified official age outranks a stale or conflicting birth-year inference.
-        age:row.verified_live_age != null ? Number(row.verified_live_age)
+        age:rawFacts?.ages.get(row.horse_id) ?? (row.verified_live_age != null ? Number(row.verified_live_age)
           : (row.verified_profile_age != null ? Number(row.verified_profile_age)
-            : (row.birth_year == null ? null : Number(round.roundDate.slice(0, 4)) - Number(row.birth_year))),
+            : (row.birth_year == null ? null : Number(round.roundDate.slice(0, 4)) - Number(row.birth_year)))),
         equipment:equipmentByEntry.get(row.race_entry_id) || null,
         driverId:row.driver_id || null,
         driverName:row.driver_name || null,
@@ -793,6 +797,9 @@ export async function getUpcomingGameLeg(env, roundId, legNumber) {
         handicapM:row.handicap_m == null ? 0 : Number(row.handicap_m),
         scratched:Number(row.scratched) === 1,
         betPercent:numeric(row.bet_percent),
+        recentStarts:prior.filter(isFinal).slice(0,5).map(item=>({
+          placing:item.placing,placing_text:item.placing_text,gallop:item.gallop,disqualified:item.disqualified
+        })),
         careerWinRate,
         careerEarningsSek,
         careerMoneySourceConflict,

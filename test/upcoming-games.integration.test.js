@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createTestEnv } from './helpers/d1.js';
+import { archiveRawPayload } from '../src/raw.js';
+import { normalizeCapturedOfficialGameSequential } from '../src/import/official-live-sequential.js';
 import { getCalendarYearDetailForm } from '../src/entity-detail-calendar-statistics.js';
 import {
   distanceGroupForMeters,
@@ -595,4 +597,44 @@ test('post-cutoff X-Labs captures and failed official records do not supply card
   db.prepare("UPDATE official_snapshot_source_sync SET status='failed' WHERE source_record_id='src_current'").run();
   horse=(await getUpcomingGameLeg(env,'round_up',1)).entries[0];
   assert.notEqual(horse.matchingRecord.value,'1.10,1');
+});
+
+
+test('form sequence comes from distinct finalized pre-round results, not a mutable horse-profile cache',async()=>{
+  const {env,db}=createTestEnv();seedUpcoming(db);
+  let card=(await getUpcomingGameLeg(env,'round_up',1)).entries[0];
+  assert.deepEqual(card.recentStarts.map(x=>x.placing),[1,2,1]);
+  db.prepare("UPDATE race_results SET result_status='pending' WHERE race_entry_id='hist_auto_high_entry'").run();
+  card=(await getUpcomingGameLeg(env,'round_up',1)).entries[0];
+  assert.deepEqual(card.recentStarts.map(x=>x.placing),[2,1]);
+});
+
+for (const gameType of ['V75','V86']) test(gameType+' card independently restores verified current-game facts before snapshot promotion',async()=>{
+  const {env,db}=createTestEnv();
+  const date='2099-12-19',gameId=gameType+'_'+date+'_998_1',legs=gameType==='V75'?7:8;
+  const payload={id:gameId,status:'bettable',pools:{[gameType]:{id:gameId,status:'bettable',betType:gameType}},
+    races:Array.from({length:legs},(_,i)=>({id:date+'_998_'+(i+1),date,number:i+1,distance:2140,
+      scheduledStartTime:date+'T18:00:00+01:00',startMethod:'auto',status:'upcoming',track:{id:998,name:'Synthetic Track',countryCode:'SE'},
+      starts:[{id:date+'_998_'+(i+1)+'_1',number:1,postPosition:1,distance:2140,
+        horse:{id:810000+i,name:'Synthetic Horse '+i,money:300000,age:5,statistics:{
+          life:{starts:30,placement:{1:6,2:4,3:2},records:[{startMethod:'auto',distance:'medium',time:{minutes:1,seconds:12,tenths:3}}]},
+          years:{2099:{starts:10,placement:{1:2,2:1,3:1}},2098:{starts:12,placement:{1:3,2:2,3:1}}}
+        }},driver:{id:820000+i,firstName:'Synthetic',lastName:'Driver '+i},pools:{[gameType]:{betDistribution:10000}}}]}))};
+  const source=await archiveRawPayload(env,{sourceType:'official_provider',externalId:'game:'+gameId,
+    fetchedAt:'2099-12-18T10:00:00.000Z',payload,qualityStatus:'captured_unmapped'});
+  await normalizeCapturedOfficialGameSequential(env,source.sourceRecordId);
+  let card=(await getUpcomingGameLeg(env,gameId,1)).entries[0];
+  assert.equal(card.careerEarningsSek,300000);
+  assert.equal(card.averageEarningsPerStartSek,10000);
+  assert.equal(card.careerWinRate,6/30);
+  assert.deepEqual(card.yearStats.currentYear,{year:2099,starts:10,wins:2,seconds:1,thirds:1});
+  assert.deepEqual(card.yearStats.prevYear,{year:2098,starts:12,wins:3,seconds:2,thirds:1});
+  assert.equal(card.matchingRecord.value,'1.12,3');
+  assert.equal(card.age,5);
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM horse_stat_snapshots').get().n,0,'card fallback never writes snapshots');
+  await env.RAW_BUCKET.put(source.objectKey,'{"corrupt":true}');
+  card=(await getUpcomingGameLeg(env,gameId,1)).entries[0];
+  assert.equal(card.careerWinRate,null,'a mismatched raw hash must not supply statistics');
+  assert.equal(card.averageEarningsPerStartSek,null);
+  assert.equal(card.careerEarningsSek,300000,'independent normalized money survives an unavailable raw object');
 });
