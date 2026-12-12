@@ -26,3 +26,13 @@ test('longshot contract includes the exact five-percent boundary and rejects unk
   assert.equal(isDriverLongshotPercent(null),false);
   assert.equal(isDriverLongshotPercent(''),false);
 });
+
+
+test('verified handicap does not turn absent measurements into zero', () => {
+  for (const value of [null,undefined,'']) {
+    assert.equal(verifiedHandicapBucket({startMethod:'volt',handicapM:value,actualStartDistanceM:2140,raceDistanceM:2140}),null);
+    assert.equal(verifiedHandicapBucket({startMethod:'volt',handicapM:0,actualStartDistanceM:value,raceDistanceM:2140}),null);
+    assert.equal(verifiedHandicapBucket({startMethod:'volt',handicapM:0,actualStartDistanceM:2140,raceDistanceM:value}),null);
+  }
+  assert.equal(verifiedHandicapBucket({startMethod:'volt',handicapM:0,actualStartDistanceM:2140,raceDistanceM:2140}),0);
+});
