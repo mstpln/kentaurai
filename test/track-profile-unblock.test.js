@@ -11,12 +11,13 @@ test('track page paints even when optional coverage request never responds',asyn
   const b=source.indexOf('\nconst priorAlignedRenderStart=',a);
   assert.ok(a>=0&&b>a);
   const timers=[];
-  let coverageReject;
+  let coverageReject,factsReject;
   const coveragePending=new Promise((_,reject)=>{coverageReject=reject});
+  const factsPending=new Promise((_,reject)=>{factsReject=reject});
   const requests=[];
   const shell={
     id:'track-a',name:'Synthetic Track',city:'Teststad',countryCode:'SE',
-    profile:{lapLengthM:1000,evidence:{}},coverageReady:false,
+    profile:{lapLengthM:1000,evidence:{}},profileFactsReady:false,coverageReady:false,
     coverage:{races:null,starts:null},distanceGroups:[]
   };
   const host={innerHTML:''};
@@ -30,6 +31,7 @@ test('track page paints even when optional coverage request never responds',asyn
       requests.push(path);
       if(path==='/tracks/track-a')return shell;
       if(path==='/tracks/track-a/coverage')return coveragePending;
+      if(path==='/tracks/track-a/profile-facts')return factsPending;
       throw new Error('unexpected path '+path);
     },
     setNav(){},
@@ -50,11 +52,13 @@ test('track page paints even when optional coverage request never responds',asyn
   assert.equal(painted,true,'profile may not wait for coverage');
   assert.match(app.innerHTML,/Synthetic Track/);
   assert.match(host.innerHTML,/profile ready/);
-  assert.deepEqual(requests,['/tracks/track-a','/tracks/track-a/coverage']);
+  assert.deepEqual(requests,['/tracks/track-a','/tracks/track-a/profile-facts','/tracks/track-a/coverage']);
+  factsReject(new Error('simulated geometry query failure'));
   coverageReject(new Error('simulated historical query failure'));
   await new Promise(resolve=>setImmediate(resolve));
   assert.match(app.innerHTML,/Synthetic Track/,'coverage failure must not remove visible profile');
   assert.equal(shell.coverageError,true);
+  assert.equal(shell.profileFactsError,true);
 });
 
 test('generated statistics app retains valid browser JavaScript after route separation',()=>{
@@ -63,6 +67,7 @@ test('generated statistics app retains valid browser JavaScript after route sepa
   assert.ok(scripts.length>0);
   for(const script of scripts)if(script[1].trim())assert.doesNotThrow(()=>new Script(script[1]));
   assert.match(source,/async function loadTrackCoverage\(detail\)/);
+  assert.match(source,/async function loadTrackProfileFacts\(detail\)/);
   assert.match(source,/renderTrackOverview\(detail\)/);
   assert.match(source,/Läser historisk datatäckning separat/);
 });
