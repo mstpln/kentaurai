@@ -544,11 +544,8 @@ export async function getUpcomingGameLeg(env, roundId, legNumber) {
         ? Number(lifeSnap.starts)
         : null;
       const completeLocalEarnings = totalStarts > 0 && prizeCount === totalStarts;
-      const lifeEarnings = lifeSnap?.earnings_raw != null
-        ? Number(lifeSnap.earnings_raw)
-        : (row.career_earnings_sek == null ? null : Number(row.career_earnings_sek));
-      const averageEarningsPerStartSek = lifeStarts != null && lifeEarnings != null
-        ? lifeEarnings / lifeStarts
+      const averageEarningsPerStartSek = lifeStarts != null && careerEarningsSek != null
+        ? careerEarningsSek / lifeStarts
         : (completeLocalEarnings ? totalPrize / totalStarts : null);
       const averageFirstPrizeSek = firstPrizeCount > 0
         ? totalFirstPrize / firstPrizeCount
