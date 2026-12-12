@@ -362,20 +362,6 @@ export async function getUpcomingGameLeg(env, roundId, legNumber) {
         ORDER BY datetime(no.observed_at) DESC,no.id DESC LIMIT 1
       ) verified_live_age,
       (
-        SELECT CAST(json_extract(no.fields_json,'$.careerEarningsSek') AS INTEGER)
-        FROM normalized_observations no
-        JOIN source_records src ON src.id=no.source_record_id
-        WHERE no.entity_type='horse' AND no.entity_id=re.horse_id
-          AND no.quality_status='normalized_verified_subset'
-          AND src.source_type='official_provider'
-          AND src.quality_status='normalized_verified_subset'
-          AND datetime(no.observed_at)<=datetime(?)
-          AND datetime(src.fetched_at)<=datetime(?)
-          AND json_type(no.fields_json,'$.careerEarningsSek')='integer'
-          AND CAST(json_extract(no.fields_json,'$.careerEarningsSek') AS INTEGER) >= 0
-        ORDER BY datetime(no.observed_at) DESC,no.id DESC LIMIT 1
-      ) verified_career_earnings_sek,
-      (
         SELECT bs.bet_percent
         FROM betting_snapshots bs
         WHERE bs.game_round_id=? AND bs.leg_number=? AND bs.race_entry_id=re.id
@@ -387,7 +373,7 @@ export async function getUpcomingGameLeg(env, roundId, legNumber) {
     LEFT JOIN trainers tr ON tr.id=re.trainer_id
     WHERE re.race_id=?
     ORDER BY re.start_number ASC,re.id ASC
-  `).bind(round.roundDate.slice(0,4), targetStart, targetStart, round.roundDate.slice(0,4), targetStart, targetStart, targetStart, targetStart, round.id, leg.legNumber, leg.raceId).all();
+  `).bind(round.roundDate.slice(0,4), targetStart, targetStart, round.roundDate.slice(0,4), targetStart, targetStart, round.id, leg.legNumber, leg.raceId).all();
 
   // One batched equipment read for the leg, never one query per horse. Only verified
   // equipment observations can appear on the card; absent data stays unknown.
@@ -448,7 +434,18 @@ export async function getUpcomingGameLeg(env, roundId, legNumber) {
   const [{ results:statSnapshots }, { results:recordSnapshots }, { results:priorResults }] = await Promise.all([
     env.DB.prepare(`
       SELECT cur.horse_id,hss.snapshot_scope,hss.starts,hss.wins,hss.seconds,hss.thirds,
-        hss.earnings_raw,hss.earnings_per_start_raw,hss.win_percentage_raw
+        hss.earnings_raw,hss.earnings_per_start_raw,hss.win_percentage_raw,
+        (
+          SELECT CAST(json_extract(no.fields_json,'$.careerEarningsSek') AS INTEGER)
+          FROM normalized_observations no
+          WHERE no.entity_type='horse' AND no.entity_id=cur.horse_id
+            AND no.source_record_id=hss.source_record_id
+            AND no.quality_status='normalized_verified_subset'
+            AND datetime(no.observed_at)<=datetime(?)
+            AND json_type(no.fields_json,'$.careerEarningsSek')='integer'
+            AND CAST(json_extract(no.fields_json,'$.careerEarningsSek') AS INTEGER)>=0
+          LIMIT 1
+        ) verified_career_earnings_sek
       FROM race_entries cur
       JOIN horse_stat_snapshots hss ON hss.horse_id=cur.horse_id
       JOIN official_snapshot_source_sync hss_sync ON hss_sync.source_record_id=hss.source_record_id AND hss_sync.status='complete'
@@ -459,7 +456,7 @@ export async function getUpcomingGameLeg(env, roundId, legNumber) {
         AND datetime(hss.observed_at)<=datetime(?)
         AND datetime(hss_source.fetched_at)<=datetime(?)
       ORDER BY cur.horse_id,hss.snapshot_scope,datetime(hss.observed_at) DESC,hss.id DESC
-    `).bind(leg.raceId, prevYearScope, currentYearScope, targetStart, targetStart).all(),
+    `).bind(targetStart, leg.raceId, prevYearScope, currentYearScope, targetStart, targetStart).all(),
     env.DB.prepare(`
       SELECT cur.horse_id,hrs.start_method,hrs.distance_group,hrs.time_minutes,hrs.time_seconds,hrs.time_tenths
       FROM race_entries cur
@@ -567,8 +564,11 @@ export async function getUpcomingGameLeg(env, roundId, legNumber) {
       const lifeStarts = validLifeStarts ? candidateLifeStarts : null;
       const careerWinRate = lifeStarts != null && candidateLifeWins != null
         ? candidateLifeWins / lifeStarts : null;
-      const verifiedCareerEarnings = row.verified_career_earnings_sek == null
-        ? null : Number(row.verified_career_earnings_sek);
+      // Both the SEK numerator and life-start denominator must be obtained
+      // from the exact same immutable official source record. A newer mutable
+      // horse-money observation must never be divided by an older snapshot.
+      const verifiedCareerEarnings = lifeSnap?.verified_career_earnings_sek == null
+        ? null : Number(lifeSnap.verified_career_earnings_sek);
       const careerEarningsSek = verifiedCareerEarnings != null
         ? verifiedCareerEarnings
         : (row.career_earnings_sek == null ? null : Number(row.career_earnings_sek));
