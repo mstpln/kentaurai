@@ -72,7 +72,7 @@ function normalizeFilters(options={}){
   const asOfDate=options.asOfDate||swedenDateKey();
   const asOfInstant=options.asOfInstant==null||options.asOfInstant===''?null:new Date(options.asOfInstant).toISOString();
   return{
-    asOfDate,asOfInstant,...(options.formAcrossYears===true?{formAcrossYears:true}:{}),
+    asOfDate,asOfInstant,...(options.formAcrossYears===true?{formAcrossYears:true,formTargetDate:options.formTargetDate||asOfDate}:{}),
     year:normalizeYear(options.year,asOfDate),raceScope:normalizeTrendRaceScope(options.raceScope),trackId:normalizeTrackId(options.trackId),
     raceType:normalizeTrendRaceType(options.raceType),breedType:normalizeTrendBreed(options.breedType),sex:normalizeSex(options.sex),age:normalizeAge(options.age),
     startMethod:normalizeTrendStartMethod(options.startMethod),distanceGroup:normalizeDistance(options.distanceGroup),voltLane:normalizeVoltLane(options.voltLane),handicapM:normalizeHandicap(options.handicapM)
@@ -184,7 +184,7 @@ async function loadHorseFormsBatch(env,entityIds,filters,config){
       conditions.push("((r.scheduled_start_at IS NOT NULL AND julianday(r.scheduled_start_at)<julianday(?)) OR (r.scheduled_start_at IS NULL AND r.race_date<?))");
       const sourceCondition="EXISTS (SELECT 1 FROM source_records result_sr WHERE result_sr.id=rr.source_record_id AND julianday(result_sr.fetched_at)<=julianday(?))";
       conditions.push(filters.formAcrossYears?"(rr.source_record_id IS NULL OR "+sourceCondition+")":sourceCondition);
-      bindings.push(filters.asOfInstant,filters.asOfDate,filters.asOfInstant);
+      bindings.push(filters.asOfInstant,filters.formTargetDate||filters.asOfDate,filters.asOfInstant);
     }
     const {results}=await env.DB.prepare(`
       WITH distinct_candidates AS (
@@ -232,8 +232,8 @@ async function loadHorseFormsBatch(env,entityIds,filters,config){
           PARTITION BY x.race_entry_id
           ORDER BY julianday(sr.fetched_at) DESC,x.source_record_id DESC
         ) rn
-        FROM xlabs_data x
-        JOIN source_records sr ON sr.id=x.source_record_id
+        FROM xlabs_data x INDEXED BY idx_xlabs_entry
+        CROSS JOIN source_records sr ON sr.id=x.source_record_id
         WHERE x.quality_status='xlabs-telemetry-v1' AND sr.source_type='xlabs_race_json'
           AND julianday(sr.fetched_at)<=julianday(?)
           AND x.race_entry_id IN (
@@ -243,9 +243,9 @@ async function loadHorseFormsBatch(env,entityIds,filters,config){
       SELECT re.race_id,re.id race_entry_id,re.horse_id,re.actual_start_distance_m,r.distance_m,
         rr.race_entry_id verified_result_entry_id,rr.placing,rr.disqualified,rr.km_time,x.last_400_time,x.extra_distance_m,
         (
-          SELECT hss.start_points FROM horse_stat_snapshots hss
-          JOIN official_snapshot_source_sync os ON os.source_record_id=hss.source_record_id AND os.status='complete'
-          JOIN source_records sr ON sr.id=hss.source_record_id
+          SELECT hss.start_points FROM horse_stat_snapshots hss INDEXED BY idx_horse_stat_snapshots_asof
+          CROSS JOIN official_snapshot_source_sync os ON os.source_record_id=hss.source_record_id AND os.status='complete'
+          CROSS JOIN source_records sr ON sr.id=hss.source_record_id
           WHERE hss.horse_id=re.horse_id AND hss.snapshot_scope='life'
             AND hss.quality_status='verified_official_snapshot'
             AND sr.source_type='official_provider' AND sr.quality_status='normalized_verified_subset'
@@ -347,7 +347,7 @@ async function loadPersonTargetStarts(env,entityId,filters,config){
     conditions.push("rr.result_status IN ('official','final')");
     conditions.push("((r.scheduled_start_at IS NOT NULL AND julianday(r.scheduled_start_at)<julianday(?)) OR (r.scheduled_start_at IS NULL AND r.race_date<?))");
     conditions.push("EXISTS (SELECT 1 FROM source_records result_sr WHERE result_sr.id=rr.source_record_id AND julianday(result_sr.fetched_at)<=julianday(?))");
-    bindings.push(filters.asOfInstant,filters.asOfDate,filters.asOfInstant);
+    bindings.push(filters.asOfInstant,filters.formTargetDate||filters.asOfDate,filters.asOfInstant);
   }
   const {results}=await env.DB.prepare(`
     SELECT re.id race_entry_id,re.horse_id,r.id race_id,r.race_date,r.race_number,r.scheduled_start_at,

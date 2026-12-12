@@ -139,8 +139,16 @@ export function compareExtendedHorseCards(cards,raw,leg,evidence){
     // Compare coverage independently. When the selected lifetime denominator
     // is absent, do not claim a complete mean from the local subset.
     const life=card.firstPrizeCoverage?.careerStarts;
+    const officialLife=(raw?.stats||[]).find(x=>x.horse_id===card.horseId&&x.snapshot_scope==='life');
+    const podium=[1,2,3].map(place=>prior.filter(x=>x.placing===place).length);
+    const classified=prior.filter(x=>Number.isSafeInteger(x.placing)&&x.placing>=0||x.disqualified===1).length;
+    const counts=['wins','seconds','thirds'].map(key=>officialLife?.[key]??null);
+    const eligibleOfficialLife=Number.isSafeInteger(officialLife?.starts)&&officialLife.starts>0&&officialLife.starts>=prior.length
+      &&counts.every((value,i)=>value==null||Number.isSafeInteger(value)&&value>=podium[i]&&value<=officialLife.starts)
+      &&classified-podium.reduce((sum,n)=>sum+n,0)+counts.reduce((sum,value,i)=>sum+(value??podium[i]),0)<=officialLife.starts;
     const complete=Number.isSafeInteger(life)&&life>0&&life===prior.length&&life===validPrizes.length;
-    check(checks.firstPrizeCoverage,true,card.firstPrizeCoverage?.knownStarts===validPrizes.length&&card.firstPrizeCoverage?.complete===complete);
+    check(checks.firstPrizeCoverage,true,card.firstPrizeCoverage?.knownStarts===validPrizes.length&&card.firstPrizeCoverage?.complete===complete
+      &&(!eligibleOfficialLife||life===officialLife.starts));
     check(checks.firstPrize,complete?validPrizes.reduce((a,b)=>a+b,0)/life:null,card.averageFirstPrizeSek);
     const startMethod=method(leg.startMethod);
     const first200=minimum(telemetry.filter(x=>startMethod!=='unknown'&&method(x.start_method)===startMethod).map(x=>pace(x.first_200_time)));

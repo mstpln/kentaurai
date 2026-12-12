@@ -107,7 +107,7 @@ export function roundFormOptions(round,leg,options={}) {
   const asOfInstant=new Date(Math.min(requestedInstant,cutoff)).toISOString();
   const asOfDate=swedenDateKey(new Date(asOfInstant));
   return {asOfDate,asOfInstant,year:Number(asOfDate.slice(0,4)),
-    raceScope:'all',startMethod:'all',distanceGroup:'all',formAcrossYears:true};
+    raceScope:'all',startMethod:'all',distanceGroup:'all',formAcrossYears:true,formTargetDate:round.roundDate};
 }
 
 function rate(starts, wins) {
@@ -973,7 +973,7 @@ export async function getUpcomingEntryFacts(env, roundId, legNumber, raceEntryId
 
   const formOptions=roundFormOptions(round,leg,options);
   const targetStart=formOptions.asOfInstant;
-  const priorDate=formOptions.asOfDate;
+  const priorDate=round.roundDate;
   const twelveMonthStart=rollingYearStart(round.roundDate);
   const method = canonicalStartMethod(leg.startMethod);
   const methodCondition = method === 'auto'
@@ -1014,6 +1014,7 @@ export async function getUpcomingEntryFacts(env, roundId, legNumber, raceEntryId
     WHERE hre.horse_id=?
       AND COALESCE(hre.scratched,0)=0
       AND rr.result_status IN ('official','final')
+      AND hr.race_date<=?
       AND ${priorRaceCondition('hr')}
       AND (rr.source_record_id IS NULL OR julianday(result_source.fetched_at)<=julianday(?))
       AND hre.id=(
@@ -1029,7 +1030,7 @@ export async function getUpcomingEntryFacts(env, roundId, legNumber, raceEntryId
     twelveMonthStart,twelveMonthStart,
     entry.driver_id,entry.driver_id,
     leg.trackId,leg.trackId,
-    entry.horse_id,targetStart,priorDate,targetStart,targetStart
+    entry.horse_id,formOptions.asOfDate,targetStart,priorDate,targetStart,targetStart
   ).first();
 
   const [driverForm, trainerForm] = await Promise.all([

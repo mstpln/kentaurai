@@ -797,3 +797,19 @@ test('the card and form evidence use the same distinct last five final starts ac
   assert.deepEqual(after.recentStarts.map(x=>x.raceEntryId),afterForm.evidence.map(x=>x.raceEntryId));
   assert.equal(afterForm.usedStarts,2);
 });
+
+
+test('form and expanded statistics retain a finalized untimed start from today for a future round',async()=>{
+  const {env,db}=createTestEnv();seedUpcoming(db);
+  db.prepare("UPDATE race_results SET source_record_id='src_current' WHERE source_record_id IS NULL").run();
+  db.prepare("INSERT INTO races(id,track_id,race_date,race_number,distance_m,start_method,status) VALUES('untimed','track_a','2099-09-19',1,2140,'auto','results')").run();
+  db.prepare("INSERT INTO race_entries(id,race_id,horse_id,driver_id,trainer_id,start_number,scratched) VALUES('untimed-e','untimed','horse_1','driver_1','trainer_1',1,0)").run();
+  db.prepare("INSERT INTO race_results(race_entry_id,placing,result_status,source_record_id) VALUES('untimed-e',1,'official','src_current')").run();
+  const opts={asOfInstant:'2099-09-19T12:00:00Z',includeEvidence:true};
+  const card=(await getUpcomingGameLeg(env,'round_up',1)).entries[0];
+  const form=(await getUpcomingLegHorseForms(env,'round_up',1,opts)).forms[0];
+  assert.equal(card.recentStarts[0].raceEntryId,'untimed-e');
+  assert.deepEqual(form.evidence.map(x=>x.raceEntryId),card.recentStarts.map(x=>x.raceEntryId));
+  const expanded=await getUpcomingEntryFacts(env,'round_up',1,'entry_1',opts);
+  assert.equal(expanded.metrics.rolling12Months.starts,4);
+});
