@@ -247,9 +247,9 @@ async function trackLaneView(detail){
     const data=await trackApiWithTimeout('/tracks/'+encodeURIComponent(detail.id)+'/lane-stats?'+q.toString());
     if(requestId!==trackPanelRequest||state.trackDetail!==detail.id||state.trackTab!=='lanes')return;
     if(!data||!Array.isArray(data.rows))throw new Error('invalid_track_lane_response');
-    const withResults=Number(data.totals?.resultStarts||0);
+    const withResults=Number(data.totals?.resultStarts||0),totalStarts=Number(data.totals?.starts||0);
     const validRows=data.rows.filter(r=>Number(r.resultStarts||0)>0);
-    const table=validRows.length?'<div class="card"><table class="track-lane-table"><thead><tr><th>Spår</th><th>Starter</th><th>Vinst %</th><th>Topp 3 %</th><th>Galopp %</th></tr></thead><tbody>'+validRows.map(r=>'<tr><td>'+num(r.lane)+'</td><td>'+num(r.starts)+'</td><td>'+pct(r.winRate)+'</td><td>'+pct(r.top3Rate)+'</td><td>'+pct(r.gallopRate)+'</td></tr>').join('')+'</tbody></table></div><div class="track-data-note">'+num(withResults)+' resultatsatta starter ligger bakom procentsatserna för den valda kombinationen.</div>':'<div class="track-analysis-empty-state">Det finns inga verifierade resultat för den valda kombinationen. Resultatprocent kan därför inte beräknas.</div>';
+    const table=validRows.length?'<div class="card"><table class="track-lane-table"><thead><tr><th>Spår</th><th>Starter</th><th>Vinst %</th><th>Topp 3 %</th><th>Galopp %</th></tr></thead><tbody>'+validRows.map(r=>'<tr><td>'+num(r.lane)+'</td><td>'+num(r.starts)+'</td><td>'+pct(r.winRate)+'</td><td>'+pct(r.top3Rate)+'</td><td>'+pct(r.gallopRate)+'</td></tr>').join('')+'</tbody></table></div><div class="track-data-note">'+num(withResults)+' resultatsatta starter ligger bakom procentsatserna för den valda kombinationen.</div>':'<div class="track-analysis-empty-state">'+(totalStarts?num(totalStarts)+' registrerade starter finns, men inga officiella resultat för den valda kombinationen.':'Inga registrerade starter finns för den valda kombinationen.')+' Resultatprocent kan därför inte beräknas.</div>';
     const target=document.getElementById('trackLaneStats');if(target)target.innerHTML=table;
     bindTrackFilters(detail);
   }catch(error){
