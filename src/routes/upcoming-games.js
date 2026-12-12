@@ -530,7 +530,7 @@ export async function getUpcomingGameLeg(env, roundId, legNumber) {
         ? Number(lifeSnap.win_percentage_raw)
         : null;
       // The official per-start field uses the provider's SEK rounding convention
-      // (e.g. 291297 / 30 is displayed as 9709, not rounded up to 9710).
+      // (e.g. 100099 / 10 is displayed as 10009, not rounded up to 10010).
       // Never derive a *career* figure from an incomplete local race subset.
       const officialPerStart = lifeSnap?.earnings_per_start_raw != null
         && Number.isSafeInteger(Number(lifeSnap.earnings_per_start_raw))
