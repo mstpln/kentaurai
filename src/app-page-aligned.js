@@ -260,12 +260,13 @@ function bindTrackTabs(detail){document.querySelectorAll('[data-track-tab]').for
 function patchTrackHistory(id,tab){const current=history.state;if(!current||current.marker!=='kentaurai-nav-v1'||!current.view)return;history.replaceState({...current,view:{...current.view,page:'tracks',trackDetail:id||null,trackTab:tab||'overview'},signature:JSON.stringify({...current.view,page:'tracks',trackDetail:id||null,trackTab:tab||'overview'})},'')}
 async function openTrackDetail(id){trackPanelRequest++;state.trackDetail=id;state.trackTab='overview';state.trackTrainerOffsets[trackFilterKey(id)]=0;return renderTrackDetail(id)}
 async function trackApiWithTimeout(path){
-  let timeoutId;
+  const controller=new AbortController();
+  const timeoutId=setTimeout(()=>controller.abort(),15000);
   try{
-    return await Promise.race([
-      api(path),
-      new Promise((_,reject)=>{timeoutId=setTimeout(()=>reject(new Error('track_request_timeout')),15000)})
-    ]);
+    return await api(path,{signal:controller.signal});
+  }catch(error){
+    if(controller.signal.aborted)throw new Error('track_request_timeout');
+    throw error;
   }finally{clearTimeout(timeoutId)}
 }
 function requestTrackDetail(id){return trackApiWithTimeout('/tracks/'+encodeURIComponent(id))}
