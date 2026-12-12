@@ -28,6 +28,7 @@ function seedUpcoming(db) {
   }
 
   db.prepare("INSERT INTO source_records (id,source_type,external_id,fetched_at,quality_status) VALUES ('src_current','official_provider','r1','2099-09-19T09:05:00Z','normalized_verified_subset')").run();
+  db.prepare("INSERT INTO official_snapshot_source_sync (source_record_id,status) VALUES ('src_current','complete')").run();
   db.prepare("INSERT INTO normalized_observations (id,entity_type,entity_id,source_record_id,observed_at,fields_json,quality_status) VALUES ('obs_current','race','race_1','src_current','2099-09-19T09:05:00Z','{}','normalized_verified_subset')").run();
   db.prepare("INSERT INTO betting_snapshots (id,game_round_id,leg_number,race_entry_id,captured_at,bet_percent,market_rank,source_record_id) VALUES ('bet_1','round_up',1,'entry_1','2099-09-19T08:50:00Z',21,1,'src_current')").run();
   db.prepare("INSERT INTO systems (id,game_round_id,system_type,budget_sek,row_count,spike_count,created_at) VALUES ('system_up','round_up','main',200,100,3,'2099-09-19T09:00:00Z')").run();
@@ -233,6 +234,44 @@ test('career earnings fallback uses verified lifetime statistics and truncates l
   assert.equal(horse.careerWinRate, null);
 });
 
+test('unverified or future-captured official stats and ages cannot change the card', async () => {
+  const { env, db } = createTestEnv();
+  seedUpcoming(db);
+  db.prepare("INSERT INTO horse_stat_snapshots (id,horse_id,observed_at,snapshot_scope,starts,earnings_raw,earnings_per_start_raw,wins,source_record_id) VALUES ('life_fact','horse_1','2099-09-19T09:05:00Z','life',20,200199,10009,5,'src_current')").run();
+  db.prepare("INSERT INTO horse_profile_snapshots (id,horse_id,observed_at,age_years,source_record_id) VALUES ('age_fact','horse_1','2099-09-19T09:05:00Z',7,'src_current')").run();
+  let horse = (await getUpcomingGameLeg(env, 'round_up', 1)).entries[0];
+  assert.equal(horse.averageEarningsPerStartSek, 10009);
+  assert.equal(horse.age, 7);
+
+  db.prepare("UPDATE official_snapshot_source_sync SET status='failed' WHERE source_record_id='src_current'").run();
+  horse = (await getUpcomingGameLeg(env, 'round_up', 1)).entries[0];
+  assert.equal(horse.averageEarningsPerStartSek, null, 'failed partial snapshot cannot be read as an official complete lifetime figure');
+  assert.equal(horse.age, null, 'partial official age snapshot must not be used');
+
+  db.prepare("UPDATE official_snapshot_source_sync SET status='complete' WHERE source_record_id='src_current'").run();
+  db.prepare("UPDATE source_records SET fetched_at='2099-09-21T09:05:00Z' WHERE id='src_current'").run();
+  horse = (await getUpcomingGameLeg(env, 'round_up', 1)).entries[0];
+  assert.equal(horse.averageEarningsPerStartSek, null, 'future-captured source cannot leak into a pre-race summary');
+  assert.equal(horse.age, null, 'future-captured source cannot override current-year unknown age');
+});
+
+test('a pending racing result cannot make a partial first-prize history appear complete', async () => {
+  const { env, db } = createTestEnv();
+  seedUpcoming(db);
+  db.prepare("INSERT INTO horse_stat_snapshots (id,horse_id,observed_at,snapshot_scope,starts,source_record_id) VALUES ('life_fact','horse_1','2099-09-19T09:05:00Z','life',3,'src_current')").run();
+  db.prepare("UPDATE race_results SET result_status='pending' WHERE race_entry_id='hist_auto_high_entry'").run();
+  const horse = (await getUpcomingGameLeg(env, 'round_up', 1)).entries[0];
+  assert.equal(horse.averageFirstPrizeSek, null);
+  assert.deepEqual(horse.firstPrizeCoverage, { knownStarts:2, careerStarts:3, complete:false });
+});
+
+test('unknown annual placements remain null even when year start count is known', async () => {
+  const { env, db } = createTestEnv();
+  seedUpcoming(db);
+  db.prepare("INSERT INTO horse_stat_snapshots (id,horse_id,observed_at,snapshot_scope,stat_year,starts,source_record_id) VALUES ('yr_part','horse_1','2099-09-19T09:05:00Z','year:2099',2099,8,'src_current')").run();
+  const horse = (await getUpcomingGameLeg(env, 'round_up', 1)).entries[0];
+  assert.deepEqual(horse.yearStats.currentYear, {year:2099,starts:8,wins:null,seconds:null,thirds:null});
+});
 test('expanded facts use rolling 12 months, canonical distance group, lane type and canonical prize scopes', async () => {
   const { env, db } = createTestEnv();
   seedUpcoming(db);
