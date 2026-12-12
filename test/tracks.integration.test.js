@@ -259,10 +259,11 @@ test('track statistics exclude unverified results while retaining factual start 
 
 test('track shell is immediately available when historical coverage queries would stall',async()=>{
   const {env,db}=createTestEnv();seedTrackData(db);
-  let historicalReads=0;
+  let historicalReads=0,allReads=0;
   const normalDB=env.DB;
   const guardedEnv={...env,DB:{
     prepare(sql){
+      allReads++;
       if(/COUNT\(DISTINCT r\.id\)|GROUP BY r\.distance_m|COUNT\(rr\.race_entry_id\)|ROW_NUMBER\(\) OVER/i.test(String(sql))){
         historicalReads++;
         throw new Error('simulated expensive history must not block profile shell');
@@ -272,6 +273,7 @@ test('track shell is immediately available when historical coverage queries woul
   }};
   const detail=await getTrackDetail(guardedEnv,'track-a',{includeHomeTrainerCount:false,includeCoverage:false});
   assert.equal(historicalReads,0);
+  assert.equal(allReads,1,'first track paint must execute exactly one indexed track-row query');
   assert.equal(detail.name,'Synthetic Track');
   assert.equal(detail.profile.lapLengthM,1000);
   assert.equal(detail.profileFactsReady,false);
