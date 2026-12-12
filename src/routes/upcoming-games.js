@@ -430,7 +430,8 @@ export async function getUpcomingGameLeg(env, roundId, legNumber) {
   const currentYearScope = `year:${currentYear}`;
   const prevYearScope = `year:${prevYear}`;
 
-  // Batched official stat snapshots (including complete-source observations of unchanged facts),\n  // current/previous years, and life records.
+  // Batched official stat snapshots, including completed observations of unchanged facts.
+  // Include current/previous years and lifetime records.
   const [{ results:statSnapshots }, { results:recordSnapshots }, { results:priorResults }, { results:moneyObservations }] = await Promise.all([
     env.DB.prepare(`
       WITH scoped_stats AS (
