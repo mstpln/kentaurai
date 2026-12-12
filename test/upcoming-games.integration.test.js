@@ -329,6 +329,9 @@ test('verified live official horse age overrides a conflicting imported birth ye
   db.prepare("UPDATE normalized_observations SET observed_at='2099-09-21T09:05:00Z' WHERE id='age_live'").run();
   horse = (await getUpcomingGameLeg(env, 'round_up', 1)).entries[0];
   assert.equal(horse.age, 3, 'a post-cutoff age observation must not leak into pre-race context');
+  db.prepare("UPDATE normalized_observations SET observed_at='2098-09-19T09:05:00Z' WHERE id='age_live'").run();
+  horse = (await getUpcomingGameLeg(env, 'round_up', 1)).entries[0];
+  assert.equal(horse.age, 3, 'a previous-year observed age is not the current-year age');
   db.prepare("UPDATE normalized_observations SET observed_at='2099-09-19T09:05:00Z',quality_status='source_conflict' WHERE id='age_live'").run();
   horse = (await getUpcomingGameLeg(env, 'round_up', 1)).entries[0];
   assert.equal(horse.age, 3, 'conflicting unverified observations must not replace verified age');
