@@ -194,7 +194,31 @@ function replaceTrackTabBody(html){const host=document.getElementById('trackTabB
 function bindTrackTabs(detail){document.querySelectorAll('[data-track-tab]').forEach(b=>b.onclick=()=>{state.trackTab=b.dataset.trackTab;renderTrackDetail(detail.id,detail)})}
 function patchTrackHistory(id,tab){const current=history.state;if(!current||current.marker!=='kentaurai-nav-v1'||!current.view)return;history.replaceState({...current,view:{...current.view,page:'tracks',trackDetail:id||null,trackTab:tab||'overview'},signature:JSON.stringify({...current.view,page:'tracks',trackDetail:id||null,trackTab:tab||'overview'})},'')}
 async function openTrackDetail(id){state.trackDetail=id;state.trackTab='overview';state.trackTrainerOffsets[trackFilterKey(id)]=0;return renderTrackDetail(id)}
-async function renderTrackDetail(id,cached=null){state.detail=null;state.gameDetail=null;state.gameSystemId=null;state.trackDetail=id;state.page='tracks';setNav('tracks');const detail=cached||await api('/tracks/'+encodeURIComponent(id));if(state.trackDetail!==id)return;const meta=[detail.city,trackCountry(detail.countryCode)].filter(Boolean).join(' · ');app.innerHTML='<button class="back" id="backTracks">'+TRACK_BACK_ICON+'<span>Banor</span></button><div class="detail-head"><div class="track-detail-icon">'+TRACK_ICON+'</div><div><div class="eyebrow">Bana</div><div class="detail-name">'+esc(detail.name)+'</div><div class="detail-meta">'+esc(meta)+'</div></div></div><div class="tabs">'+[['overview','Banprofil'],['analysis','Bananalys'],['lanes','Spårstatistik'],['home','Hemmatränare']].map(([key,label])=>'<button class="tab '+(state.trackTab===key?'active':'')+'" data-track-tab="'+key+'">'+label+'</button>').join('')+'</div><div id="trackTabBody"></div>';document.getElementById('backTracks').onclick=()=>{state.trackDetail=null;renderTracks()};bindTrackTabs(detail);patchTrackHistory(id,state.trackTab);if(state.trackTab==='overview')replaceTrackTabBody(trackOverview(detail));else if(state.trackTab==='analysis')await trackAnalysisView(detail);else if(state.trackTab==='lanes')await trackLaneView(detail);else await trackHomeView(detail)}
+async function requestTrackDetail(id){
+  let timeoutId;
+  try {
+    return await Promise.race([
+      api('/tracks/'+encodeURIComponent(id)),
+      new Promise((_,reject)=>{timeoutId=setTimeout(()=>reject(new Error('track_detail_timeout')),15000)})
+    ]);
+  } finally {clearTimeout(timeoutId)}
+}
+async function renderTrackDetail(id,cached=null){
+  state.detail=null;state.gameDetail=null;state.gameSystemId=null;state.trackDetail=id;state.page='tracks';setNav('tracks');
+  let detail=cached;
+  if(!detail){
+    app.innerHTML='<button class="back" id="backTracks">Banor</button><div class="card stat-filter-loading" role="status">Läser banprofil…</div>';
+    document.getElementById('backTracks').onclick=()=>{state.trackDetail=null;renderTracks()};
+    try {detail=await requestTrackDetail(id)}
+    catch(error){
+      if(state.trackDetail!==id)return;
+      app.innerHTML='<button class="back" id="backTracks">Banor</button><div class="notice" role="alert">Banprofilen kunde inte hämtas. Kontrollera anslutningen och försök igen.</div><button type="button" class="segment-btn" id="retryTrackDetail">Försök igen</button>';
+      document.getElementById('backTracks').onclick=()=>{state.trackDetail=null;renderTracks()};
+      document.getElementById('retryTrackDetail').onclick=()=>renderTrackDetail(id);
+      return;
+    }
+  }
+  if(state.trackDetail!==id)return;const meta=[detail.city,trackCountry(detail.countryCode)].filter(Boolean).join(' · ');app.innerHTML='<button class="back" id="backTracks">'+TRACK_BACK_ICON+'<span>Banor</span></button><div class="detail-head"><div class="track-detail-icon">'+TRACK_ICON+'</div><div><div class="eyebrow">Bana</div><div class="detail-name">'+esc(detail.name)+'</div><div class="detail-meta">'+esc(meta)+'</div></div></div><div class="tabs">'+[['overview','Banprofil'],['analysis','Bananalys'],['lanes','Spårstatistik'],['home','Hemmatränare']].map(([key,label])=>'<button class="tab '+(state.trackTab===key?'active':'')+'" data-track-tab="'+key+'">'+label+'</button>').join('')+'</div><div id="trackTabBody"></div>';document.getElementById('backTracks').onclick=()=>{state.trackDetail=null;renderTracks()};bindTrackTabs(detail);patchTrackHistory(id,state.trackTab);if(state.trackTab==='overview')replaceTrackTabBody(trackOverview(detail));else if(state.trackTab==='analysis')await trackAnalysisView(detail);else if(state.trackTab==='lanes')await trackLaneView(detail);else await trackHomeView(detail)}
 const priorAlignedRenderStart=renderStart;renderStart=async function(){const view=history.state?.view;if(view?.page==='tracks'){state.trackTab=view.trackTab||'overview';if(view.trackDetail)return renderTrackDetail(view.trackDetail);return renderTracks()}return priorAlignedRenderStart()};
 document.querySelectorAll('.nav-item:not([data-page="tracks"])').forEach(button=>{button.addEventListener('click',()=>{state.trackDetail=null})});
 })();
