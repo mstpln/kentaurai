@@ -397,6 +397,14 @@ test('upcoming horse cards group Streck and Seger in header, show Pengar, yearly
   assert.match(incomplete, /Intjänat snitt: 7839 kr/);
   assert.match(incomplete, /2025: –/);
   assert.match(incomplete, /2026: –/);
+  const missingPlacings = context.card({
+    raceEntryId:'entry-3',horseId:'horse-3',startNumber:3,horseName:'Synthetic C',
+    yearStats:{prevYear:null,currentYear:{year:2026,starts:8,wins:0,seconds:null,thirds:null}},
+    firstPrizeCoverage:{knownStarts:0,careerStarts:20,complete:false},
+    averageFirstPrizeSek:null
+  }, {id:'round-1',gameType:'V75',roundDate:'2026-12-12'}, {startMethod:'auto'}, false);
+  assert.match(missingPlacings, /2026: 8 \(0-–-–\)/,
+    'a source that knows year starts but not individual placings must not fabricate zero placements');
   assert.match(rendered, /2025: 14 \(5-2-0\)/);
   assert.match(rendered, /2026: 7 \(1-3-0\)/);
   assert.match(rendered, /<div>Rekord:1\.12,4<\/div>/);
