@@ -56,6 +56,74 @@ function seedUpcoming(db) {
   }
 }
 
+test('first-prize and actual-payout medians resist a derby outlier and preserve independent sample coverage', async()=>{
+  const {env,db}=createTestEnv();
+  seedUpcoming(db);
+  db.prepare("INSERT INTO horse_stat_snapshots(id,horse_id,observed_at,snapshot_scope,starts,source_record_id) VALUES ('life_median','horse_1','2099-09-19T09:05:00Z','life',20,'src_current')").run();
+  db.prepare("UPDATE races SET first_prize_sek=2000000 WHERE id='hist_auto_high'").run();
+  db.prepare("UPDATE race_results SET prize_sek=2000000 WHERE race_entry_id='hist_auto_high_entry'").run();
+  db.prepare("UPDATE race_results SET prize_sek=25000 WHERE race_entry_id='hist_auto_weekday_entry'").run();
+  db.prepare("UPDATE race_results SET prize_sek=30000 WHERE race_entry_id='hist_volt_fast_entry'").run();
+  db.prepare("INSERT INTO races(id,track_id,race_date,race_number,scheduled_start_at,distance_m,start_method,first_prize_sek,status) VALUES('hist_extra','track_a','2099-03-01',6,'2099-03-01T12:00:00Z',2140,'auto',30000,'finished')").run();
+  db.prepare("INSERT INTO race_entries(id,race_id,horse_id,start_number,scratched) VALUES('hist_extra_entry','hist_extra','horse_1',6,0)").run();
+  db.prepare("INSERT INTO race_results(race_entry_id,placing,prize_sek,result_status) VALUES('hist_extra_entry',5,0,'official')").run();
+  let card=(await getUpcomingGameLeg(env,'round_up',1)).entries[0];
+  assert.equal(card.medianFirstPrizeSek,30000,'a 2m SEK first prize does not distort the middle two 30000 prizes');
+  assert.equal(card.medianEarningsPerStartSek,27500,'median of 0,25000,30000,2000000');
+  assert.deepEqual(card.firstPrizeCoverage,{knownStarts:4,careerStarts:20,complete:false});
+  assert.deepEqual(card.earningsCoverage,{knownStarts:4,careerStarts:20,complete:false});
+
+  db.prepare("UPDATE race_results SET prize_sek=NULL WHERE race_entry_id='hist_extra_entry'").run();
+  card=(await getUpcomingGameLeg(env,'round_up',1)).entries[0];
+  assert.equal(card.medianEarningsPerStartSek,30000,'missing payout is excluded rather than counted as zero');
+  assert.deepEqual(card.earningsCoverage,{knownStarts:3,careerStarts:20,complete:false});
+
+  db.prepare("UPDATE race_results SET result_status='pending' WHERE race_entry_id='hist_auto_high_entry'").run();
+  card=(await getUpcomingGameLeg(env,'round_up',1)).entries[0];
+  assert.equal(card.medianFirstPrizeSek,30000,'pending million-krona result must not influence the median');
+  assert.equal(card.medianEarningsPerStartSek,27500,'two known payouts use the arithmetic midpoint');
+  assert.deepEqual(card.earningsCoverage,{knownStarts:2,careerStarts:20,complete:false});
+
+  db.prepare("UPDATE race_results SET prize_sek=NULL WHERE race_entry_id IN ('hist_auto_weekday_entry','hist_volt_fast_entry')").run();
+  card=(await getUpcomingGameLeg(env,'round_up',1)).entries[0];
+  assert.equal(card.medianEarningsPerStartSek,null);
+  assert.deepEqual(card.earningsCoverage,{knownStarts:0,careerStarts:20,complete:false});
+});
+
+test('record context is attached only to a qualifying verified race and never guessed from a standalone record',async()=>{
+  const {env,db}=createTestEnv();seedUpcoming(db);
+  db.prepare("UPDATE race_results SET km_time='1.12,5' WHERE race_entry_id='hist_auto_high_entry'").run();
+  db.prepare("UPDATE race_results SET km_time='1.13,0' WHERE race_entry_id='hist_auto_weekday_entry'").run();
+  db.prepare("UPDATE race_results SET km_time='1.10,0' WHERE race_entry_id='hist_volt_fast_entry'").run();
+  let record=(await getUpcomingGameLeg(env,'round_up',1)).entries[0].matchingRecord;
+  assert.equal(record.value,'1.12,5','faster volt time is not an auto record');
+  assert.equal(record.raceEntryId,'hist_auto_high_entry');
+  assert.equal(record.placing,1);
+  assert.equal(record.trackName,'Synthetic Park');
+
+  db.prepare("INSERT INTO tracks(id,canonical_name,country_code) VALUES('track_b','Synthetic Jagersro','SE')").run();
+  db.prepare("UPDATE races SET track_id='track_b' WHERE id='hist_auto_weekday'").run();
+  db.prepare("UPDATE race_results SET km_time='1.11,4',placing=4 WHERE race_entry_id='hist_auto_weekday_entry'").run();
+  record=(await getUpcomingGameLeg(env,'round_up',1)).entries[0].matchingRecord;
+  assert.equal(record.value,'1.11,4');
+  assert.equal(record.raceEntryId,'hist_auto_weekday_entry');
+  assert.equal(record.placing,4);
+  assert.equal(record.trackName,'Synthetic Jagersro');
+
+  db.prepare("INSERT INTO horse_record_snapshots(id,horse_id,observed_at,record_scope,start_method,distance_group,time_minutes,time_seconds,time_tenths,source_record_id) VALUES('standalone_record','horse_1','2099-09-19T09:05:00Z','life','auto','medium',1,10,1,'src_current')").run();
+  record=(await getUpcomingGameLeg(env,'round_up',1)).entries[0].matchingRecord;
+  assert.equal(record.value,'1.10,1','a faster verified snapshot determines the record');
+  assert.equal(record.raceEntryId,null,'a record snapshot without a known race has no invented provenance');
+  assert.equal(record.placing,null);
+  assert.equal(record.trackName,null);
+  db.prepare("UPDATE horse_record_snapshots SET time_seconds=11,time_tenths=4 WHERE id='standalone_record'").run();
+  record=(await getUpcomingGameLeg(env,'round_up',1)).entries[0].matchingRecord;
+  assert.equal(record.raceEntryId,'hist_auto_weekday_entry','an equally fast official snapshot keeps the actual race context');
+  db.prepare("UPDATE race_results SET result_status='pending' WHERE race_entry_id='hist_auto_weekday_entry'").run();
+  record=(await getUpcomingGameLeg(env,'round_up',1)).entries[0].matchingRecord;
+  assert.equal(record.raceEntryId,null,'pending or subsequently imported results may not supply record placement');
+});
+
 test('canonical distance grouping keeps nearby standard distances together', () => {
   assert.deepEqual(distanceGroupForMeters(2100), { key:'2140', label:'2140-gruppen', min:2040, max:2240 });
   assert.equal(distanceGroupForMeters(2140).key, '2140');
@@ -859,7 +927,7 @@ test('unlinked official starters keep distinct cards and verified start facts wi
     assert.equal(card.horseName,'Declared Horse '+n);
     assert.equal(card.driverName,'Declared Driver '+n);
     assert.equal(card.careerEarningsSek,10000*n);
-    assert.equal(card.medianEarningsPerStartSek,1000*n);
+    assert.equal(card.medianEarningsPerStartSek,null,'cumulative career money is not the median of unknown individual payouts');
     assert.equal(card.careerWinRate,n/10);
     assert.equal(card.yearStats.currentYear.wins,n);
     assert.equal(card.age,4+n);
