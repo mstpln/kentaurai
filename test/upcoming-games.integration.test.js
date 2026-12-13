@@ -100,6 +100,7 @@ test('record context is attached only to a qualifying verified race and never gu
   assert.equal(record.raceEntryId,'hist_auto_high_entry');
   assert.equal(record.placing,1);
   assert.equal(record.trackName,'Synthetic Park');
+  assert.equal(record.year,2099,'year is read from the final race date, not the current round');
 
   db.prepare("INSERT INTO tracks(id,canonical_name,country_code) VALUES('track_b','Synthetic Jagersro','SE')").run();
   db.prepare("UPDATE races SET track_id='track_b' WHERE id='hist_auto_weekday'").run();
@@ -109,6 +110,7 @@ test('record context is attached only to a qualifying verified race and never gu
   assert.equal(record.raceEntryId,'hist_auto_weekday_entry');
   assert.equal(record.placing,4);
   assert.equal(record.trackName,'Synthetic Jagersro');
+  assert.equal(record.year,2099,'changed track remains tied to the historical racing year');
 
   db.prepare("INSERT INTO horse_record_snapshots(id,horse_id,observed_at,record_scope,start_method,distance_group,time_minutes,time_seconds,time_tenths,source_record_id) VALUES('standalone_record','horse_1','2099-09-19T09:05:00Z','life','auto','medium',1,10,1,'src_current')").run();
   record=(await getUpcomingGameLeg(env,'round_up',1)).entries[0].matchingRecord;
@@ -116,12 +118,15 @@ test('record context is attached only to a qualifying verified race and never gu
   assert.equal(record.raceEntryId,null,'a record snapshot without a known race has no invented provenance');
   assert.equal(record.placing,null);
   assert.equal(record.trackName,null);
+  assert.equal(record.year,null,'standalone snapshot cannot invent the year of an unknown record race');
   db.prepare("UPDATE horse_record_snapshots SET time_seconds=11,time_tenths=4 WHERE id='standalone_record'").run();
   record=(await getUpcomingGameLeg(env,'round_up',1)).entries[0].matchingRecord;
   assert.equal(record.raceEntryId,'hist_auto_weekday_entry','an equally fast official snapshot keeps the actual race context');
+  assert.equal(record.year,2099,'a tied historical record retains the race date');
   db.prepare("UPDATE race_results SET result_status='pending' WHERE race_entry_id='hist_auto_weekday_entry'").run();
   record=(await getUpcomingGameLeg(env,'round_up',1)).entries[0].matchingRecord;
   assert.equal(record.raceEntryId,null,'pending or subsequently imported results may not supply record placement');
+  assert.equal(record.year,null,'pending race years must not be used to attribute an official record');
 });
 
 test('canonical distance grouping keeps nearby standard distances together', () => {
