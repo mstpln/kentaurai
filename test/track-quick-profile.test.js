@@ -21,7 +21,7 @@ test('visible track tabs omit slow trainer view and analysis does no live calcul
   assert.match(source,/\['overview','Banprofil'\],\['analysis','Bananalys'\],\['lanes','Spårstatistik'\]/);
   assert.doesNotMatch(source,/\['home','Hemmatränare'\]/);
   assert.match(source,/state\.trackTab==='analysis'\)replaceTrackTabBody\(trackFixedAnalysis\(detail\)\)/);
-  assert.match(source,/view\.trackTab==='home'\?'overview'/);
+  assert.match(source,/if\(state\.trackTab==='home'\)state\.trackTab='overview'/);
   assert.match(html,/Spelteknisk banprofil/);
 });
 
