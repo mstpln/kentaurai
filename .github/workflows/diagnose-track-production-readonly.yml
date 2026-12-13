@@ -5,6 +5,7 @@ on:
       - diagnose/track-profile-prod-20261213
     paths:
       - 'scripts/diagnose-track-production.mjs'
+      - 'scripts/check-track-navigation-browser.mjs'
       - '.github/workflows/diagnose-track-production-readonly.yml'
 
 permissions:
@@ -30,3 +31,9 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
           D1_DATABASE_ID: d8189e0e-6127-4ef2-88cc-534cb2217340
         run: node scripts/diagnose-track-production.mjs
+
+      - name: Reproduce actual statistics navigation in Chromium (synthetic data)
+        run: |
+          CHROME_BIN="$(command -v google-chrome || command -v chromium || command -v chromium-browser)"
+          test -n "$CHROME_BIN"
+          CHROME_BIN="$CHROME_BIN" node scripts/check-track-navigation-browser.mjs
