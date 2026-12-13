@@ -28,7 +28,7 @@ function addMs(iso, ms) {
 async function eligibleRounds(env, nowIso, roundId = null) {
   const today = swedenDateKey(new Date(nowIso));
   const recentFrom = new Date(Date.parse(today + 'T12:00:00Z') - 3 * 24 * 60 * 60_000).toISOString().slice(0,10);
-  const incompleteV75Payouts = getGameTypeConfig('V75').payoutTiers.map(level => `NOT (
+  const incompleteSevenLegPayouts = getGameTypeConfig('V75').payoutTiers.map(level => `NOT (
     COALESCE(json_type(gfr.payouts_json,'$.${level}.jackpot')='true',0)
     OR (COALESCE(json_type(gfr.payouts_json,'$.${level}.payoutSek') IN ('integer','real'),0)
         AND json_extract(gfr.payouts_json,'$.${level}.payoutSek')>=0)
@@ -84,9 +84,9 @@ async function eligibleRounds(env, nowIso, roundId = null) {
                     AND (gr.game_type<>'V75' OR ${verifiedOfficialRaceResultSql({resultAlias:'active_result',raceIdSql:'gl.race_id',roundIdSql:'gr.id'})})))
         )<${gameLegCountSql()}
         OR NOT EXISTS (SELECT 1 FROM game_round_final_results gfr WHERE gfr.game_round_id=gr.id)
-        OR (gr.game_type='V75' AND EXISTS (
+        OR (gr.game_type IN ('V75','GS75') AND EXISTS (
           SELECT 1 FROM game_round_final_results gfr WHERE gfr.game_round_id=gr.id
-            AND CASE WHEN json_valid(gfr.payouts_json) THEN (${incompleteV75Payouts}) ELSE 1 END
+            AND CASE WHEN json_valid(gfr.payouts_json) THEN (${incompleteSevenLegPayouts}) ELSE 1 END
         ))
       )
       AND (
@@ -258,7 +258,7 @@ async function readCapturedJson(env, rawObjectKey, label='post-race') {
 
 async function finalizeRoundGame(env, roundId, options = {}) {
   const existing = await getFinalGameResult(env, roundId);
-  if (existing && (existing.gameType !== 'V75' || hasCompleteFinalGamePayouts(existing))) {
+  if (existing && (!['V75','GS75'].includes(existing.gameType) || hasCompleteFinalGamePayouts(existing))) {
     return { ready:true, reused:true, finalResult:existing };
   }
   // Existing normalized game legs are a cached calendar-verified sport proof.

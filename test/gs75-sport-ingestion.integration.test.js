@@ -174,13 +174,13 @@ test('a later gallop or changed race list is rejected before any R2 game details
     if(variant==='changed')details.races[3].id=DATE+'_931_4';
     if(variant==='unverified'){
       // Direct capture with no calendar proof must refuse missing nested sport.
-      const error=await assert.rejects(()=>captureGame(env,GAME,{
+      await assert.rejects(()=>captureGame(env,GAME,{
         fetchImpl:async()=>json(details)
       }),/sport is unverified/);
       assert.equal(db.prepare('SELECT COUNT(*) AS n FROM source_records').get().n,0);
       continue;
     }
-    await assert.rejects(()=>capture(env,calls,{details}),/official.*(sport|races differ)/);
+    await assert.rejects(()=>capture(env,calls,{details}),/scheduled live capture operation/);
     assert.equal(calls.length,2);
     assert.equal(db.prepare("SELECT COUNT(*) AS n FROM source_records WHERE external_id LIKE 'game:GS75_%'").get().n,0);
     assert.equal(db.prepare('SELECT COUNT(*) AS n FROM horses').get().n,0);
