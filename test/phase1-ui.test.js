@@ -470,15 +470,21 @@ test('upcoming horse cards group Streck and Seger in header, show Pengar, yearly
     const highlighted=context.card({
       raceEntryId:'synthetic-'+placing,horseId:'horse-'+placing,startNumber:placing,horseName:'Synthetic Horse',
       matchingRecord:{value:'1.10,2',distanceGroup:'2140',startMethod:'auto',
-        raceEntryId:'official-entry-'+placing,placing,trackName:'Jägersro'}
+        raceEntryId:'official-entry-'+placing,placing,trackName:'Jägersro',year:2026}
     },{id:'round-1',gameType:'V75',roundDate:'2026-12-12'},{startMethod:'auto'},false);
-    assert.ok(highlighted.includes('<span class="p1-record-place'+(cssClass?' '+cssClass:'')+'">'+placing+'</span> - Jägersro'),
-      'record place '+placing+' gets the same result color as form and track stays neutral');
+    assert.ok(highlighted.includes('<span class="p1-record-place'+(cssClass?' '+cssClass:'')+'">'+placing+'</span> - Jägersro 2026'),
+      'record place '+placing+' gets the same result color as form, with track and verified year neutral');
   }
   const missingPlace=context.card({raceEntryId:'unknown',horseId:'horse-u',startNumber:9,
     matchingRecord:{value:'1.10,2',raceEntryId:'known',placing:null,trackName:'Jägersro'}},
     {id:'round-1',gameType:'V75',roundDate:'2026-12-12'},{startMethod:'auto'},false);
   assert.doesNotMatch(missingPlace,/p1-record-context/,'missing placement must not imply a verified record outcome');
+  const missingYear=context.card({raceEntryId:'unknown-year',horseId:'horse-year',startNumber:10,
+    matchingRecord:{value:'1.10,2',raceEntryId:'known',placing:1,trackName:'Jägersro',year:null}},
+    {id:'round-1',gameType:'V75',roundDate:'2026-12-12'},{startMethod:'auto'},false);
+  assert.doesNotMatch(missingYear,/p1-record-context/,'no record year is guessed from the current round');
+  assert.match(missingYear,/<small>Rekord<\/small><strong>1\.10,2<\/strong>/,'the original time stays visible');
+
   assert.match(html, /Bygg .*?-system/);
   assert.match(html, /'save-round-draft'/);
   assert.match(html, /'clear-round-draft'/);
