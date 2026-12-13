@@ -58,7 +58,7 @@ function seedPartialRound(db) {
     db.prepare(`INSERT INTO races (id, track_id, race_date, race_number, distance_m, start_method) VALUES ('prace_${leg}', 'track_p', '2099-01-03', ${leg}, 2140, 'auto')`).run();
     db.prepare(`INSERT INTO game_legs (game_round_id, leg_number, race_id) VALUES ('round_p', ${leg}, 'prace_${leg}')`).run();
     db.prepare(`INSERT INTO race_entries (id, race_id, horse_id, start_number) VALUES ('pentry_${leg}', 'prace_${leg}', 'horse_p', 1)`).run();
-    if (leg <= 2) db.prepare(`INSERT INTO race_results (race_entry_id, placing, placing_text) VALUES ('pentry_${leg}', 1, '1')`).run();
+    if (leg <= 2) db.prepare(`INSERT INTO race_results (race_entry_id, placing, placing_text, result_status) VALUES ('pentry_${leg}', 1, '1', 'official')`).run();
   }
   db.prepare(`INSERT INTO systems (id, game_round_id, system_type, budget_sek, row_count, spike_count, created_at) VALUES ('system_partial','round_p','main',180,120,3,'2099-01-03T10:00:00Z')`).run();
   for (let leg = 1; leg <= 8; leg += 1) {
