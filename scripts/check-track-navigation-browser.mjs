@@ -91,6 +91,10 @@ async function run(){
    const panelStyle=getComputedStyle(brief),headerStyle=getComputedStyle(briefHeader);
    if(panelStyle.backgroundColor!=='rgb(255, 255, 255)'||headerStyle.color!=='rgb(10, 0, 71)')throw Error('brief_contrast');
    if(brief.scrollWidth>brief.clientWidth+2)throw Error('brief_horizontal_overflow');
+   const factGrid=document.querySelector('.track-brief-facts');
+   if(!factGrid||getComputedStyle(factGrid).display!=='grid')throw Error('fact_cards_not_grid');
+   const factChip=factGrid.querySelector('span');
+   if(!factChip||getComputedStyle(factChip).backgroundColor!=='rgb(255, 255, 255)')throw Error('fact_card_incorrect_surface');
    if(!brief.textContent.includes('Rikssnitt, 33 banor'))throw Error('missing_national_average');
    result.checks.push('brief_readability');
    const lane=document.querySelector('[data-track-tab="lanes"]');lane.click();
