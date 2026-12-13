@@ -14,7 +14,7 @@ function seedSettledRound(db, gameType = 'V85') {
     db.prepare(`INSERT INTO races (id, track_id, race_date, race_number) VALUES ('review_race_${leg}','track_review','2099-02-01',${leg})`).run();
     db.prepare(`INSERT INTO game_legs (game_round_id, leg_number, race_id) VALUES ('round_review',${leg},'review_race_${leg}')`).run();
     db.prepare(`INSERT INTO race_entries (id, race_id, horse_id, start_number) VALUES ('review_win_${leg}','review_race_${leg}','horse_win',1),('review_other_${leg}','review_race_${leg}','horse_other',2)`).run();
-    db.prepare(`INSERT INTO race_results (race_entry_id, placing, placing_text) VALUES ('review_win_${leg}',1,'1')`).run();
+    db.prepare(`INSERT INTO race_results (race_entry_id, placing, placing_text, result_status) VALUES ('review_win_${leg}',1,'1','official')`).run();
     const selected = leg === 2 || leg === legCount ? `review_other_${leg}` : `review_win_${leg}`;
     const spike = leg <= 3 ? 1 : 0;
     db.prepare(`INSERT INTO system_selections (system_id, leg_number, race_entry_id, is_spike, own_probability, market_percent) VALUES ('system_review',${leg},'${selected}',${spike},0.25,0.20)`).run();
@@ -83,7 +83,7 @@ test('post-race runner waits until all eight legs have factual winners', async (
 test('post-race runner does not guess a winner when a leg has multiple first-place results', async () => {
   const { env, db } = createTestEnv();
   seedSettledRound(db);
-  db.prepare(`INSERT INTO race_results (race_entry_id, placing, placing_text) VALUES ('review_other_8',1,'1')`).run();
+  db.prepare(`INSERT INTO race_results (race_entry_id, placing, placing_text, result_status) VALUES ('review_other_8',1,'1','official')`).run();
   const result = await runNextPostRaceReview(env);
   assert.equal(result.status, 'idle');
   assert.equal(db.prepare(`SELECT COUNT(*) AS count FROM post_race_reviews`).get().count, 0);
@@ -109,7 +109,7 @@ test('V75 deterministic review waits for all seven unique factual winners', asyn
   seedSettledRound(db, 'V75');
   db.prepare("DELETE FROM race_results WHERE race_entry_id='review_win_7'").run();
   assert.equal((await runNextPostRaceReview(env)).status, 'idle');
-  db.prepare("INSERT INTO race_results (race_entry_id,placing,placing_text) VALUES ('review_win_7',1,'1'),('review_other_7',1,'1')").run();
+  db.prepare("INSERT INTO race_results (race_entry_id,placing,placing_text,result_status) VALUES ('review_win_7',1,'1','official'),('review_other_7',1,'1','official')").run();
   assert.equal((await runNextPostRaceReview(env)).status, 'idle');
   assert.equal(db.prepare('SELECT COUNT(*) AS count FROM post_race_reviews').get().count, 0);
 });
