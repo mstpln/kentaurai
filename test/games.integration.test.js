@@ -100,6 +100,28 @@ test('saved game history never reports unverified winners, correct legs, spikes 
   }
 });
 
+test('ambiguous official winners never settle a leg, earn system credit or create fabricated trip evidence', async () => {
+  const { env, db } = createTestEnv();
+  seedRound(db);
+  db.prepare("INSERT INTO race_results (race_entry_id, placing, placing_text, result_status) VALUES ('other_1',1,'1','official')").run();
+  const history=await listGameHistory(env,{gameType:'V86'});
+  assert.equal(history.items[0].resultComplete,false);
+  assert.equal(history.items[0].settledLegs,7);
+  assert.equal(history.items[0].correctLegs,5);
+  assert.equal(history.items[0].correctSpikes,2);
+  const detail=await getGameHistoryDetail(env,'round_1');
+  assert.equal(detail.legs.length,8,'an ambiguous winner must not duplicate the leg');
+  assert.equal(detail.legs[0].winner,null);
+  assert.equal(detail.systems[0].settledLegs,7);
+  assert.equal(detail.systems[0].correctLegs,5);
+  assert.equal(detail.unknownWinnerTrips,7);
+  const overview=await getGameHistorySummary(env);
+  assert.deepEqual(overview.winnerTrips,[]);
+  assert.equal(overview.unknownWinnerTrips,7);
+  const stats=await getGameStatistics(env,{gameType:'V86'});
+  assert.equal(stats.spikes.total,0,'incomplete rounds cannot enter statistical spike performance');
+});
+
 test('game history preserves the all filter used by the app without accepting unknown products', async () => {
   const {env,db}=createTestEnv();
   seedRound(db);
