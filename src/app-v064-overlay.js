@@ -32,8 +32,13 @@ function v064Client(RACE_TYPE_OPTIONS) {
   function replaceNodeText(node, map) {
     const raw = node.textContent;
     const trim = raw.trim();
-    if (map.has(trim)) node.textContent = raw.replace(trim, map.get(trim));
-    else if (/^rank\s+\d+$/i.test(trim)) node.textContent = raw.replace(trim, trim.replace(/^rank/i, 'rankning'));
+    if (map.has(trim)) {
+      const next = raw.replace(trim, map.get(trim));
+      if (next !== raw) node.textContent = next;
+    } else if (/^rank\s+\d+$/i.test(trim)) {
+      const next = raw.replace(trim, trim.replace(/^rank/i, 'rankning'));
+      if (next !== raw) node.textContent = next;
+    }
   }
   function normalizeClassFlagField(label) {
     const raw = label.textContent.trim();
@@ -41,10 +46,10 @@ function v064Client(RACE_TYPE_OPTIONS) {
     const item = label.closest('.data-item');
     const value = item?.querySelector('.data-value');
     if (!item || !value) return;
-    label.textContent = 'Loppkategorier';
+    if (label.textContent !== 'Loppkategorier') label.textContent = 'Loppkategorier';
     let text = value.textContent;
     for (const [key, name] of RACE_TYPE_OPTIONS) text = text.replaceAll(key, name);
-    value.textContent = text;
+    if (value.textContent !== text) value.textContent = text;
   }
   function localizeTechnicalAnalysisHeadings() {
     document.querySelectorAll('.data-section').forEach((section) => {
@@ -79,7 +84,9 @@ function v064Client(RACE_TYPE_OPTIONS) {
     document.querySelectorAll('.detail-meta').forEach((element) => {
       let text = element.textContent;
       for (const [code, name] of Object.entries(countries)) text = text.replace(new RegExp(' · ' + code + '$'), ' · ' + name);
-      element.textContent = text;
+      // MutationObserver watches childList+subtree. Assigning unchanged
+      // textContent replaces a text node and recursively triggers itself.
+      if (text !== element.textContent) element.textContent = text;
     });
     localizeTechnicalAnalysisHeadings();
   }
