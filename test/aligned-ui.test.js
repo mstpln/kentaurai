@@ -54,7 +54,8 @@ test('mobile entity statistic tables fit all six columns without horizontal scro
 
 test('Bana Spårstatistik follows the canonical filter icon and dropdown interaction', () => {
   const html = renderAppPage();
-  assert.match(html, /\['overview','Banprofil'\],\['analysis','Bananalys'\],\['lanes','Spårstatistik'\],\['home','Hemmatränare'\]/);
+  assert.match(html, /\['overview','Banprofil'\],\['analysis','Bananalys'\],\['lanes','Spårstatistik'\]/);
+  assert.doesNotMatch(html, /\['home','Hemmatränare'\]/);
   assert.match(html, /startMethod:'all',raceScope:'all'/);
   assert.match(html, /TRACK_FILTER_ICON/);
   assert.match(html, /id="trackFilterToggle"/);
