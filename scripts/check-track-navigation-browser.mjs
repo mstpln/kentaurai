@@ -71,18 +71,32 @@ async function run(){
    track.click();
    const heading=await until('detail_title',()=>[...document.querySelectorAll('.detail-name')].find(x=>x.textContent.includes('Synthetic Track')));
    result.checks.push('track_heading');
-   const tabs=await until('detail_tabs',()=>document.querySelectorAll('[data-track-tab]').length>=4);
+   const tabs=await until('detail_tabs',()=>document.querySelectorAll('[data-track-tab]').length===3);
    result.checks.push('track_tabs');
    await until('coverage_values',()=>document.querySelector('#trackTabBody')?.textContent.includes('Datatäckning')&&document.querySelector('#trackTabBody')?.textContent.includes('22'));
    result.checks.push('coverage_hydration');
    await until('geometry_values',()=>document.querySelector('#trackTabBody')?.textContent.includes('20'));
    result.checks.push('profile_facts_hydration');
+   const profileHead=document.querySelector('.track-fact-block h3');
+   if(profileHead){const style=getComputedStyle(profileHead);if(style.backgroundColor!=='rgb(238, 242, 250)'||style.color!=='rgb(10, 0, 71)')throw Error('track_header_contrast');}
+   result.checks.push('light_track_headers');
+   if(document.querySelector('[data-track-tab="home"]'))throw Error('obsolete_home_tab');
+   const analysis=document.querySelector('[data-track-tab="analysis"]');analysis.click();
+   await until('static_profile',()=>document.querySelector('#trackTabBody')?.textContent.includes('Spelteknisk bananalys'));
+   if(window.__qaCalls.some(x=>x.endsWith('/analysis')))throw Error('live_analysis_request');
+   result.checks.push('fast_editorial_analysis');
+   const brief=document.querySelector('.track-brief');
+   const briefHeader=document.querySelector('.track-brief-header h2');
+   if(!brief||!briefHeader)throw Error('brief_missing');
+   const panelStyle=getComputedStyle(brief),headerStyle=getComputedStyle(briefHeader);
+   if(panelStyle.backgroundColor!=='rgb(255, 255, 255)'||headerStyle.color!=='rgb(10, 0, 71)')throw Error('brief_contrast');
+   if(brief.scrollWidth>brief.clientWidth+2)throw Error('brief_horizontal_overflow');
+   if(!brief.textContent.includes('Rikssnitt, 33 banor'))throw Error('missing_national_average');
+   result.checks.push('brief_readability');
    const lane=document.querySelector('[data-track-tab="lanes"]');lane.click();
    await until('lanes',()=>document.querySelector('#trackTabBody')?.textContent.includes('Spårstatistik')||document.querySelector('.track-lane-table'));
    result.checks.push('lane_navigation');
-   const home=document.querySelector('[data-track-tab="home"]');home.click();
-   await until('home',()=>document.querySelector('#trackTabBody')?.textContent.includes('Inga hemmatränare'));
-   result.checks.push('home_navigation');
+   if(window.__qaCalls.some(x=>x.endsWith('/home-trainers')))throw Error('unnecessary_home_trainer_query');
  }catch(e){result.failure=String(e.message).slice(0,100);}
  result.apiCalls=window.__qaCalls.filter(x=>x.startsWith('/app/api/tracks')).map(x=>x.replace(/synthetic-track-1/g,'sample'));
  result.errors=window.__qaErrors.slice(0,10);
@@ -98,16 +112,18 @@ const dir=mkdtempSync(join(tmpdir(),'kentaurai-track-navigation-'));
 try{
  const path=join(dir,'index.html');writeFileSync(path,html);
  const browser=process.env.CHROME_BIN||'google-chrome';
- const r=spawnSync(browser,['--headless','--disable-gpu','--no-sandbox','--disable-dev-shm-usage',
-   '--allow-file-access-from-files','--disable-background-networking','--no-first-run',
-   '--user-data-dir='+join(dir,'chrome'),'--window-size=1280,900',
-   '--virtual-time-budget=16000','--dump-dom',pathToFileURL(path).href],
-   {encoding:'utf8',timeout:45000,maxBuffer:10000000});
- if(r.error)throw r.error;
- assert.equal(r.status,0,'Chrome failed to render app');
- const match=r.stdout.match(/<pre id="qa-result">([^<]+)<\/pre>/);
- assert.ok(match,'browser test result missing');
- const data=JSON.parse(match[1].replace(/&quot;/g,'"').replace(/&amp;/g,'&'));
- console.log(JSON.stringify(data));
- assert.equal(data.passed,true,'actual browser navigation to track profile failed');
+ for(const width of [375,1280]){
+  const r=spawnSync(browser,['--headless','--disable-gpu','--no-sandbox','--disable-dev-shm-usage',
+    '--allow-file-access-from-files','--disable-background-networking','--no-first-run',
+    '--user-data-dir='+join(dir,'chrome-'+width),'--window-size='+width+',900',
+    '--virtual-time-budget=16000','--dump-dom',pathToFileURL(path).href],
+    {encoding:'utf8',timeout:45000,maxBuffer:10000000});
+  if(r.error)throw r.error;
+  assert.equal(r.status,0,'Chrome failed to render app at '+width+'px');
+  const match=r.stdout.match(/<pre id="qa-result">([^<]+)<\/pre>/);
+  assert.ok(match,'browser test result missing at '+width+'px');
+  const data=JSON.parse(match[1].replace(/&quot;/g,'"').replace(/&amp;/g,'&'));
+  console.log(JSON.stringify({width,...data}));
+  assert.equal(data.passed,true,'actual browser navigation to track profile failed at '+width+'px');
+ }
 }finally{rmSync(dir,{recursive:true,force:true});}

@@ -1,3 +1,5 @@
+import { correctOfficialTrackBase, correctOfficialTrackProfile } from '../track-official-corrections.js';
+
 const STANDARD_DISTANCE_GROUPS = [640, 1640, 2140, 2640, 3140, 3640, 4140];
 const OTHER_LONG_DISTANCE_KEY = 'other-long';
 const DISTANCE_TOLERANCE_M = 100;
@@ -250,10 +252,11 @@ export async function getTrackDetail(env, id, options = {}) {
     ORDER BY race_distance_m ASC, start_method ASC
   `).bind(trackId).all() : Promise.resolve({results:[]});
 
-  const [track, summary, distanceRows, profileFactRows, firstTurnRows] = await Promise.all([
+  const [storedTrack, summary, distanceRows, profileFactRows, firstTurnRows] = await Promise.all([
     trackPromise, summaryPromise, distancePromise, profileFactsPromise, firstTurnPromise
   ]);
-  if (!track) return null;
+  if (!storedTrack) return null;
+  const track=correctOfficialTrackBase(storedTrack);
 
   const includeHomeTrainerCount = options.includeHomeTrainerCount !== false;
   const homeTrainerCountRow = includeHomeTrainerCount
@@ -271,7 +274,7 @@ export async function getTrackDetail(env, id, options = {}) {
       postalCode: track.postal_code || null
     },
     websiteUrl: track.website_url || null,
-    profile: (() => {
+    profile: correctOfficialTrackProfile((() => {
       const facts = mapTrackProfileFacts(profileFactRows?.results || []);
       const turns = mapFirstTurnDistances(firstTurnRows?.results || []);
       return {
@@ -297,7 +300,7 @@ export async function getTrackDetail(env, id, options = {}) {
         startNotes: track.start_notes,
         trackNotes: track.track_notes
       };
-    })(),
+    })(),storedTrack),
     profileFactsReady: includeProfileFacts,
     coverageReady: includeCoverage,
     coverage: {

@@ -58,6 +58,51 @@ const alignedCss = `
 @media(max-width:620px){.horse-start-head,.horse-start-summary{grid-template-columns:48px minmax(60px,1fr) 42px 50px 46px 14px;gap:3px}.horse-start-head{padding:8px 6px;font-size:6.6px;letter-spacing:.02em}.horse-start-entry>summary{padding:11px 6px}.horse-start-date,.horse-start-result{font-size:8.4px}.horse-start-race{font-size:8.8px}.horse-start-race small{font-size:7.2px}.horse-start-equipment{font-size:7.8px}.horse-start-chevron{font-size:13px}.horse-start-wide-date{display:none}.horse-start-short-date{display:inline}}
 .track-list-meta{display:flex;gap:10px;align-items:center;color:var(--muted);font-size:11px;margin-top:3px;flex-wrap:wrap}.track-list-meta span+span:before{content:'·';margin-right:10px;color:#5f5a53}.track-detail-icon{width:68px;height:68px;border-radius:16px;border:1px solid var(--line);background:linear-gradient(135deg,#24221e,#121210);display:grid;place-items:center;color:var(--accent-soft)}.track-detail-icon svg{width:31px;height:31px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}.back svg{width:16px;height:16px;display:block}.track-description{font-size:13px;line-height:1.58;color:#c3bbb0}.track-analysis-filter-stack{grid-template-columns:repeat(2,minmax(0,1fr)) auto;align-items:end}.track-analysis-card{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);overflow:hidden}.track-analysis-card-head{padding:12px 14px;border-bottom:1px solid var(--line-soft);background:#10100f;font-size:12px;font-weight:600}.track-analysis-copy{position:relative;padding:14px 16px 14px 19px;color:#c8c0b5;font-size:12px;line-height:1.6}.track-analysis-copy:before{content:'';position:absolute;left:12px;top:13px;bottom:13px;width:2px;border-radius:2px;background:var(--accent)}.track-analysis-copy ul{margin:0;padding:0 0 0 22px}.track-analysis-copy li{margin:0 0 8px}.track-analysis-copy li:last-child{margin-bottom:0}.track-analysis-section{margin-top:18px}.track-analysis-section-title{font-size:12px;font-weight:600;margin:0 0 8px}.track-analysis-subtitle{font-size:10px;text-transform:uppercase;letter-spacing:.07em;color:var(--muted);font-weight:650;margin:13px 0 7px}.track-analysis-table-wrap{overflow-x:auto}.track-analysis-table{width:100%;border-collapse:collapse;table-layout:auto}.track-analysis-table th,.track-analysis-table td{padding:10px 9px;border-bottom:1px solid var(--line-soft);white-space:nowrap;text-align:right;font-variant-numeric:tabular-nums}.track-analysis-table th:first-child,.track-analysis-table td:first-child{text-align:left}.track-analysis-table th{font-size:8px;text-transform:uppercase;letter-spacing:.05em;color:var(--muted);font-weight:650;background:#10100f}.track-analysis-table td{font-size:11px}.track-analysis-table td:first-child small{display:block;margin-top:2px;color:var(--muted);font-size:8px;font-weight:450}.track-analysis-table tr:last-child td{border-bottom:0}.track-analysis-delta{font-size:10px;color:#b9b1a6}.track-analysis-source{margin-top:16px;padding-top:12px;border-top:1px solid var(--line-soft);font-size:10px;line-height:1.55;color:var(--muted)}.track-analysis-source b{font-size:9px;text-transform:uppercase;letter-spacing:.07em;color:#817a71;margin-right:7px}.track-analysis-source span+span:before{content:'·';margin:0 7px;color:#555149}.track-analysis-source .broadened{color:#c7aa7e}.track-analysis-empty-state{padding:18px;color:var(--muted);font-size:12px;line-height:1.55}.track-fact-groups{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}.track-fact-block{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);overflow:hidden}.track-fact-block h3{margin:0;padding:12px 14px;border-bottom:1px solid var(--line-soft);background:#10100f;font-size:12px;font-weight:600}.track-compact-list{padding:0 14px}.track-compact-row{display:flex;align-items:center;justify-content:space-between;gap:18px;padding:11px 0;border-bottom:1px solid var(--line-soft);font-size:12px}.track-compact-row:last-child{border-bottom:0}.track-compact-row>span{color:var(--muted)}.track-compact-row strong{font-weight:600;color:var(--text);text-align:right}.track-first-turn-value{display:inline-flex;align-items:center;justify-content:flex-end;gap:7px;flex-wrap:wrap}.track-status-mini{font-size:8px;line-height:1;text-transform:uppercase;letter-spacing:.055em;font-weight:650;border:1px solid #4b4132;border-radius:999px;padding:4px 6px;color:#c9ad82;background:#17130f}.track-status-mini.calculated{color:#aaa39a;border-color:#37342e;background:#121210}.track-first-turn-note{padding:10px 14px 12px;border-top:1px solid var(--line-soft);color:var(--muted);font-size:10px;line-height:1.5}.track-source-line{margin-top:-4px;color:var(--muted);font-size:10px;line-height:1.5}.track-source-line b{color:#b5ada2;font-weight:600}.track-source-line span{margin:0 6px;color:#5f5a53}.track-coverage-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:1px;background:var(--line-soft)}.track-coverage-cell{background:var(--panel);padding:13px 14px}.track-coverage-cell .v{font-size:18px;font-weight:650}.track-coverage-cell .k{font-size:9px;color:var(--muted);text-transform:uppercase;letter-spacing:.06em;margin-top:3px}.track-stats-toolbar{display:grid;gap:10px;margin:14px 0 15px}.track-stats-control-row{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:10px}.track-stats-period{display:flex;align-items:center;gap:8px;color:var(--muted);padding:5px 2px}.track-stats-period>span{font-size:9px;text-transform:uppercase;letter-spacing:.08em;font-weight:650}.track-stats-period-choice{position:relative;display:inline-flex}.track-stats-period select{appearance:none;-webkit-appearance:none;border:0;background:transparent;color:var(--accent-soft);font:inherit;font-size:13px;font-weight:650;padding:3px 18px 3px 0;cursor:pointer}.track-stats-chevron{position:absolute;right:0;top:50%;transform:translateY(-56%);pointer-events:none;color:var(--muted)}.track-stats-filter-toggle{border:0;background:transparent;color:var(--muted);display:flex;align-items:center;gap:6px;padding:7px 2px;cursor:pointer}.track-stats-filter-toggle.active,.track-stats-filter-toggle:hover{color:var(--accent-soft)}.track-stats-filter-toggle svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}.track-stats-filter-count{font-size:10px;color:var(--accent-soft);font-weight:700}.track-filter-stack{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:9px;padding-top:12px;border-top:1px solid var(--line-soft)}.track-filter-stack .filter-block{min-width:0}.track-filter-stack .filter-label{font-size:9px;text-transform:uppercase;letter-spacing:.07em;color:var(--muted);margin-bottom:5px}.track-select{width:100%;min-height:39px;border:1px solid var(--line);background:#10100f;color:var(--text);border-radius:9px;padding:8px 30px 8px 9px;font-family:inherit;font-size:11px;font-weight:550}.track-select.active{border-color:#6a5336;color:var(--accent-soft);background:#17130f}.track-filter-reset{min-height:39px;border:0;background:transparent;color:var(--muted);padding:0 4px;font-size:11px;cursor:pointer;text-align:left}.track-filter-reset:hover{color:var(--text)}.track-contact-link{color:var(--accent-soft);text-decoration:none}.track-contact-link:hover{text-decoration:underline}.track-lane-table{width:100%;border-collapse:collapse;table-layout:fixed}.track-lane-table th,.track-lane-table td{padding:10px 10px;border-bottom:1px solid var(--line-soft);white-space:nowrap;text-align:right;font-variant-numeric:tabular-nums}.track-lane-table th:first-child,.track-lane-table td:first-child{text-align:left}.track-lane-table th{font-size:9px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);font-weight:650;background:#10100f}.track-lane-table td{font-size:12px}.track-lane-table tr:last-child td{border-bottom:0}.track-data-note{font-size:11px;color:var(--muted);margin-top:10px;line-height:1.5}.track-home-row{width:100%;border:0;border-bottom:1px solid var(--line-soft);background:transparent;color:var(--text);display:flex;align-items:center;justify-content:space-between;gap:14px;padding:13px 15px;text-align:left;cursor:pointer}.track-home-row:last-child{border-bottom:0}.track-home-row:hover .track-home-name{color:var(--accent-soft)}.track-home-name{font-weight:550}.track-home-meta{font-size:11px;color:var(--muted);margin-top:2px}.track-home-open{font-size:12px;color:var(--muted)}
 @media(max-width:900px){.track-filter-stack{grid-template-columns:repeat(3,minmax(0,1fr))}.track-analysis-filter-stack{grid-template-columns:repeat(2,minmax(0,1fr)) auto}}@media(max-width:620px){.track-analysis-filter-stack{grid-template-columns:1fr 1fr}.track-analysis-filter-stack .track-filter-reset{grid-column:1/-1}.track-analysis-table th{font-size:6.8px}.track-analysis-table td{font-size:9px;padding:9px 5px}.track-analysis-delta{font-size:8px}.track-detail-icon{width:58px;height:58px}.track-detail-icon svg{width:27px;height:27px}.track-fact-groups{grid-template-columns:1fr}.track-coverage-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.track-filter-stack{grid-template-columns:1fr 1fr}.track-select{font-size:11px;min-height:42px}.track-lane-table th,.track-lane-table td{padding:9px 3px;white-space:nowrap}.track-lane-table th{font-size:7px;letter-spacing:.02em}.track-lane-table td{font-size:9px}.track-lane-table th:first-child,.track-lane-table td:first-child{padding-left:7px}.track-lane-table th:last-child,.track-lane-table td:last-child{padding-right:7px}}
+
+/* Travdata light-mode track pages: remove legacy dark panel headers. */
+.track-fact-block,.track-analysis-card{background:#FFFFFF!important;border:1px solid #DCE2F0!important;box-shadow:0 5px 16px rgba(10,0,71,.04)!important}
+.track-fact-block h3,.track-analysis-card-head{background:#EEF2FA!important;border-bottom:1px solid #DCE2F0!important;color:#0A0047!important;font-size:12px!important;font-weight:700!important}
+.track-fact-block .track-compact-row strong,.track-analysis-card .track-analysis-copy,.track-brief-title{color:#0A0047!important}
+.track-analysis-card .track-analysis-copy{padding:16px!important;line-height:1.6!important}
+.track-analysis-card .track-analysis-copy:before{display:none!important}
+.track-brief-subtitle{color:#545A75;font-size:11px;line-height:1.5;margin:5px 0 0}
+.track-brief-list{list-style:none;padding:0!important;margin:0!important;display:grid;gap:12px}
+.track-brief-list li{margin:0!important;color:#0A0047!important}
+.track-brief-list strong{display:block;color:#0A0047;margin-bottom:3px}
+.track-brief-source{font-size:11px;line-height:1.55;color:#545A75;margin-top:12px}
+.track-brief-source a{color:#01019C!important;text-decoration:underline;text-underline-offset:2px;overflow-wrap:anywhere}
+
+.track-brief{background:#FFFFFF!important;border:1px solid #DCE2F0!important;border-radius:14px!important;overflow:hidden!important}
+.track-brief-header{padding:18px 20px 14px;border-bottom:1px solid #DCE2F0;background:#FFFFFF}
+.track-brief-header h2{color:#0A0047!important;font-size:17px;font-weight:700;letter-spacing:-.01em;margin:0}
+.track-brief-header p{margin:5px 0 0;color:#545A75;font-size:12px;line-height:1.55}
+.track-brief-comparison{display:grid;grid-template-columns:1fr 1fr;gap:12px;padding:17px 20px 10px}
+.track-brief-comparison-item{background:#EEF2FA;border:1px solid #DCE2F0;border-radius:10px;padding:12px 14px}
+.track-brief-comparison-item small{display:block;color:#545A75;font-size:10px;font-weight:600;margin-bottom:4px}
+.track-brief-comparison-item strong{display:block;color:#0A0047;font-size:22px;font-weight:700;font-variant-numeric:tabular-nums}
+.track-brief-comparison-delta{grid-column:1/-1;color:#545A75;font-size:11px;padding:0 2px}
+.track-brief-facts{padding:10px 20px;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:0}
+.track-brief-facts span{display:block;background:#FFFFFF;border:1px solid #DCE2F0;border-radius:9px;padding:9px 11px}
+.track-brief-facts small{display:block;color:#545A75;font-size:10px;font-weight:550}
+.track-brief-facts strong{display:block;color:#0A0047;font-size:12px;font-weight:650;margin-top:3px}
+.track-brief-narrative{padding:4px 20px 10px}
+.track-brief-section{padding:14px 0;border-bottom:1px solid #E8EDF7}
+.track-brief-section:last-child{border-bottom:0}
+.track-brief-section h3{margin:0 0 7px;font-size:12px;color:#0A0047;font-weight:700}
+.track-brief-section p{margin:0;color:#343955;font-size:12px;line-height:1.7}
+.track-brief-source{margin:0!important;padding:14px 20px 18px!important;border-top:1px solid #DCE2F0!important;background:#F7F9FD;color:#545A75;font-size:10px;line-height:1.6}
+.track-brief-source>strong{display:block;color:#0A0047;font-size:10px;margin-bottom:6px}
+.track-brief-source p{margin:8px 0 0;color:#545A75}
+.track-brief-source a{color:#01019C!important;text-decoration:underline;text-underline-offset:2px;overflow-wrap:anywhere}
+@media(min-width:700px){.track-brief-facts{grid-template-columns:repeat(4,minmax(0,1fr))}}
+@media(max-width:420px){.track-brief-header{padding:15px}.track-brief-comparison{gap:8px;padding:13px 15px 8px}.track-brief-facts{padding:8px 15px}.track-brief-narrative{padding:4px 15px 10px}.track-brief-source{padding:12px 15px!important}}
+
+.track-brief-facts{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0}
+.track-brief-facts span{background:#EEF2FA;color:#0A0047;border:1px solid #DCE2F0;padding:7px 10px;border-radius:9px;font-size:11px;font-weight:650}
+.track-detail-icon{background:#EEF2FA!important;border:1px solid #DCE2F0!important;color:#0070F3!important}
+.track-lane-table th,.track-analysis-table th{background:#EEF2FA!important;color:#545A75!important}
+.track-select{background:#FFFFFF!important;color:#0A0047!important;border:1px solid #DCE2F0!important}
+.track-coverage-cell{background:#FFFFFF!important}
 </style>`;
 
 const alignedScript = `
@@ -200,11 +245,165 @@ function trackCoverage(detail){
       : '<div class="card stat-filter-loading" role="status">Läser historisk datatäckning separat…</div>';
     return '<section class="data-section"><div class="data-section-head"><h2>Datatäckning</h2></div>'+text+'</section>';
   }
-  const c=detail.coverage||{};const rows=[['Lopp',c.races],['Lopp med resultat',c.racesWithResults],['Starter',c.starts],['Starter med resultat',c.resultStarts],['Första lopp',c.firstRaceDate?dateSv(c.firstRaceDate):'—'],['Senaste lopp',c.lastRaceDate?dateSv(c.lastRaceDate):'—'],['Hemmatränare',c.homeTrainers==null?'Se fliken Hemmatränare':c.homeTrainers]];return '<section class="data-section"><div class="data-section-head"><h2>Datatäckning</h2></div><div class="track-coverage-grid">'+rows.map(([label,value])=>'<div class="track-coverage-cell"><div class="v">'+esc(value==null?'—':typeof value==='number'?num(value):value)+'</div><div class="k">'+esc(label)+'</div></div>').join('')+'</div></section>'}
+  const c=detail.coverage||{};const rows=[['Lopp',c.races],['Lopp med resultat',c.racesWithResults],['Starter',c.starts],['Starter med resultat',c.resultStarts],['Första lopp',c.firstRaceDate?dateSv(c.firstRaceDate):'—'],['Senaste lopp',c.lastRaceDate?dateSv(c.lastRaceDate):'—']];return '<section class="data-section"><div class="data-section-head"><h2>Datatäckning</h2></div><div class="track-coverage-grid">'+rows.map(([label,value])=>'<div class="track-coverage-cell"><div class="v">'+esc(value==null?'—':typeof value==='number'?num(value):value)+'</div><div class="k">'+esc(label)+'</div></div>').join('')+'</div></section>'}
 function safeTrackWebsite(value){if(!value)return null;try{const url=new URL(String(value));return url.protocol==='https:'?url.toString():null}catch{return null}}
 ${formatTrackAddress.toString()}
 function trackContact(detail){const address=formatTrackAddress(detail),website=safeTrackWebsite(detail.websiteUrl);if(!address&&!website)return '';const addressHtml=address?'<div class="data-item"><div class="data-label">Adress</div><div class="data-value">'+esc(address)+'</div></div>':'';const websiteHtml=website?'<div class="data-item"><div class="data-label">Hemsida</div><div class="data-value"><a class="track-contact-link" href="'+esc(website)+'" target="_blank" rel="noopener noreferrer">Öppna hemsida ↗</a></div></div>':'';return '<section class="data-section track-contact-section"><div class="data-section-head"><h2>Kontakt & plats</h2></div><div class="data-grid">'+addressHtml+websiteHtml+'</div></section>'}
 function trackOverview(detail){const p=detail.profile||{},measured=trackPhysicalProfile(detail),pending=detail.profileFactsReady===false;const explanation=!measured&&!pending?'<div class="track-analysis-empty-state">Banans grundmått saknas i det verifierade underlaget. Antalet lagrade lopp innebär inte att banans fysiska mått är kända.</div>':'';const factsState=pending?(detail.profileFactsError?'<div class="track-analysis-empty-state" role="alert">Detaljerade banmått kunde inte hämtas. Grundprofilen är fortfarande tillgänglig.</div><button type="button" class="segment-btn" id="retryTrackProfileFacts">Försök läsa banmått igen</button>':'<div class="card stat-filter-loading" role="status">Läser detaljerade banmått separat…</div>'):'';return '<div class="data-groups">'+(measured||explanation)+factsState+trackEvidence(detail)+trackCoverage(detail)+trackContact(detail)+(p.startNotes?'<section class="data-section"><div class="data-section-head"><h2>Startnoteringar</h2></div><div class="card-pad track-description">'+esc(p.startNotes)+'</div></section>':'')+'</div>'}
+
+
+// Curated public source references. Descriptions are contextual observations, NOT calculated rankings.
+// All Swedish track profiles still use the existing verified track measurements from /profile-facts.
+// Static public observations; never substitute these for official race-result aggregates.
+const TRACK_EDITORIAL={
+ 'åby':{
+  summary:'Två open stretch-spår ger hästar i rygg på ledaren en ovanligt tydlig väg fram invändigt. Det kan påverka spetskörningen: att släppa ledningen behöver inte vara en nackdel om ekipaget får en bra rygg.',
+  angle:'Titta på vilka som kan nå spets eller rygg ledaren. Vid hård spetskörning behöver du också väga in om hästar längre bak kan komma in i loppet.',
+  source:'Svensk Travsport – Åby',url:'https://www.travsport.se/vara-travbanor/sodra-sverige/aby',
+  study:'ATG:s analys från mars 2025 visar att innerspåret i autostart över kort distans hade 9,7 % av de harmoniserade segrarna på Åby – exakt samma andel som rikets jämförelseurval. Open stretch betyder alltså inte att spår 1 alltid överpresterar.',
+  studyUrl:'https://www.atg.se/nyheter/250320-v75-statistik-spar-1-en-falla-for-spelarna'
+ },
+ 'axevalla':{
+  summary:'Axevallas 227 meter långa upplopp ger avslutare gott om tid att utmana. Hästar som kan gå en lång speed eller avsluta starkt får större möjlighet att göra sig gällande än om mållinjen kommer snabbt efter sista sväng.',
+  angle:'Värdera om favoriten verkligen kan dämpa tempot i spets, eller om en stark häst kan komma fram utvändigt med krafter kvar.',
+  source:'Svensk Travsport – Axevalla',url:'https://www.travsport.se/vara-travbanor/mellersta-sverige/axevalla'
+ },
+ 'jägersro':{
+  summary:'Jägersro kombinerar ett 190 meter långt upplopp med vinklad startbilsvinge. Det kan hjälpa startsnabba ekipage i ytterspåren att komma iväg bättre än bakom en rak vinge.',
+  angle:'I autolopp är spetsstriden ofta viktig att reda ut. Skilj på en häst som kan öppna snabbt och en som verkligen kan hålla tempot hela vägen.',
+  source:'Svensk Travsport – Jägersro',url:'https://www.travsport.se/vara-travbanor/sodra-sverige/jagersro'
+ },
+ 'solvalla':{
+  summary:'Solvalla har ett upplopp kring 200 meter och saknar open stretch. Hästar på innerspår bakom ledaren behöver komma loss för att utnyttja sin avslutning.',
+  angle:'Bedöm spetschansen ihop med möjligheten att få fritt spår i rätt tid. I jämna lopp kan en instängd häst vara lika intressant som en stark spurtare.',
+  source:'Svensk Travsport – Solvalla',url:'https://www.travsport.se/vara-travbanor/mellersta-sverige/solvalla'
+ },
+ 'mantorp':{
+  summary:'Mantorps korta upplopp, 177 meter, gör positionen inför sista sväng extra intressant. Banan har dessutom fått andra startförutsättningar sedan en modernare startbil började användas.',
+  angle:'Var försiktig med gamla spårtabeller i autostart. Spår långt ut på vingen kan vara mer konkurrenskraftiga än tidigare resultat antyder.',
+  source:'Svensk Travsport – Mantorp',url:'https://www.travsport.se/vara-travbanor/mellersta-sverige/mantorp',
+  study:'ATG:s genomgång i mars 2024 jämförde 2 140 meter autostart före och efter startbilsbytet 2020. Spår 8 stod för 10 % av segrarna i det nyare urvalet, jämfört med 7 % tidigare. Det nyare underlaget var 322 lopp och ska därför tolkas försiktigt.',
+  studyUrl:'https://www.atg.se/nyheter/240307-v75-statistik-gynnsamma-ytterspar-pa-mantorp'
+ },
+ 'åmål':{
+  summary:'Åmål har Sveriges kortaste upplopp, 105 meter, och ett open stretch-spår. Hästar som går in i sista sväng långt bak har kort tid på sig att hinna fram.',
+  angle:'Sök ekipage som kan få ett bra läge tidigt, men glöm inte rygg ledaren – open stretch kan öppna ett invändigt alternativ.',
+  source:'Svensk Travsport – Åmål',url:'https://www.travsport.se/vara-travbanor/mellersta-sverige/amal'
+ },
+ 'skellefteå':{
+  summary:'Skellefteås 175 meter långa upplopp är relativt kort, men banan har ett open stretch-spår. Det ger rygg ledaren ett alternativ invändigt även när ledaren försvarar spets.',
+  angle:'Position in i sista sväng blir viktig. Leta efter hästar som kan få ledningen eller en gynnsam rygg utan att behöva runda hela fältet.',
+  source:'Svensk Travsport – Skellefteå',url:'https://www.travsport.se/vara-travbanor/norra-sverige/skelleftea'
+ },
+ 'tingsryd':{
+  summary:'Tingsryd är en milebana på 1 609 meter, med hela 285 meters upplopp enligt Svensk Travsport. Den ovanliga ovalen gör loppen svåra att jämföra rakt av med vanliga tusenmetersbanor.',
+  angle:'Ett långt upplopp kan ge starka avslutare tid att hinna fram. Vid autostart måste du också väga in den vinklade startbilsvingen och den breda banan.',
+  source:'Svensk Travsport – Tingsryd',url:'https://www.travsport.se/vara-travbanor/sodra-sverige/tingsryd'
+ },
+ 'östersund':{
+  summary:'Östersunds upplopp är 218 meter, vilket ger hästar med sparad speed tid att avsluta efter sista sväng. Utan open stretch behöver ekipagen bakom ledaren samtidigt få fritt spår.',
+  angle:'Fråga inte bara vem som spetsar, utan även vem som kan få rätt ryggar och sätta in sin attack i tid.',
+  source:'Svensk Travsport – Östersund',url:'https://www.travsport.se/vara-travbanor/norra-sverige/ostersund'
+ },
+ 'romme':{
+  summary:'Romme har 205 meters upplopp och rak startbilsvinge. Det ger gott om tid för en stark avslutare, men ett bra läge in i sista sväng är fortfarande viktigt.',
+  angle:'Värdera startsnabbhet efter spår och hur loppet kan utvecklas om favoriten blir kvar utvändigt eller får ryggar.',
+  source:'Svensk Travsport – Romme',url:'https://www.travsport.se/vara-travbanor/mellersta-sverige/romme'
+ },
+ 'halmstad':{
+  summary:'Halmstad har 203 meters upplopp och förhållandevis gott utrymme vid startplatserna. I snabba autolopp kan positionen genom första sväng bli avgörande för hur mycket kraft som finns kvar till upploppet.',
+  angle:'Bedöm vilka som kan öppna snabbt utan att få en alltför tuff inledning. Banbredden i sig bevisar inte någon generell spårfördel.',
+  source:'Svensk Travsport – Halmstad',url:'https://www.travsport.se/vara-travbanor/sodra-sverige/halmstad'
+ },
+ 'arvika':{summary:"Arvika är en 800-metersbana med 114 meter upplopp. Den korta rakan gör att positionerna redan inför sista sväng får särskild betydelse.",angle:"Lägg vikt vid startsnabbhet och vilka ekipage som kan komma fram tidigt. En avslutare som sitter långt ned i kön behöver mycket klaff.",source:'Banmått – svenska travbanor',url:'https://travstat.se/travbanor/'},
+ 'bergsåker':{summary:"Bergsåker har 200 meters upplopp. Utan open stretch behöver en häst i rygg ledaren hitta lucka eller komma ut för att kunna utmana.",angle:"Se upp med att överskatta en smygresa: den är bara värdefull om hästen får fritt. Bedöm också vilka som orkar gå i spåren.",source:'Banmått – svenska travbanor',url:'https://travstat.se/travbanor/'},
+ 'boden':{summary:"Boden har en förhållandevis bred startyta och 200 meters upplopp. Det ger utrymme för positionering, men bredden säger inte automatiskt att ytterspår vinner oftare.",angle:"Analysera spetskampen separat för auto och volt. Väg startspår mot hästarnas verkliga startsnabbhet.",source:'Banmått – svenska travbanor',url:'https://travstat.se/travbanor/'},
+ 'bollnäs':{summary:"Bollnäs har 207 meters upplopp. Det ger en stark avslutare tid att utmana, även om en ledare som får bestämma tempot fortfarande kan vara svår att hinna ikapp.",angle:"Titta på vilka som kan avancera utan att bli hängande i tredjespår. En bra rygg inför sista sväng är ofta viktigare än bara en snabb sluttid.",source:'Banmått – svenska travbanor',url:'https://travstat.se/travbanor/'},
+ 'dannero':{summary:"Dannero har 200 meters upplopp och något smalare bana än flera större svenska travbanor. I ett tätt fält kan därför vägen ut ur en invändig position spela stor roll.",angle:"Väg möjligheten till fri väg mot risken att bli fast. Gör ingen generell slutsats om voltspår enbart utifrån banbredden.",source:'Banmått – svenska travbanor',url:'https://travstat.se/travbanor/'},
+ 'eskilstuna':{summary:"Sundbyholm i Eskilstuna har 182 meters upplopp, något kortare än rikssnittet. Hästar som kan gå in i sista sväng i främre träffen slipper ta in lika mycket på kort tid.",angle:"Leta efter tänkbara spets- och dödenshästar och bedöm om favoriten verkligen kan få sin önskade löpning.",source:'Banmått – svenska travbanor',url:'https://travstat.se/travbanor/'},
+ 'färjestad':{summary:"Färjestad har 177 meters upplopp. Det ökar betydelsen av att vara i ett slagkraftigt läge när fältet svänger in på upploppet.",angle:"Om en favorit måste runda många är det extra viktigt hur tidigt attacken kan sättas in. Övervärdera inte en bra avslutning från sen lucka.",source:'Banmått – svenska travbanor',url:'https://travstat.se/travbanor/'},
+ 'gävle':{summary:"Gävle har 178 meters upplopp och förhållandevis stor banbredd vid medeldistans. Det ger inte i sig högre segerchans från något särskilt spår.",angle:"Fokusera på vem som kan komma till spets och om det finns hästar som kan utmana utvändigt innan upploppet.",source:'Banmått – svenska travbanor',url:'https://travstat.se/travbanor/'},
+ 'hagmyren':{summary:"Hagmyrens upplopp mäter 170 meter. Slutsträckan är kort, vilket gör tempot och placeringen före sista kurvan särskilt intressanta.",angle:"Var försiktig med att förlita dig på en spurt från kön. En häst med förmåga att avancera varvet kvar kan vara mer intressant än en ren kortspeedare.",source:'Banmått – svenska travbanor',url:'https://travstat.se/travbanor/'},
+ 'hoting':{summary:"Hoting är en 800-metersbana med relativt smal banbredd och 160 meters upplopp. Den kortare ovalen skiljer sig från de vanliga tusenmetersbanorna.",angle:"Var uppmärksam på startmomentet, position och hur långt ekipaget kan behöva gå i ytterspåren.",source:'Banmått – svenska travbanor',url:'https://travstat.se/travbanor/'},
+ 'kalmar':{summary:"Kalmar har en ovanligt bred bana och 207 meters upplopp. Bredden kan ge mer utrymme i startskedet, men det går inte att härleda en exakt spårfördel ur banmåttet.",angle:"Analysera om ekipagen kan få en bra position utan att förbruka för mycket kraft genom första sväng.",source:'Banmått – svenska travbanor',url:'https://travstat.se/travbanor/'},
+ 'karlshamn':{summary:"Karlshamn är en 800-metersbana med 157 meters upplopp. På den korta ovalen blir det särskilt viktigt att inte hamna för långt bak när avgörandet närmar sig.",angle:"Väg startsnabbhet och förmåga att ta position mot risken för en tuff resa i spåren.",source:'Banmått – svenska travbanor',url:'https://travstat.se/travbanor/'},
+ 'lindesberg':{summary:"Lindesberg har ett 192 meter långt upplopp, nära rikssnittet. Här är det mindre motiverat att dra stora slutsatser av upploppslängden ensam.",angle:"Fokusera i stället på det förväntade tempot, vilka som kan köra i ledningen och om favoriten riskerar att bli fast.",source:'Banmått – svenska travbanor',url:'https://travstat.se/travbanor/'},
+ 'lycksele':{summary:"Lycksele har 200 meters upplopp men en smalare startbana än flera större arenor. Det kan påverka hur trångt det blir när fältet formerar sig.",angle:"Bedöm möjliga positioner tidigt, särskilt i voltstart. Utgå från faktiska loppresultat innan du antar en fördel för en viss volt.",source:'Banmått – svenska travbanor',url:'https://travstat.se/travbanor/'},
+ 'oviken':{summary:"Oviken är en liten 800-metersbana med bara 140 meter upplopp. Den korta slutsträckan ger hästar längst bak begränsat med tid att hinna fram.",angle:"Se vilka ekipage som kan vara med nära täten tidigt, och var uppmärksam på hästar som behöver en lång resa i ytterspåren.",source:'Banmått – svenska travbanor',url:'https://travstat.se/travbanor/'},
+ 'rättvik':{summary:"Rättvik har 187 meters upplopp och ingen vinklad startbilsvinge. Spetskampen avgörs därför utan den särskilda kompensation för ytterspår som en vinklad vinge kan ge.",angle:"När du bedömer spetsstriden i autostart bör du väga in både startspår och vilken häst som faktiskt är snabbast från början.",source:'Banmått – svenska travbanor',url:'https://travstat.se/travbanor/'},
+ 'solänget':{summary:"Solänget har 193 meters upplopp och ingen open stretch. Läget i sista sväng och möjligheten att få fri väg spelar större roll än ett par meters skillnad mot rikssnittet.",angle:"Särskilj hästar som kan göra jobbet utvändigt från dem som behöver en perfekt smygresa.",source:'Banmått – svenska travbanor',url:'https://travstat.se/travbanor/'},
+ 'umåker':{summary:"Umåker har 190 meters upplopp, nära rikssnittet. Startspår och loppets tempo ger sannolikt mer information än att upploppet skulle vara speciellt långt eller kort.",angle:"Utred vem som kan sitta i spets efter första sväng och vilka utvändiga ekipage som kan sätta press.",source:'Banmått – svenska travbanor',url:'https://travstat.se/travbanor/'},
+ 'vaggeryd':{summary:"Vaggeryd har en banlängd på 1 004 meter och 200 meters upplopp. Den lite avvikande ovalen gör att standarddistansernas startpunkter inte är identiska med tusenmetersbanornas.",angle:"Vid startspelsbedömning är exakt distans och startmetod viktigare än att bara jämföra samma startnummer mellan banor.",source:'Banmått – svenska travbanor',url:'https://travstat.se/travbanor/'},
+ 'visby':{summary:"Visby har 156 meters upplopp och en smal bana. Med kort slutraka blir det extra svårt att hinna fram från en position långt bak i fältet.",angle:"Prioritera att förstå den första positioneringen och vilka hästar som tål att gå framåt i god tid.",source:'Banmått – svenska travbanor',url:'https://travstat.se/travbanor/'},
+ 'årjäng':{summary:"Årjäng har 205 meters upplopp och smalare startyta än flera stora banor. Ett långt upplopp kan hjälpa avslutare, men vägen fram kan vara avgörande.",angle:"Studera om fältet kan bli uppdraget tidigt och vilka ekipage som riskerar att bli fast på innerspåret.",source:'Banmått – svenska travbanor',url:'https://travstat.se/travbanor/'},
+ 'örebro':{summary:"Örebro har 178 meters upplopp. I många lopp blir en gynnsam position när fältet lämnar sista sväng särskilt betydelsefull.",angle:"Väg in hur tidigt en häst kan komma ut i anfall. Lita inte enbart på snabb sista 500 om den behöver passera många.",source:'Banmått – svenska travbanor',url:'https://travstat.se/travbanor/'}
+};
+// Transparent arithmetic mean from the 33 Swedish tracks listed at travstat.se/travbanor.
+// Tingsryd is 285 m according to its first-party Svenska Travsport page, not the
+// conflicting 218 m figure in the secondary table. Equal weight per track, not per race.
+const SWEDISH_TRACK_STRETCH_METERS=Object.freeze([
+ 114,227,200,200,207,200,182,177,178,170,203,160,190,207,157,192,200,
+ 177,140,205,187,175,200,193,285,190,200,156,180,105,205,178,218
+]);
+const SWEDISH_STRETCH_MEAN=Math.round(SWEDISH_TRACK_STRETCH_METERS.reduce((a,b)=>a+b,0)/SWEDISH_TRACK_STRETCH_METERS.length);
+function trackBriefEscape(text){return esc(text==null?'':String(text))}
+function trackFixedAnalysis(detail){
+  const sourceName=String(detail.name||'').trim().toLocaleLowerCase('sv-SE');
+  const shortName=sourceName.replace(/(?:travet|travbana|travbanan| hästsportarena)$/,'').trim();
+  const trackNameAliases={
+    'sundbyholm':'eskilstuna','eskilstuna sundbyholm':'eskilstuna',
+    'bergsåkers':'bergsåker','gävletravet':'gävle',
+    'åbytravet':'åby','kalmartravet':'kalmar','jägersro travbana':'jägersro',
+    'mantorp hästsportarena':'mantorp'
+  };
+  const key=trackNameAliases[shortName]||shortName;
+  // A Swedish national benchmark must never be shown as a Norwegian national average.
+  const isSwedish=String(detail.countryCode||'').toUpperCase()==='SE'||(!detail.countryCode&&Boolean(TRACK_EDITORIAL[key]));
+  const note=isSwedish?(TRACK_EDITORIAL[key]||null):null,p=detail.profile||{};
+  const home=p.homeStretchM==null?null:Number(p.homeStretchM);
+  const stretch=Number.isFinite(home)&&home>0?home:null;
+  const w=p.width2140M??p.width1640M;
+  const width=w!=null&&Number.isFinite(Number(w))&&Number(w)>0?Number(w):null;
+  const open=p.openStretchLanes==null?null:Number(p.openStretchLanes);
+  const facts=[];
+  if(width!=null)facts.push(['Banbredd ('+(p.width2140M!=null?'2140':'1640')+' m)',width.toLocaleString('sv-SE')+' m']);
+  if(open!=null)facts.push(['Open stretch',open>0?open+' spår':'Nej']);
+  if(p.angledMobileWing!=null)facts.push(['Vinklad vinge',p.angledMobileWing?'Ja':'Nej']);
+  const sections=[];
+  if(note){
+    sections.push(['Banans karaktär',note.summary]);
+    sections.push(['Att tänka på i analysen',note.angle]);
+  }else if(stretch!=null){
+    const shape=!isSwedish?'Upploppet mäter '+stretch+' meter. Hur det påverkar loppet beror även på tempo, startmetod och positioner.'
+      : stretch<SWEDISH_STRETCH_MEAN-10
+      ? 'Det relativt korta upploppet gör ett bra läge ur sista sväng extra viktigt.'
+      : stretch>SWEDISH_STRETCH_MEAN+15
+      ? 'Det relativt långa upploppet ger hästar längre tid att avsluta, förutsatt att de får fritt spår.'
+      : 'Upploppet ligger nära rikssnittet, så tempo och position väger ofta tyngre än just banlängden.';
+    sections.push(['Loppbild',shape+(isSwedish?' Bedöm hur loppet kan köras, inte bara hästens tidigare placeringar.':'')]);
+    if(open!=null&&open>0)sections.push(['Invändiga möjligheter','Banan har open stretch. Det gör rygg ledaren extra intressant när du bedömer tänkbar spetskörning.']);
+    if(p.angledMobileWing)sections.push(['Autostart','Vinklad startbilsvinge kan påverka vilka ekipage som kommer iväg snabbast från ytterspåren.']);
+  }else if(detail.profileFactsReady===false){
+    sections.push(['Banfakta','Banans mått hämtas separat. När de är tillgängliga visar vi också en jämförelse mot svenska banor.']);
+  }else{
+    sections.push(['Underlag','Tillräckligt verifierade banmått saknas för att dra en specifik spelteknisk slutsats här.']);
+  }
+  if(note?.study)sections.push(['Publicerad spelstatistik',note.study]);
+  const comparison=stretch==null||!isSwedish?''
+    :'<div class="track-brief-comparison"><div class="track-brief-comparison-item"><small>Banans upplopp</small><strong>'+stretch+' m</strong></div><div class="track-brief-comparison-item"><small>Rikssnitt, 33 banor</small><strong>'+SWEDISH_STRETCH_MEAN+' m</strong></div><div class="track-brief-comparison-delta">'+(stretch===SWEDISH_STRETCH_MEAN?'I nivå med rikssnittet':Math.abs(stretch-SWEDISH_STRETCH_MEAN)+' m '+(stretch>SWEDISH_STRETCH_MEAN?'längre':'kortare'))+'</div></div>';
+  const pills=facts.length?'<div class="track-brief-facts">'+facts.map(([label,value])=>'<span><small>'+trackBriefEscape(label)+'</small><strong>'+trackBriefEscape(value)+'</strong></span>').join('')+'</div>':'';
+  const narrative=sections.map(([title,text])=>'<section class="track-brief-section"><h3>'+trackBriefEscape(title)+'</h3><p>'+trackBriefEscape(text)+'</p></section>').join('');
+  const source=note?'<a target="_blank" rel="noopener noreferrer" href="'+note.url+'">'+trackBriefEscape(note.source)+'</a>':'';
+  const sourceMean=isSwedish?'<a target="_blank" rel="noopener noreferrer" href="https://travstat.se/travbanor/">Banornas mått</a>':'';
+  const studySource=note?.studyUrl?'<a target="_blank" rel="noopener noreferrer" href="'+note.studyUrl+'">ATG:s historiska analys</a>':'';
+  const sources=[source,studySource,sourceMean].filter(Boolean).join(' · ');
+  return '<article class="track-analysis-card track-brief">'
+    +'<div class="track-brief-header"><h2>Spelteknisk bananalys</h2><p>Banans förutsättningar och vad de kan betyda för loppbilden.</p></div>'
+    +comparison+pills
+    +'<div class="track-brief-narrative">'+narrative+'</div>'
+    +'<footer class="track-brief-source"><strong>Källor</strong><div>'+sources+'</div></footer>'
+    +'</article>';
+}
 
 function trackAnalysisFiltersFor(detail){const key=trackFilterKey(detail.id);if(!state.trackAnalysisFilters[key])state.trackAnalysisFilters[key]={startMethod:'all',distanceGroup:'all'};return state.trackAnalysisFilters[key]}
 function trackAnalysisDistanceOptions(detail){const standard=['1640','2140','2640','3140'];return [['all','Alla'],...standard.map(x=>[x,x+' m'])]}
@@ -329,6 +528,7 @@ async function loadTrackProfileFacts(detail){
   finally{
     detail.profileFactsLoading=false;
     if(state.trackDetail===id&&state.trackTab==='overview')renderTrackOverview(detail);
+    if(state.trackDetail===id&&state.trackTab==='analysis')replaceTrackTabBody(trackFixedAnalysis(detail));
   }
 }
 async function loadTrackCoverage(detail){
@@ -351,6 +551,7 @@ async function loadTrackCoverage(detail){
   }
 }
 async function renderTrackDetail(id,cached=null){
+  if(state.trackTab==='home')state.trackTab='overview';
   state.detail=null;state.gameDetail=null;state.gameSystemId=null;state.trackDetail=id;state.page='tracks';setNav('tracks');
   let detail=cached;
   if(!detail){
@@ -365,7 +566,7 @@ async function renderTrackDetail(id,cached=null){
       return;
     }
   }
-  if(state.trackDetail!==id)return;const meta=[detail.city,trackCountry(detail.countryCode)].filter(Boolean).join(' · ');app.innerHTML='<button class="back" id="backTracks">'+TRACK_BACK_ICON+'<span>Banor</span></button><div class="detail-head"><div class="track-detail-icon">'+TRACK_ICON+'</div><div><div class="eyebrow">Bana</div><div class="detail-name">'+esc(detail.name)+'</div><div class="detail-meta">'+esc(meta)+'</div></div></div><div class="tabs">'+[['overview','Banprofil'],['analysis','Bananalys'],['lanes','Spårstatistik'],['home','Hemmatränare']].map(([key,label])=>'<button class="tab '+(state.trackTab===key?'active':'')+'" data-track-tab="'+key+'">'+label+'</button>').join('')+'</div><div id="trackTabBody"></div>';document.getElementById('backTracks').onclick=()=>{state.trackDetail=null;renderTracks()};bindTrackTabs(detail);patchTrackHistory(id,state.trackTab);if(state.trackTab==='overview')renderTrackOverview(detail);else if(state.trackTab==='analysis')await trackAnalysisView(detail);else if(state.trackTab==='lanes')await trackLaneView(detail);else await trackHomeView(detail);if(detail.profileFactsReady===false)void loadTrackProfileFacts(detail);if(detail.coverageReady===false)void loadTrackCoverage(detail)}
+  if(state.trackDetail!==id)return;const meta=[detail.city,trackCountry(detail.countryCode)].filter(Boolean).join(' · ');app.innerHTML='<button class="back" id="backTracks">'+TRACK_BACK_ICON+'<span>Banor</span></button><div class="detail-head"><div class="track-detail-icon">'+TRACK_ICON+'</div><div><div class="eyebrow">Bana</div><div class="detail-name">'+esc(detail.name)+'</div><div class="detail-meta">'+esc(meta)+'</div></div></div><div class="tabs">'+[['overview','Banprofil'],['analysis','Bananalys'],['lanes','Spårstatistik']].map(([key,label])=>'<button class="tab '+(state.trackTab===key?'active':'')+'" data-track-tab="'+key+'">'+label+'</button>').join('')+'</div><div id="trackTabBody"></div>';document.getElementById('backTracks').onclick=()=>{state.trackDetail=null;renderTracks()};bindTrackTabs(detail);patchTrackHistory(id,state.trackTab);if(state.trackTab==='overview')renderTrackOverview(detail);else if(state.trackTab==='analysis')replaceTrackTabBody(trackFixedAnalysis(detail));else if(state.trackTab==='lanes')await trackLaneView(detail);if(detail.profileFactsReady===false)void loadTrackProfileFacts(detail);if(state.trackTab==='overview'&&detail.coverageReady===false)void loadTrackCoverage(detail)}
 const priorAlignedRenderStart=renderStart;renderStart=async function(){const view=history.state?.view;if(view?.page==='tracks'){state.trackTab=view.trackTab||'overview';if(view.trackDetail)return renderTrackDetail(view.trackDetail);return renderTracks()}return priorAlignedRenderStart()};
 document.querySelectorAll('.nav-item:not([data-page="tracks"])').forEach(button=>{button.addEventListener('click',()=>{state.trackDetail=null})});
 })();
