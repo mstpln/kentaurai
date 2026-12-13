@@ -20,7 +20,7 @@ function seedRound(db) {
     db.prepare(`INSERT INTO game_legs (game_round_id, leg_number, race_id) VALUES ('round_1', ${leg}, '${raceId}')`).run();
     db.prepare(`INSERT INTO race_entries (id, race_id, horse_id, start_number) VALUES ('${winnerEntryId}', '${raceId}', 'horse_1', 1)`).run();
     db.prepare(`INSERT INTO race_entries (id, race_id, horse_id, start_number) VALUES ('${otherEntryId}', '${raceId}', 'horse_2', 2)`).run();
-    db.prepare(`INSERT INTO race_results (race_entry_id, placing, placing_text, km_time, official_odds) VALUES ('${winnerEntryId}', 1, '1', '1.12,0', 3.5)`).run();
+    db.prepare(`INSERT INTO race_results (race_entry_id, placing, placing_text, km_time, official_odds, result_status) VALUES ('${winnerEntryId}', 1, '1', '1.12,0', 3.5, 'official')`).run();
     db.prepare(`INSERT INTO ai_race_analyses (id,race_id,model_version_id,data_snapshot_at,market_blind,created_at) VALUES (?,?,?,?,1,?)`)
       .run(`analysis_${leg}`,raceId,'model_1','2099-01-02T08:00:00Z','2099-01-02T08:00:00Z');
     db.prepare(`INSERT INTO ai_horse_predictions (id,ai_race_analysis_id,race_entry_id,win_probability,raw_rank,abcd_group) VALUES (?,?,?,?,?,?)`)
