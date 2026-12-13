@@ -328,7 +328,7 @@ export async function selectPendingOfficialGameSource(env) {
       -- day's changing ATG pool snapshot supersedes it. Otherwise a 7-leg
       -- round can remain permanently partial and invisible in Spel.
       CASE WHEN COALESCE(ns.next_cursor,0) > 0 THEN 0 ELSE 1 END,
-      CASE WHEN substr(sr.external_id, 10, 10) >= date('now') THEN 0 ELSE 1 END,
+      CASE WHEN ${SOURCE_GAME_DATE_SQL} >= date('now') THEN 0 ELSE 1 END,
       -- First create new rounds, then finish incomplete rounds, then refresh
       -- already complete rounds. Existing partial sources with a cursor take
       -- precedence over all three categories (including newer captures).
@@ -344,8 +344,8 @@ export async function selectPendingOfficialGameSource(env) {
         ) THEN 2
         ELSE 1
       END,
-      CASE WHEN substr(sr.external_id, 10, 10) >= date('now') THEN ${SOURCE_GAME_DATE_SQL} END ASC,
-      CASE WHEN substr(sr.external_id, 10, 10) < date('now') THEN ${SOURCE_GAME_DATE_SQL} END DESC,
+      CASE WHEN ${SOURCE_GAME_DATE_SQL} >= date('now') THEN ${SOURCE_GAME_DATE_SQL} END ASC,
+      CASE WHEN ${SOURCE_GAME_DATE_SQL} < date('now') THEN ${SOURCE_GAME_DATE_SQL} END DESC,
       CASE WHEN COALESCE(ns.next_cursor,0)>0 THEN sr.fetched_at END ASC,
       sr.fetched_at DESC,
       sr.id DESC

@@ -35,10 +35,14 @@ export function classifyCalendarGameSport(calendar, game) {
     for (const entry of track.races) {
       const id = typeof entry === 'string' ? entry : entry?.id;
       if (typeof id !== 'string' || !id) continue;
-      const sport = declaredRaceSport({
-        sport: entry && typeof entry === 'object' ? entry.sport : null,
-        track: { sport: track.sport }
-      });
+      // The ATG calendar track discipline is mandatory. A race-level
+      // declaration can strengthen it, never replace an unknown track sport.
+      const sport = sportText(track.sport) !== 'trot'
+        ? (sportText(track.sport) === 'gallop' ? 'gallop' : 'unknown')
+        : declaredRaceSport({
+            sport: entry && typeof entry === 'object' ? entry.sport : null,
+            track: { sport: track.sport }
+          });
       const kinds = occurrences.get(id) || [];
       kinds.push(sport);
       occurrences.set(id, kinds);
@@ -101,7 +105,12 @@ export function assertNormalizationGameSport(payload, metadataJson) {
   if (payload.races.every(race => declaredRaceSport(race) === 'trot')) return;
   let metadata = null;
   try { metadata = JSON.parse(metadataJson || 'null'); } catch { /* unknown */ }
-  if (metadata?.sportCheck !== 'trot') throw new Error('GS75 game sport is unverified');
+  const proof = metadata?.verifiedCalendarRaceIds;
+  if (metadata?.sportCheck !== 'trot' || !Array.isArray(proof) ||
+      proof.length !== payload.races.length ||
+      payload.races.some((race,index) => race?.id !== proof[index])) {
+    throw new Error('GS75 game sport is unverified');
+  }
 }
 
 export function assertCapturedRaceSport(race, verifiedCalendarRaceId = null) {

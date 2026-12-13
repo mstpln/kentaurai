@@ -88,6 +88,20 @@ test('GS75 is eligible only when every calendar leg has unique verified trot spo
   }
 });
 
+test('V75 and V86 also reject games with a single galopp leg before requesting details',()=>{
+  for(const [type,legs] of [['V75',7],['V86',8]]){
+    const gameId=`${type}_${DATE}_930_1`;
+    const trotting=Array.from({length:legs-1},(_,i)=>({id:RACE(i+1)}));
+    const gallopRace=`${DATE}_931_${legs}`;
+    const fixture={date:DATE,tracks:[
+      {id:930,sport:'trot',races:trotting},
+      {id:931,sport:'gallop',races:[{id:gallopRace}]}
+    ],games:{[type]:[{id:gameId,races:[...trotting.map(race=>race.id),gallopRace]}]}};
+    assert.equal(classifyCalendarGameSport(fixture,fixture.games[type][0]).status,'gallop');
+    assert.deepEqual(activeGameIdsFromCalendar(fixture,DATE),[]);
+  }
+});
+
 test('all-gallop, mixed and unknown GS75 never fetch a detailed game or persist racing entities',async()=>{
   for(const [fixture,expected] of [
     [calendar({gallopLeg:7}),'gallop'],

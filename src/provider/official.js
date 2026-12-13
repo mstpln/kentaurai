@@ -224,7 +224,11 @@ export async function captureGame(env, gameId, options = {}) {
     identity: normalized,
     url: buildGameUrl(env, normalized),
     fetchImpl: options.fetchImpl,
-    metadata: { ...(options.metadata || {}), sportCheck: 'trot' },
+    metadata: {
+      ...(options.metadata || {}),
+      sportCheck: 'trot',
+      ...(options.verifiedCalendarRaceIds ? { verifiedCalendarRaceIds: options.verifiedCalendarRaceIds } : {})
+    },
     validatePayload(payload) {
       if (payload.id !== normalized) throw new Error('official game identity does not match the request');
       assertCapturedGameSport(payload, options.verifiedCalendarRaceIds ?? null);
