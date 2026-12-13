@@ -216,7 +216,6 @@ async function loadHorseFormsBatch(env,entityIds,filters,config){
     const racePlaceholders=raceGroup.map(()=>'?').join(',');
     const historicalResultJoin=filters.asOfInstant
       ? `LEFT JOIN race_results rr ON rr.race_entry_id=re.id AND rr.result_status='official'
-           AND rr.result_status='official'
            AND EXISTS (
              SELECT 1 FROM source_records result_sr
              WHERE result_sr.id=rr.source_record_id
