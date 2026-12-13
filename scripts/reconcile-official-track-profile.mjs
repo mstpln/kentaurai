@@ -9,7 +9,7 @@ import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { OFFICIAL_CORRECTIONS, getOfficialTrackCorrection } from '../src/track-official-corrections.js';
 
-const VERIFIED_AT='2026-12-13T19:00:00Z';
+const VERIFIED_AT='2026-12-13T18:00:00Z';
 const quote=(v)=>"'"+String(v).replaceAll("'","''")+"'";
 const digest=(s)=>createHash('sha256').update(s).digest('hex');
 const cli=['--yes','wrangler@4.114.0','d1','execute','kentaurai','--remote','--json'];
@@ -95,7 +95,7 @@ async function main(){
     }
   }
   // Keep the one-time release from reapplying stale facts after future official changes.
-  execute(['--command',"INSERT OR IGNORE INTO import_runs(id,source_type,started_at,finished_at,status,inserted_count) VALUES ('official-public-track-20261213','official_sport','2026-12-13T19:00:00Z',CURRENT_TIMESTAMP,'success',5)"],'private D1 receipt');
+  execute(['--command',"INSERT OR IGNORE INTO import_runs(id,source_type,started_at,finished_at,status,inserted_count) VALUES ('official-public-track-20261213','official_sport','2026-12-13T18:00:00Z',CURRENT_TIMESTAMP,'success',5)"],'private D1 receipt');
   // Aggregate-only output: no private track IDs, SQL, database contents or payloads.
   process.stdout.write('Official track profile reconciliation: 5 tracks verified; public facts and private provenance stored.\n');
 }
