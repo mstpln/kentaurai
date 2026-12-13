@@ -833,7 +833,8 @@ test('unlinked official starters keep distinct cards and verified start facts wi
         driver:{id:0,firstName:'Declared',lastName:'Driver '+n},pools:{V86:{betDistribution:5000}}}))}))};
   const source=await archiveRawPayload(env,{sourceType:'official_provider',externalId:'game:'+gameId,
     fetchedAt:'2099-12-18T10:00:00.000Z',payload,qualityStatus:'captured_unmapped'});
-  for(let cursor=0;cursor<=8;cursor++) await normalizeCapturedOfficialGameSequential(env,source.sourceRecordId,cursor);
+  const startCount=payload.races.reduce((sum,race)=>sum+race.starts.length,0);
+  for(let cursor=0;cursor<=startCount;cursor++) await normalizeCapturedOfficialGameSequential(env,source.sourceRecordId,cursor);
   const read=async leg=>(await getUpcomingGameLeg(env,gameId,leg)).entries;
   const cards=await read(1);
   assert.equal(cards.length,2);
