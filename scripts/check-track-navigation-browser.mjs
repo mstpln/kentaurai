@@ -37,7 +37,8 @@ function mocks(){
         coverageReady:false,coverage:{races:null,starts:null},distanceGroups:[]};
     }else if(path.endsWith('/profile-facts')){
       response={profile:{lapLengthM:1000,homeStretchM:200,width1640M:20,startNotes:'Synthetic track start notes',
-        firstTurnDistances:[{raceDistanceM:2140,startMethod:'auto',distanceToFirstTurnM:360,evidenceType:'verified'}],
+        firstTurnDistances:[{raceDistanceM:2140,startMethod:'auto',distanceToFirstTurnM:360,evidenceType:'verified'},
+          {raceDistanceM:1640,startMethod:'volt',distanceToFirstTurnM:230,evidenceType:'calculated'}],
         evidence:{hasVerified:true,latestVerifiedAt:'2026-09-10T09:00:00Z'}}};
     }else if(path.endsWith('/coverage')){
       response={coverage:{races:22,racesWithResults:20,starts:100,resultStarts:95,firstRaceDate:'2025-01-01',
