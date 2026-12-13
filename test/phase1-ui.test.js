@@ -363,7 +363,8 @@ test('restored settings keeps all Drift/Data usage sections with TravData light 
 test('upcoming horse cards group Streck and Seger in header, show Pengar, yearly stats, Rekord, and allow direct system selection', () => {
   const html = enhancePhase1Html('<html><head></head><body></body></html>', { asOfDate: '2026-12-10' });
   const code = html.match(/function shoeMark[\s\S]*?(?=function metric\()/)?.[0];
-  assert.ok(code);
+  const metricCode=html.match(/function metric\([\s\S]*?(?=function formHtml\()/)?.[0];
+  assert.ok(code);assert.ok(metricCode);
   const context = {
     expandedHorses: new Set(), formScores: new Map(), profiles: new Map(),
     localData: { notes: [] }, esc1: (value) => String(value),
@@ -372,12 +373,12 @@ test('upcoming horse cards group Streck and Seger in header, show Pengar, yearly
     pace1: (value) => value ?? '–', pct1: (value) => `${(Number(value) * 100).toFixed(1)}%`,
     moneyWhole1: (value) => `${Math.round(Number(value))} kr`
   };
-  vm.runInNewContext(code + ';globalThis.card=horseCard;', context);
+  vm.runInNewContext(code + metricCode + ';globalThis.card=horseCard;', context);
   const rendered = context.card({
     raceEntryId: 'entry-1', horseId: 'horse-1', startNumber: 4, horseName: 'Norrsken',
     sex: 'hingst', age: 5, trainerName: 'Tränare A', driverName: 'Kusk A', lane: 4,
     betPercent: 12.5, careerWinRate: 0.25, careerEarningsSek: 425000,
-    averageFirstPrizeSek: 60000, firstPrizeCoverage:{knownStarts:32,careerStarts:32,complete:true}, averageEarningsPerStartSek: 8500,
+    medianFirstPrizeSek: 60000, firstPrizeCoverage:{knownStarts:32,careerStarts:32,complete:true}, medianEarningsPerStartSek: 8500,earningsCoverage:{knownStarts:12,careerStarts:32,complete:false},
     yearStats: {
       prevYear: { year: 2025, starts: 14, wins: 5, seconds: 2, thirds: 0 },
       currentYear: { year: 2026, starts: 7, wins: 1, seconds: 3, thirds: 0 }
@@ -389,39 +390,39 @@ test('upcoming horse cards group Streck and Seger in header, show Pengar, yearly
   assert.match(rendered, /<small>Streck<\/small><strong>12\.5%<\/strong>/);
   assert.match(rendered, /<small>Seger<\/small><strong>25 %<\/strong>/);
   assert.match(rendered, /Pengar: 425000 kr/);
-  assert.match(rendered, /Pengar: 425000 kr<\/span><span class="p1-info-unit">Förstapris snitt: 60000 kr \(32 av 32 lopp\)<\/span><span class="p1-info-unit">Intjänat snitt: 8500 kr/);
+  assert.match(rendered, /Pengar: 425000 kr<\/span><span class="p1-info-unit">Förstapris median: 60000 kr \(32 av 32 lopp\)<\/span><span class="p1-info-unit">Intjänat median: 8500 kr \(12 av 32 lopp\)/);
   const incomplete = context.card({
     raceEntryId:'entry-2', horseId:'horse-2', startNumber:2, horseName:'Testhäst',
-    careerEarningsSek:235199, averageEarningsPerStartSek:7839,
-    averageFirstPrizeSek:60000,
-    firstPrizeCoverage:{knownStarts:3,careerStarts:30,complete:false},
+    careerEarningsSek:235199, medianEarningsPerStartSek:7839,
+    medianFirstPrizeSek:60000,
+    firstPrizeCoverage:{knownStarts:3,careerStarts:30,complete:false},earningsCoverage:{knownStarts:3,careerStarts:30,complete:false},
     yearStats:{prevYear:null,currentYear:null}
   }, {id:'round-1',gameType:'V75',roundDate:'2026-12-12'}, {startMethod:'volt'}, false);
-  assert.match(incomplete, /Förstapris snitt: 60000 kr \(3 av 30 lopp\)/,
+  assert.match(incomplete, /Förstapris median: 60000 kr \(3 av 30 lopp\)/,
     'one verified known-race sample is displayed together with its actual coverage');
-  assert.match(incomplete, /Intjänat snitt: 7839 kr/);
+  assert.match(incomplete, /Intjänat median: 7839 kr \(3 av 30 lopp\)/);
   for (const [known,expected] of [
     [1,'100000 kr (1 av 32 lopp)'],
     [30,'100000 kr (30 av 32 lopp)'],
     [32,'100000 kr (32 av 32 lopp)']
   ]) {
     const sampled=context.card({raceEntryId:'sample-'+known,horseId:'horse-'+known,
-      startNumber:known,horseName:'Synthetic Sample',averageFirstPrizeSek:100000,
+      startNumber:known,horseName:'Synthetic Sample',medianFirstPrizeSek:100000,
       firstPrizeCoverage:{knownStarts:known,careerStarts:32,complete:known===32}},
       {id:'round-1',gameType:'V75',roundDate:'2026-12-12'}, {startMethod:'auto'}, false);
-    assert.ok(sampled.includes('Förstapris snitt: '+expected),
+    assert.ok(sampled.includes('Förstapris median: '+expected),
       'always report the mean and observed sample, even for one known prize');
   }
   assert.match(incomplete, /2025: –/);
   assert.match(incomplete, /2026: –/);
   const sourceConflictCard = context.card({
     raceEntryId:'entry-conflict', horseId:'horse-conflict', startNumber:5, horseName:'Synthetic Horse B',
-    careerEarningsSek:256123, careerWinRate:null, averageEarningsPerStartSek:null,
-    averageFirstPrizeSek:null, firstPrizeCoverage:{knownStarts:6,careerStarts:null,complete:false},
+    careerEarningsSek:256123, careerWinRate:null, medianEarningsPerStartSek:null,
+    medianFirstPrizeSek:null, firstPrizeCoverage:{knownStarts:6,careerStarts:null,complete:false},
     yearStats:{prevYear:null,currentYear:null}
   }, {id:'round-1',gameType:'V75',roundDate:'2026-12-12'}, {startMethod:'auto'}, false);
-  assert.match(sourceConflictCard, /Förstapris snitt: – \(6 lopp med uppgift\)<\/span>/);
-  assert.match(sourceConflictCard, /Intjänat snitt: –<\/span>/);
+  assert.match(sourceConflictCard, /Förstapris median: – \(6 lopp med uppgift\)<\/span>/);
+  assert.match(sourceConflictCard, /Intjänat median: –<\/span>/);
   assert.match(sourceConflictCard, /<small>Seger<\/small><strong>–<\/strong>/);
   assert.doesNotMatch(sourceConflictCard, /6 av 2 lopp|6 av null lopp/);
 
@@ -429,7 +430,7 @@ test('upcoming horse cards group Streck and Seger in header, show Pengar, yearly
     raceEntryId:'entry-3',horseId:'horse-3',startNumber:3,horseName:'Synthetic C',
     yearStats:{prevYear:null,currentYear:{year:2026,starts:8,wins:0,seconds:null,thirds:null}},
     firstPrizeCoverage:{knownStarts:0,careerStarts:20,complete:false},
-    averageFirstPrizeSek:null
+    medianFirstPrizeSek:null
   }, {id:'round-1',gameType:'V75',roundDate:'2026-12-12'}, {startMethod:'auto'}, false);
   assert.match(missingPlacings, /2026: 8 \(0-–-–\)/,
     'a source that knows year starts but not individual placings must not fabricate zero placements');
@@ -438,7 +439,7 @@ test('upcoming horse cards group Streck and Seger in header, show Pengar, yearly
   const restored = context.card({
     raceEntryId:'entry-restored',horseId:'horse-restored',startNumber:6,horseName:'Synthetic Horse Restored',
     careerEarningsSek:328900,careerMoneySourceConflict:true,careerWinRate:null,
-    averageFirstPrizeSek:null,averageEarningsPerStartSek:null,
+    medianFirstPrizeSek:null,medianEarningsPerStartSek:null,
     firstPrizeCoverage:{knownStarts:3,careerStarts:null,complete:false},
     yearStats:{prevYear:null,currentYear:{year:2026,starts:4,wins:1,seconds:1,thirds:0,partial:true}}
   }, {id:'round-1',gameType:'V75',roundDate:'2026-12-12'}, {startMethod:'volt'}, false);
@@ -452,10 +453,24 @@ test('upcoming horse cards group Streck and Seger in header, show Pengar, yearly
   assert.match(disputed,/2025: minst 4 \(4-0-0\)/);
   assert.match(disputed,/Motstridig årsstatistik/);
   assert.match(disputed,/ATG 2025: 12 \(3-2-1\)/);
-  assert.match(restored, /Intjänat snitt: –/);
+  assert.match(restored, /Intjänat median: –/);
   assert.doesNotMatch(restored, /3 av null lopp/);
 
-  assert.match(rendered, /<div>Rekord:1\.12,4<\/div>/);
+  assert.match(rendered, /<small>Rekord<\/small><strong>1\.12,4<\/strong>/);
+  assert.doesNotMatch(rendered,/p1-record-context/,'unattributed snapshot record has no invented place or track');
+  for (const [placing,cssClass] of [[1,'p1-result-win'],[2,''],[3,''],[4,'p1-result-dq'],[7,'p1-result-dq']]) {
+    const highlighted=context.card({
+      raceEntryId:'synthetic-'+placing,horseId:'horse-'+placing,startNumber:placing,horseName:'Synthetic Horse',
+      matchingRecord:{value:'1.10,2',distanceGroup:'2140',startMethod:'auto',
+        raceEntryId:'official-entry-'+placing,placing,trackName:'Jägersro'}
+    },{id:'round-1',gameType:'V75',roundDate:'2026-12-12'},{startMethod:'auto'},false);
+    assert.ok(highlighted.includes('<span class="p1-record-place'+(cssClass?' '+cssClass:'')+'">'+placing+'</span> - Jägersro'),
+      'record place '+placing+' gets the same result color as form and track stays neutral');
+  }
+  const missingPlace=context.card({raceEntryId:'unknown',horseId:'horse-u',startNumber:9,
+    matchingRecord:{value:'1.10,2',raceEntryId:'known',placing:null,trackName:'Jägersro'}},
+    {id:'round-1',gameType:'V75',roundDate:'2026-12-12'},{startMethod:'auto'},false);
+  assert.doesNotMatch(missingPlace,/p1-record-context/,'missing placement must not imply a verified record outcome');
   assert.match(html, /Bygg .*?-system/);
   assert.match(html, /'save-round-draft'/);
   assert.match(html, /'clear-round-draft'/);
