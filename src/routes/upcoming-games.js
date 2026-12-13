@@ -783,7 +783,9 @@ export async function getUpcomingGameLeg(env, roundId, legNumber) {
               bestRecord = {
                 seconds:sec,value:item.km_time,raceEntryId:item.prior_entry_id,
                 placing:Number.isSafeInteger(item.placing)&&item.placing>0?item.placing:null,
-                trackName:typeof item.track_name==='string'&&item.track_name.trim()?item.track_name.trim():null
+                trackName:typeof item.track_name==='string'&&item.track_name.trim()?item.track_name.trim():null,
+                year:typeof item.race_date==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(item.race_date)
+                  ?Number(item.race_date.slice(0,4)):null
               };
             }
           }
@@ -908,7 +910,8 @@ export async function getUpcomingGameLeg(env, roundId, legNumber) {
           // verified historical race; equal snapshot times keep that proof.
           raceEntryId:bestRecord?.raceEntryId||null,
           placing:bestRecord?.placing??null,
-          trackName:bestRecord?.trackName||null
+          trackName:bestRecord?.trackName||null,
+          year:bestRecord?.year??null
         },
         fastestFirst200:formatBest(rows, 'first_200_time', (item) => leg.startMethod!=='unknown'&&canonicalStartMethod(item.start_method) === leg.startMethod),
         fastestLast400:formatBest(rows, 'last_400_time')
