@@ -13,8 +13,12 @@
 3. Attach record placings, tracks and the race's year only when the record time is tied to
    the actual finalized, as-of, compatible historical race entry. Standalone
    official record snapshots can establish a time but cannot establish
-   that race's placement or track. 1 = green, 2/3 = neutral, 4+ = red;
-   color the placing only, matching Formpoäng status colors.
+   that race's placement or track. Only a source-backed official unplaced
+   result (place = 0) appears as 0, including in the record attribution;
+   null/missing, scratched and disqualified must not turn into zero.
+   1 = green, 2/3 = neutral, 0 and 4+ = red; color the placing only.
+   Already-normalized historical nulls require separate source-backed
+   verification before any private repair; do not infer zero from null.
 4. Reuse the exact existing `p1-horse-separator` after the horse identity
    header (start number, name, age, trainer) while retaining the same
    separator before Formpoäng and the pace/record row, including on mobile.
