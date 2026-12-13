@@ -7,6 +7,7 @@ on:
       - 'scripts/diagnose-track-production.mjs'
       - 'scripts/check-track-navigation-browser.mjs'
       - 'src/app-page-aligned.js'
+      - 'src/app-v064-overlay.js'
       - '.github/workflows/diagnose-track-production-readonly.yml'
 
 permissions:
