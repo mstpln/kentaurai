@@ -22,7 +22,7 @@ test('visible track tabs omit slow trainer view and analysis does no live calcul
   assert.doesNotMatch(source,/\['home','Hemmatränare'\]/);
   assert.match(source,/state\.trackTab==='analysis'\)replaceTrackTabBody\(trackFixedAnalysis\(detail\)\)/);
   assert.match(source,/if\(state\.trackTab==='home'\)state\.trackTab='overview'/);
-  assert.match(html,/Spelteknisk banprofil/);
+  assert.match(html,/Spelteknisk bananalys/);
 });
 
 test('static track summary separates verified measurements and dated external examples',()=>{
@@ -33,14 +33,17 @@ test('static track summary separates verified measurements and dated external ex
   new Script(source.slice(start,end)+'\nthis.build=trackFixedAnalysis;').runInContext(context);
   const detail={name:'Åby',profile:{homeStretchM:180,width2140M:22.3,openStretchLanes:2,angledMobileWing:false}};
   const html=context.build(detail);
-  assert.match(html,/180 meter/);
-  assert.match(html,/298 respektive 4 374 lopp/);
-  assert.match(html,/ATG:s historiska urval/);
+  assert.match(html,/Banans upplopp/);
+  assert.match(html,/180 m/);
+  assert.match(html,/Rikssnitt, 33 banor/);
+  assert.match(html,/186 m/);
+  assert.match(html,/9,7 %/);
+  assert.match(html,/ATG:s analys från mars 2025/);
   assert.match(html,/Spårstatistik/);
   assert.match(html,/rel="noopener noreferrer"/);
   assert.doesNotMatch(html,/<script/);
   const empty=context.build({name:'Okänd bana',profile:{},profileFactsReady:false});
-  assert.match(empty,/Verifierade banmått hämtas separat/);
-  assert.doesNotMatch(empty,/17,0 %/);
-  assert.match(context.build({name:'Bana <x>',profile:{}}),/inga påhittade spår- eller positionsfördelar/);
+  assert.match(empty,/Banans mått hämtas separat/);
+  assert.doesNotMatch(empty,/9,7 %/);
+  assert.match(context.build({name:'Bana <x>',profile:{}}),/Tillräckligt verifierade banmått saknas/);
 });
