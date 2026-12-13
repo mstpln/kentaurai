@@ -10,7 +10,8 @@ test('official corrections override only the five verified Swedish facts in resp
     ['Umåker',{home_stretch_m:184,angled_mobile_wing:1},190,true],
     ['Örebro',{home_stretch_m:175,angled_mobile_wing:1},178,true],
     ['Romme',{home_stretch_m:205,angled_mobile_wing:1},205,false],
-    ['Rättvik',{home_stretch_m:187,angled_mobile_wing:1},187,false]
+    ['Rättvik',{home_stretch_m:187,angled_mobile_wing:1},187,false],
+    ['Tingsryd',{home_stretch_m:218,angled_mobile_wing:0},285,true]
   ];
   for(const [name,input,stretch,angled] of cases){
     const original={id:'synthetic-'+name,canonical_name:name,country_code:'SE',...input};
