@@ -101,6 +101,10 @@ const alignedCss = `
 .track-lane-table th,.track-analysis-table th{background:#EEF2FA!important;color:#545A75!important}
 .track-select{background:#FFFFFF!important;color:#0A0047!important;border:1px solid #DCE2F0!important}
 .track-coverage-cell{background:#FFFFFF!important}
+.track-description{color:#343955!important}
+.track-source-line b{color:#343955!important}
+.track-status-mini{background:#EEF2FA!important;color:#0A0047!important;border-color:#DCE2F0!important;font-size:9px!important}
+.track-status-mini.calculated{background:#F7F9FD!important;color:#545A75!important;border-color:#DCE2F0!important}
 </style>`;
 
 const alignedScript = `
