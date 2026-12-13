@@ -94,7 +94,7 @@ test('track analytics explains missing official/X-Labs evidence rather than dump
   assert.match(source, /trackAnalysisLaneTable\(section\)\{const rows=\(section.rows\|\|\[\]\)\.filter\(r=>Number\(r.observations\|\|0\)>0\)/);
   assert.match(source, /trackAnalysisScenarioTable\(data\)\{const rows=\(data.trip_scenario_500m_remaining\?\.rows\|\|\[\]\)\.filter\(r=>Number\(r.starts\|\|0\)>0\)/);
   assert.doesNotMatch(source, /\['home','Hemmatränare'\]/);
-  assert.match(source, /Spelteknisk banprofil/);
+  assert.match(source, /Spelteknisk bananalys/);
 });
 
 
