@@ -39,7 +39,7 @@ test('static track summary separates verified measurements and dated external ex
   assert.match(html,/186 m/);
   assert.match(html,/9,7 %/);
   assert.match(html,/ATG:s analys från mars 2025/);
-  assert.match(html,/Spårstatistik/);
+  assert.match(html,/Banans karaktär/);
   assert.match(html,/rel="noopener noreferrer"/);
   assert.doesNotMatch(html,/<script/);
   const empty=context.build({name:'Okänd bana',profile:{},profileFactsReady:false});
