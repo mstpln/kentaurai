@@ -1,3 +1,3 @@
 release=kentaurai-v0.6.0
-source_main=f1f544bf526d2c12a9756d9d76209c63e0e5cd2f
-release_nonce=2026-12-12-statistics-qa-pr378-production
+source_main=85166a00afab19f67378abef5a9254e9bc749bff
+release_nonce=2026-12-13-track-profile-unblock-pr380-production
