@@ -97,8 +97,6 @@ const alignedCss = `
 @media(min-width:700px){.track-brief-facts{grid-template-columns:repeat(4,minmax(0,1fr))}}
 @media(max-width:420px){.track-brief-header{padding:15px}.track-brief-comparison{gap:8px;padding:13px 15px 8px}.track-brief-facts{padding:8px 15px}.track-brief-narrative{padding:4px 15px 10px}.track-brief-source{padding:12px 15px!important}}
 
-.track-brief-facts{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0}
-.track-brief-facts span{background:#EEF2FA;color:#0A0047;border:1px solid #DCE2F0;padding:7px 10px;border-radius:9px;font-size:11px;font-weight:650}
 .track-detail-icon{background:#EEF2FA!important;border:1px solid #DCE2F0!important;color:#0070F3!important}
 .track-lane-table th,.track-analysis-table th{background:#EEF2FA!important;color:#545A75!important}
 .track-select{background:#FFFFFF!important;color:#0A0047!important;border:1px solid #DCE2F0!important}
