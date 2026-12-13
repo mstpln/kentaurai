@@ -82,7 +82,7 @@ async function run(){
    result.checks.push('light_track_headers');
    if(document.querySelector('[data-track-tab="home"]'))throw Error('obsolete_home_tab');
    const analysis=document.querySelector('[data-track-tab="analysis"]');analysis.click();
-   await until('static_profile',()=>document.querySelector('#trackTabBody')?.textContent.includes('Spelteknisk banprofil'));
+   await until('static_profile',()=>document.querySelector('#trackTabBody')?.textContent.includes('Spelteknisk bananalys'));
    if(window.__qaCalls.some(x=>x.endsWith('/analysis')))throw Error('live_analysis_request');
    result.checks.push('fast_editorial_analysis');
    const lane=document.querySelector('[data-track-tab="lanes"]');lane.click();
