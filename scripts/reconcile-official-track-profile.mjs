@@ -47,7 +47,11 @@ export function generateReconciliationSql(trackRecords){
       const number=Number(correction[factType]);
       if(!Number.isSafeInteger(number)||number<0)throw new Error('invalid correction fact');
       commands.push(
-        'UPDATE tracks SET '+factType+'='+number+',updated_at=CURRENT_TIMESTAMP WHERE id='+id+" AND country_code='SE';"
+        'UPDATE tracks SET '+factType+'='+number+',updated_at=CURRENT_TIMESTAMP WHERE id='+id+
+        " AND country_code='SE' AND NOT EXISTS (SELECT 1 FROM track_profile_fact_observations " +
+        "WHERE track_id="+id+" AND fact_type="+quote(factType)+
+        " AND evidence_type='verified' AND source_type IN ('official_track','official_sport')"+
+        " AND verified_at>"+quote(VERIFIED_AT)+");"
       );
       const observationId=digest(['official-public-track-20261213',row.id,factType,number,correction.source_url].join('|'));
       commands.push(
