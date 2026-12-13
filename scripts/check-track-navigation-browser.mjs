@@ -85,6 +85,14 @@ async function run(){
    await until('static_profile',()=>document.querySelector('#trackTabBody')?.textContent.includes('Spelteknisk bananalys'));
    if(window.__qaCalls.some(x=>x.endsWith('/analysis')))throw Error('live_analysis_request');
    result.checks.push('fast_editorial_analysis');
+   const brief=document.querySelector('.track-brief');
+   const briefHeader=document.querySelector('.track-brief-header h2');
+   if(!brief||!briefHeader)throw Error('brief_missing');
+   const panelStyle=getComputedStyle(brief),headerStyle=getComputedStyle(briefHeader);
+   if(panelStyle.backgroundColor!=='rgb(255, 255, 255)'||headerStyle.color!=='rgb(10, 0, 71)')throw Error('brief_contrast');
+   if(brief.scrollWidth>brief.clientWidth+2)throw Error('brief_horizontal_overflow');
+   if(!brief.textContent.includes('Rikssnitt, 33 banor'))throw Error('missing_national_average');
+   result.checks.push('brief_readability');
    const lane=document.querySelector('[data-track-tab="lanes"]');lane.click();
    await until('lanes',()=>document.querySelector('#trackTabBody')?.textContent.includes('Spårstatistik')||document.querySelector('.track-lane-table'));
    result.checks.push('lane_navigation');
