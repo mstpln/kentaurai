@@ -50,7 +50,7 @@ function externalAnalysisUiClient() {
       const rounds = data.rounds || [];
       select.innerHTML = rounds.length ? rounds.map(function(round) {
         return '<option value="' + esc(round.id) + '">' + esc(round.gameType) + ' ' + esc(round.roundDate) + (round.hasRecordedSystem ? ' · registrerad' : '') + '</option>';
-      }).join('') : '<option value="">Ingen komplett V85/V86-omgång</option>';
+      }).join('') : '<option value="">Ingen komplett V75/V86/GS75-omgång</option>';
     } catch (error) {
       select.innerHTML = '<option value="">Kunde inte läsa omgångar</option>';
     }

@@ -203,7 +203,7 @@ export async function loadExternalDecisionReplayEvidenceV1(env, config = {}) {
         ROW_NUMBER() OVER (PARTITION BY aer.game_round_id ORDER BY datetime(aer.created_at) DESC,aer.id DESC) AS round_rank
       FROM analysis_external_runs aer
       JOIN game_rounds gr ON gr.id=aer.game_round_id
-      WHERE gr.game_type IN ('V75','V85','V86')
+      WHERE gr.game_type IN ('V75','V85','V86','GS75')
         AND datetime((SELECT MIN(r0.scheduled_start_at) FROM game_legs gl0 JOIN races r0 ON r0.id=gl0.race_id WHERE gl0.game_round_id=gr.id)) >= datetime(?)
         AND datetime((SELECT MIN(r1.scheduled_start_at) FROM game_legs gl1 JOIN races r1 ON r1.id=gl1.race_id WHERE gl1.game_round_id=gr.id)) <= datetime(?)
     )
@@ -275,7 +275,7 @@ async function latestExternalCandidate(env, roundId = null) {
       CASE WHEN EXISTS (SELECT 1 FROM reference_round_exports rre WHERE rre.game_round_id=gr.id) THEN 1 ELSE 0 END AS regression_only
     FROM latest aer
     JOIN game_rounds gr ON gr.id=aer.game_round_id
-    WHERE aer.rn=1 AND gr.game_type IN ('V75','V85','V86') ${filter}
+    WHERE aer.rn=1 AND gr.game_type IN ('V75','V85','V86','GS75') ${filter}
       AND (SELECT COUNT(*) FROM game_legs gl WHERE gl.game_round_id=gr.id)=${gameLegCountSql()}
       AND (SELECT COUNT(*) FROM game_legs gl WHERE gl.game_round_id=gr.id
            AND (SELECT COUNT(*) FROM race_entries re JOIN race_results rr ON rr.race_entry_id=re.id AND rr.placing=1 WHERE re.race_id=gl.race_id)=1)=${gameLegCountSql()}

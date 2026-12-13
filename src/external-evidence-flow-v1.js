@@ -7,7 +7,7 @@ export const EXTERNAL_EVIDENCE_CONTEXT_CONTRACT = 'kentaurai-external-evidence-c
 export const EXTERNAL_EVIDENCE_IMPORT_CONTRACT = 'kentaurai-external-evidence-import-v1';
 export const EXTERNAL_EVIDENCE_PROMPT_VERSION = 'external-evidence-prompt-v2';
 
-const CONTEXT_TYPES = new Set(['all_starts','current_track','season','v75','v85','v86','lead','balance','wagon']);
+const CONTEXT_TYPES = new Set(['all_starts','current_track','season','v75','v85','v86','gs75','lead','balance','wagon']);
 const FACT_OR_OPINION = new Set(['fact','opinion','mixed','intention','soft_signal']);
 const INTERVIEW_SIGNAL_TYPES = new Set(['form','training','tactics','distance','start','equipment','expectation','other']);
 const MAX_SUMMARY = 5000;
@@ -98,9 +98,9 @@ function wagonDescriptor(row) {
 async function roundIdentity(env, roundId, { equipmentAsOf = null } = {}) {
   const id = requiredText(roundId, 'round_id', 200);
   const round = await env.DB.prepare(
-    "SELECT id,game_type,round_date,scheduled_start_at,bet_stop_at,status,(SELECT COUNT(*) FROM game_legs gl WHERE gl.game_round_id=game_rounds.id) AS leg_count FROM game_rounds WHERE id=? AND game_type IN ('V75','V85','V86') LIMIT 1"
+    "SELECT id,game_type,round_date,scheduled_start_at,bet_stop_at,status,(SELECT COUNT(*) FROM game_legs gl WHERE gl.game_round_id=game_rounds.id) AS leg_count FROM game_rounds WHERE id=? AND game_type IN ('V75','V85','V86','GS75') LIMIT 1"
   ).bind(id).first();
-  if (!round) throw new Error('V75/V85/V86 round was not found');
+  if (!round) throw new Error('V75/V85/V86/GS75 round was not found');
   const legCount = getGameLegCount(round.game_type);
   if (!isSupportedGameDate(round.game_type, round.round_date)) throw new Error('unsupported game rule date');
 
@@ -523,7 +523,7 @@ export async function getHorseExternalStats(env, horseId) {
   const { results } = await env.DB.prepare(
     "SELECT id,context_type,context_key,context_label,starts,wins,seconds,thirds,win_rate_percent,roi_percent,observed_at " +
     "FROM external_horse_stat_snapshots WHERE horse_id=? ORDER BY " +
-    "CASE context_type WHEN 'all_starts' THEN 1 WHEN 'current_track' THEN 2 WHEN 'season' THEN 3 WHEN 'v75' THEN 4 WHEN 'v85' THEN 4 WHEN 'v86' THEN 4 WHEN 'lead' THEN 5 WHEN 'balance' THEN 6 WHEN 'wagon' THEN 7 ELSE 99 END," +
+    "CASE context_type WHEN 'all_starts' THEN 1 WHEN 'current_track' THEN 2 WHEN 'season' THEN 3 WHEN 'v75' THEN 4 WHEN 'v85' THEN 4 WHEN 'v86' THEN 4 WHEN 'gs75' THEN 4 WHEN 'lead' THEN 5 WHEN 'balance' THEN 6 WHEN 'wagon' THEN 7 ELSE 99 END," +
     "context_key,observed_at DESC,id DESC"
   ).bind(id).all();
   return {
@@ -594,7 +594,7 @@ export function getExternalEvidenceStep3Prompt(provider = 'openai') {
     'Läs KentaurAI-filen med sparad extern kontext och dagens uppladdade PDF:er/skärmbilder.',
     '',
     'Använd bara sådant som tillför ny information efter den blinda analysen och marknadsanalysen.',
-    '- Extern häststatistik: framför allt Alla starter, aktuell bana, årstid, V75/V85/V86, spets, dagens faktiska balans och dagens faktiska vagn.',
+    '- Extern häststatistik: framför allt Alla starter, aktuell bana, årstid, V75/V85/V86/GS75, spets, dagens faktiska balans och dagens faktiska vagn.',
     '- Intervjuer: skilj fakta, intentioner, soft signals och åsikter.',
     '- Tidigare intervjuer får användas som historisk tränar-/stallkontext, men dra inga starka slutsatser från små urval.',
     '- Kuskintervjuer och extern kuskstatistik ingår inte i detta flöde.',
@@ -629,7 +629,7 @@ export function getExternalEvidenceImportPrompt(provider = 'openai') {
     '  "contract_version": "' + EXTERNAL_EVIDENCE_IMPORT_CONTRACT + '",',
     '  "round_id": "<exakt från importkontexten>",',
     '  "source": {"name":"manual_editorial_import","export_id":"<stabilt id>","exported_at":"<ISO>"},',
-    '  "statistics": [{"horse_id":"...","race_entry_id":"...","context_type":"all_starts|current_track|season|v75|v85|v86|lead|balance|wagon","context_key":null,"context_label":"...","starts":null,"wins":null,"seconds":null,"thirds":null,"win_rate_percent":null,"roi_percent":null,"observed_at":"<ISO>"}],',
+    '  "statistics": [{"horse_id":"...","race_entry_id":"...","context_type":"all_starts|current_track|season|v75|v85|v86|gs75|lead|balance|wagon","context_key":null,"context_label":"...","starts":null,"wins":null,"seconds":null,"thirds":null,"win_rate_percent":null,"roi_percent":null,"observed_at":"<ISO>"}],',
     '  "interviews": [{"horse_id":"...","trainer_id":"...","race_entry_id":"...","speaker_name":"...","speaker_role":"trainer|stable_representative|other","published_at":"<ISO>","summary":"...","change_since_last":null,"change_summary":null,"signals":[{"type":"form|training|tactics|distance|start|equipment|expectation|other","value":"...","polarity":"positive|neutral|negative","strength":null,"fact_or_opinion":"fact|intention|soft_signal|opinion|mixed","confidence":null,"evidence_excerpt":"kort utdrag"}]}]',
     '}'
   ].join('\n');
