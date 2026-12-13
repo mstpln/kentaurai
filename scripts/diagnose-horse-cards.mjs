@@ -107,7 +107,7 @@ if (process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href) {
   try {
     const reader=createReadOnlyHorseCardEnv(process.env);
     const now=new Date(),reports={};
-    let passed=true,available=0;
+    let passed=true,available=0,sourceVerifiedLegs=0,identityOnlyLegs=0;
     for(const product of ['V75','V86']){
       const legs=[];
       for(let legNumber=1;legNumber<=(product==='V75'?7:8);legNumber++){
@@ -116,12 +116,17 @@ if (process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href) {
         if(legNumber===1&&item?.sampleAvailable===false&&!item.errorStage){reports[product]={sampleAvailable:false};break;}
         if(legNumber===1){available++;reports[product]={sampleAvailable:true,legs};}
         legs.push({legNumber,...item});
+        if(item?.identityOnly) identityOnlyLegs++;
+        else if(item?.sourceAvailable&&item?.checks?.money?.matched>0) sourceVerifiedLegs++;
         if(!summarizeHorseCardReports(report).passed){passed=false;break;}
       }
       if(!passed||reader.hasFailed())break;
     }
-    passed=passed&&!reader.hasFailed()&&available>0;
-    const report={readOnly:true,mode:'indexed',passed,reports,cost:reader.cost,stages:reader.stages,errors:reader.errors};
+    // Declared-only legs are verified for visibility, not statistical accuracy.
+    // The entire run still needs at least one independent mapped-source proof.
+    passed=passed&&!reader.hasFailed()&&available>0&&sourceVerifiedLegs>0;
+    const report={readOnly:true,mode:'indexed',passed,reports,
+      sourceVerifiedLegs,identityOnlyLegs,cost:reader.cost,stages:reader.stages,errors:reader.errors};
     const output=JSON.stringify(report);
     console.log(output);
     if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY,'## Horse-card indexed-source verification (not a raw archive check)\n\n'+output+'\n');

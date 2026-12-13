@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { compareHorseCardSample,createReadOnlyHorseCardEnv } from '../scripts/diagnose-horse-cards.mjs';
+import { classifyHorseCardIdentity, summarizeHorseCardReports } from '../src/horse-card-verification.js';
 
 test('production horse-card comparison exposes counts and detects mismatches without identities or money',()=>{
   const raw={money:[{horse_id:'private-synthetic',money_sek:240000}],ages:new Map([['private-synthetic',6]]),
@@ -95,4 +96,51 @@ test('extended verification detects wrong first-prize arithmetic, telemetry, for
   assert.equal(report.firstPrize.mismatched,1);
   assert.equal(report.first200.mismatched,1);
   assert.equal(report.formArithmetic.mismatched,1);
+});
+
+test('Bjerke-like unmapped starters remain separate visible declarations, never linked by null',()=>{
+  const cards=Array.from({length:12},(_,i)=>({
+    raceEntryId:'synthetic_start_'+i,horseId:i===0?'synthetic_permanent_horse':null,
+    horseName:'Declared Synthetic Horse '+i
+  }));
+  const identities=classifyHorseCardIdentity(cards,12);
+  assert.equal(identities.linked.length,1);
+  assert.equal(identities.unlinkedEntries,11);
+  assert.deepEqual(identities.linked.map(x=>x.raceEntryId),['synthetic_start_0']);
+  assert.equal(classifyHorseCardIdentity(cards,11),null,'missing declared start fails');
+  assert.equal(classifyHorseCardIdentity([...cards,{...cards[0]}],13),null,'duplicate start ID fails');
+  assert.equal(classifyHorseCardIdentity([...cards.slice(0,2),{...cards[2],horseName:''},...cards.slice(3)],12),null,'missing display label fails');
+  assert.equal(classifyHorseCardIdentity([...cards.slice(0,2),{...cards[2],horseId:'synthetic_permanent_horse'},...cards.slice(3)],12),null,'duplicate real ID fails');
+});
+
+test('partial verified first-prize sample is valid but fabricated or contradictory coverage fails',()=>{
+  const baseline={horseId:'synthetic',careerEarningsSek:null,averageFirstPrizeSek:75000,
+    firstPrizeCoverage:{knownStarts:2,careerStarts:30,complete:false}};
+  const raw={money:[],ages:new Map(),stats:[]};
+  const evaluate=card=>compareHorseCardSample([card],raw,2099).invariantFailures;
+  assert.equal(evaluate(baseline),0,'two of thirty verified prizes are valid');
+  assert.equal(evaluate({...baseline,firstPrizeCoverage:{knownStarts:1,careerStarts:30,complete:false}}),0);
+  assert.equal(evaluate({...baseline,firstPrizeCoverage:{knownStarts:30,careerStarts:30,complete:true}}),0);
+  assert.ok(evaluate({...baseline,firstPrizeCoverage:{knownStarts:0,careerStarts:30,complete:false}})>0);
+  assert.ok(evaluate({...baseline,firstPrizeCoverage:{knownStarts:31,careerStarts:30,complete:false}})>0);
+  assert.ok(evaluate({...baseline,firstPrizeCoverage:{knownStarts:2,careerStarts:30,complete:true}})>0);
+  assert.ok(evaluate({...baseline,averageFirstPrizeSek:Infinity})>0);
+});
+
+test('unlinked-only legs remain visible without manufacturing source-statistic success',()=>{
+  const emptyChecks=Object.fromEntries(['money','winRate','earningsPerStart','age','currentYear','previousYear']
+    .map(key=>[key,{matched:0,mismatched:0,unknown:0,sourceConflicts:0}]));
+  const identityOnly={sampleAvailable:true,cards:11,linkedEntries:0,unlinkedEntries:11,
+    identityOnly:true,sourceAvailable:false,checks:emptyChecks,invariantFailures:0};
+  const summary=summarizeHorseCardReports({V86:identityOnly});
+  assert.equal(summary.passed,true,'the leg is valid for visibility, not statistical accuracy');
+  assert.equal(summary.coverage,0,'no measured history was verified');
+  assert.equal(summary.identityOnlyLegs,1);
+  const invalidArithmetic={...identityOnly,invariantFailures:1};
+  assert.equal(summarizeHorseCardReports({V86:invalidArithmetic}).passed,false,
+    'an identity-only leg may not hide invalid arithmetic');
+  const broken={...identityOnly,errorStage:'card_read'};
+  assert.equal(summarizeHorseCardReports({V86:broken}).passed,false);
+  const linkedWithoutSource={...identityOnly,identityOnly:false,linkedEntries:1,unlinkedEntries:10};
+  assert.equal(summarizeHorseCardReports({V86:linkedWithoutSource}).passed,false);
 });
