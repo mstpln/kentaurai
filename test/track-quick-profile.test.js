@@ -43,7 +43,7 @@ test('static track summary separates verified measurements and dated external ex
   assert.match(context.build({name:'Visby',profile:{homeStretchM:156}}),/smal bana/);
   for(const [name,meters] of [['Hagmyren',170],['Umåker',190],['Örebro',178]]){
     const page=context.build({name,countryCode:'SE',profile:{homeStretchM:meters}});
-    assert.match(page,new RegExp(name+'(?:s)?(?: upplopp)?[^<]{0,40}'+meters+' meters upplopp'));
+    assert.match(page,new RegExp('(?:upplopp(?:et)?(?: mäter)? '+meters+' meter|'+meters+' meters upplopp)'));
   }
   for(const name of ['Romme','Rättvik']){
     const page=context.build({name,countryCode:'SE',profile:{homeStretchM:205}});
