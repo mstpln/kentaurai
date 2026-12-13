@@ -32,6 +32,14 @@ test('static track summary separates verified measurements and dated external ex
   const context=createContext({esc:value=>String(value).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;')});
   new Script(source.slice(start,end)+'\nthis.build=trackFixedAnalysis;this.keys=Object.keys(TRACK_EDITORIAL);').runInContext(context);
   assert.equal(context.keys.length,33,'all Swedish tracks have individual game-oriented descriptions');
+  assert.match(context.build({name:'Sundbyholm',countryCode:'SE',profile:{homeStretchM:182}}),/Sundbyholm i Eskilstuna/);
+  assert.match(context.build({name:'Åbytravet',countryCode:'SE',profile:{homeStretchM:180}}),/Två open stretch-spår/);
+  assert.match(context.build({name:'Bergsåkers travbana',countryCode:'SE',profile:{homeStretchM:200}}),/Bergsåker har 200 meters upplopp/);
+  const norway=context.build({name:'Bjerke',countryCode:'NO',profile:{homeStretchM:200}});
+  assert.doesNotMatch(norway,/Rikssnitt, 33 banor/);
+  assert.doesNotMatch(norway,/svenska banor/);
+  assert.match(norway,/Upploppet mäter 200 meter/);
+  assert.match(context.build({name:'Tingsryd',countryCode:'SE',profile:{homeStretchM:285}}),/99 m längre/);
   assert.match(context.build({name:'Visby',profile:{homeStretchM:156}}),/smal bana/);
   assert.match(context.build({name:'Rättvik',profile:{homeStretchM:187}}),/vinklad startbilsvinge/);
   const detail={name:'Åby',profile:{homeStretchM:180,width2140M:22.3,openStretchLanes:2,angledMobileWing:false}};
