@@ -71,6 +71,32 @@ const alignedCss = `
 .track-brief-list strong{display:block;color:#0A0047;margin-bottom:3px}
 .track-brief-source{font-size:11px;line-height:1.55;color:#545A75;margin-top:12px}
 .track-brief-source a{color:#01019C!important;text-decoration:underline;text-underline-offset:2px;overflow-wrap:anywhere}
+
+.track-brief{background:#FFFFFF!important;border:1px solid #DCE2F0!important;border-radius:14px!important;overflow:hidden!important}
+.track-brief-header{padding:18px 20px 14px;border-bottom:1px solid #DCE2F0;background:#FFFFFF}
+.track-brief-header h2{color:#0A0047!important;font-size:17px;font-weight:700;letter-spacing:-.01em;margin:0}
+.track-brief-header p{margin:5px 0 0;color:#545A75;font-size:12px;line-height:1.55}
+.track-brief-comparison{display:grid;grid-template-columns:1fr 1fr;gap:12px;padding:17px 20px 10px}
+.track-brief-comparison-item{background:#EEF2FA;border:1px solid #DCE2F0;border-radius:10px;padding:12px 14px}
+.track-brief-comparison-item small{display:block;color:#545A75;font-size:10px;font-weight:600;margin-bottom:4px}
+.track-brief-comparison-item strong{display:block;color:#0A0047;font-size:22px;font-weight:700;font-variant-numeric:tabular-nums}
+.track-brief-comparison-delta{grid-column:1/-1;color:#545A75;font-size:11px;padding:0 2px}
+.track-brief-facts{padding:10px 20px;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:0}
+.track-brief-facts span{display:block;background:#FFFFFF;border:1px solid #DCE2F0;border-radius:9px;padding:9px 11px}
+.track-brief-facts small{display:block;color:#545A75;font-size:10px;font-weight:550}
+.track-brief-facts strong{display:block;color:#0A0047;font-size:12px;font-weight:650;margin-top:3px}
+.track-brief-narrative{padding:4px 20px 10px}
+.track-brief-section{padding:14px 0;border-bottom:1px solid #E8EDF7}
+.track-brief-section:last-child{border-bottom:0}
+.track-brief-section h3{margin:0 0 7px;font-size:12px;color:#0A0047;font-weight:700}
+.track-brief-section p{margin:0;color:#343955;font-size:12px;line-height:1.7}
+.track-brief-source{margin:0!important;padding:14px 20px 18px!important;border-top:1px solid #DCE2F0!important;background:#F7F9FD;color:#545A75;font-size:10px;line-height:1.6}
+.track-brief-source>strong{display:block;color:#0A0047;font-size:10px;margin-bottom:6px}
+.track-brief-source p{margin:8px 0 0;color:#545A75}
+.track-brief-source a{color:#01019C!important;text-decoration:underline;text-underline-offset:2px;overflow-wrap:anywhere}
+@media(min-width:700px){.track-brief-facts{grid-template-columns:repeat(4,minmax(0,1fr))}}
+@media(max-width:420px){.track-brief-header{padding:15px}.track-brief-comparison{gap:8px;padding:13px 15px 8px}.track-brief-facts{padding:8px 15px}.track-brief-narrative{padding:4px 15px 10px}.track-brief-source{padding:12px 15px!important}}
+
 .track-brief-facts{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0}
 .track-brief-facts span{background:#EEF2FA;color:#0A0047;border:1px solid #DCE2F0;padding:7px 10px;border-radius:9px;font-size:11px;font-weight:650}
 .track-detail-icon{background:#EEF2FA!important;border:1px solid #DCE2F0!important;color:#0070F3!important}
@@ -228,41 +254,124 @@ function trackOverview(detail){const p=detail.profile||{},measured=trackPhysical
 
 // Curated public source references. Descriptions are contextual observations, NOT calculated rankings.
 // All Swedish track profiles still use the existing verified track measurements from /profile-facts.
+// Static public observations; never substitute these for official race-result aggregates.
 const TRACK_EDITORIAL={
- 'åby':{text:'Dubbla open stretch-spår ger hästar i rygg på ledaren ett alternativ invändigt på upploppet. Körning om ledningen behöver därför tolkas tillsammans med möjligheten att släppa och få en invändig resa.',source:'Svensk Travsport – Åby',url:'https://www.travsport.se/vara-travbanor/sodra-sverige/aby',study:'I ATG:s historiska urval för kort distans och autostart kom 17,0 % av vinnarna från rygg ledaren på Åby, mot 7,1 % i rikets jämförelseurval (298 respektive 4 374 lopp, publicerat 2025). Detta är inte dagens träffprognos.',studyUrl:'https://www.atg.se/nyheter/250320-v75-statistik-spar-1-en-falla-for-spelarna'},
- 'axevalla':{text:'Det långa upploppet ger hästar längre tid att avsluta efter sista sväng. Det kan vara relevant när du väger en snabb spetshäst mot en stark avslutare, men betyder inte att bakspår automatiskt är bättre.',source:'Svensk Travsport – Axevalla',url:'https://www.travsport.se/vara-travbanor/mellersta-sverige/axevalla'},
- 'jägersro':{text:'Den vinklade startbilsvingen ger utvändiga ekipage något bättre startförutsättningar än med rak vinge. Väg detta mot hästens egen startsnabbhet och motståndet, utan att förväxla egenskapen med bevisad högre segerchans.',source:'Svensk Travsport – Jägersro',url:'https://www.travsport.se/vara-travbanor/sodra-sverige/jagersro'},
- 'solvalla':{text:'Upploppet mäter 200 meter och banan saknar open stretch. Analysera ledning, rygg ledaren och avslutningsförmåga tillsammans med tempo och startmetod; banmåtten ensamma visar inte vilka positioner som vinner oftast.',source:'Svensk Travsport – Solvalla',url:'https://www.travsport.se/vara-travbanor/mellersta-sverige/solvalla'},
- 'mantorp':{text:'Upploppet är kort och startbilsförutsättningarna har förändrats över tid. ATG har beskrivit hur ytterspårens historiska konkurrenskraft ändrades efter byte av startbil; äldre startspårsdata bör därför inte okritiskt blandas med nyare lopp.',source:'Svensk Travsport – Mantorp',url:'https://www.travsport.se/vara-travbanor/mellersta-sverige/mantorp',study:'ATG:s spelstatistik (publicerad 2024) jämför äldre och nyare startspårsmönster efter bytet av startbil. Resultaten gäller deras definierade urval, inte alla lopp.',studyUrl:'https://www.atg.se/nyheter/240307-v75-statistik-gynnsamma-ytterspar-pa-mantorp'}
+ 'åby':{
+  summary:'Två open stretch-spår ger hästar i rygg på ledaren en ovanligt tydlig väg fram invändigt. Det kan påverka spetskörningen: att släppa ledningen behöver inte vara en nackdel om ekipaget får en bra rygg.',
+  angle:'Titta på vilka som kan nå spets eller rygg ledaren. Vid hård spetskörning behöver du också väga in om hästar längre bak kan komma in i loppet.',
+  source:'Svensk Travsport – Åby',url:'https://www.travsport.se/vara-travbanor/sodra-sverige/aby',
+  study:'ATG:s analys från mars 2025 visar att innerspåret i autostart över kort distans hade 9,7 % av de harmoniserade segrarna på Åby – exakt samma andel som rikets jämförelseurval. Open stretch betyder alltså inte att spår 1 alltid överpresterar.',
+  studyUrl:'https://www.atg.se/nyheter/250320-v75-statistik-spar-1-en-falla-for-spelarna'
+ },
+ 'axevalla':{
+  summary:'Axevallas 227 meter långa upplopp ger avslutare gott om tid att utmana. Hästar som kan gå en lång speed eller avsluta starkt får större möjlighet att göra sig gällande än om mållinjen kommer snabbt efter sista sväng.',
+  angle:'Värdera om favoriten verkligen kan dämpa tempot i spets, eller om en stark häst kan komma fram utvändigt med krafter kvar.',
+  source:'Svensk Travsport – Axevalla',url:'https://www.travsport.se/vara-travbanor/mellersta-sverige/axevalla'
+ },
+ 'jägersro':{
+  summary:'Jägersro kombinerar ett 190 meter långt upplopp med vinklad startbilsvinge. Det kan hjälpa startsnabba ekipage i ytterspåren att komma iväg bättre än bakom en rak vinge.',
+  angle:'I autolopp är spetsstriden ofta viktig att reda ut. Skilj på en häst som kan öppna snabbt och en som verkligen kan hålla tempot hela vägen.',
+  source:'Svensk Travsport – Jägersro',url:'https://www.travsport.se/vara-travbanor/sodra-sverige/jagersro'
+ },
+ 'solvalla':{
+  summary:'Solvalla har ett upplopp kring 200 meter och saknar open stretch. Hästar på innerspår bakom ledaren behöver komma loss för att utnyttja sin avslutning.',
+  angle:'Bedöm spetschansen ihop med möjligheten att få fritt spår i rätt tid. I jämna lopp kan en instängd häst vara lika intressant som en stark spurtare.',
+  source:'Svensk Travsport – Solvalla',url:'https://www.travsport.se/vara-travbanor/mellersta-sverige/solvalla'
+ },
+ 'mantorp':{
+  summary:'Mantorps korta upplopp, 177 meter, gör positionen inför sista sväng extra intressant. Banan har dessutom fått andra startförutsättningar sedan en modernare startbil började användas.',
+  angle:'Var försiktig med gamla spårtabeller i autostart. Spår långt ut på vingen kan vara mer konkurrenskraftiga än tidigare resultat antyder.',
+  source:'Svensk Travsport – Mantorp',url:'https://www.travsport.se/vara-travbanor/mellersta-sverige/mantorp',
+  study:'ATG:s genomgång i mars 2024 jämförde 2 140 meter autostart före och efter startbilsbytet 2020. Spår 8 stod för 10 % av segrarna i det nyare urvalet, jämfört med 7 % tidigare. Det nyare underlaget var 322 lopp och ska därför tolkas försiktigt.',
+  studyUrl:'https://www.atg.se/nyheter/240307-v75-statistik-gynnsamma-ytterspar-pa-mantorp'
+ },
+ 'åmål':{
+  summary:'Åmål har Sveriges kortaste upplopp, 105 meter, och ett open stretch-spår. Hästar som går in i sista sväng långt bak har kort tid på sig att hinna fram.',
+  angle:'Sök ekipage som kan få ett bra läge tidigt, men glöm inte rygg ledaren – open stretch kan öppna ett invändigt alternativ.',
+  source:'Svensk Travsport – Åmål',url:'https://www.travsport.se/vara-travbanor/mellersta-sverige/amal'
+ },
+ 'skellefteå':{
+  summary:'Skellefteås 175 meter långa upplopp är relativt kort, men banan har ett open stretch-spår. Det ger rygg ledaren ett alternativ invändigt även när ledaren försvarar spets.',
+  angle:'Position in i sista sväng blir viktig. Leta efter hästar som kan få ledningen eller en gynnsam rygg utan att behöva runda hela fältet.',
+  source:'Svensk Travsport – Skellefteå',url:'https://www.travsport.se/vara-travbanor/norra-sverige/skelleftea'
+ },
+ 'tingsryd':{
+  summary:'Tingsryd är en milebana på 1 609 meter, med hela 285 meters upplopp enligt Svensk Travsport. Den ovanliga ovalen gör loppen svåra att jämföra rakt av med vanliga tusenmetersbanor.',
+  angle:'Ett långt upplopp kan ge starka avslutare tid att hinna fram. Vid autostart måste du också väga in den vinklade startbilsvingen och den breda banan.',
+  source:'Svensk Travsport – Tingsryd',url:'https://www.travsport.se/vara-travbanor/sodra-sverige/tingsryd'
+ },
+ 'östersund':{
+  summary:'Östersunds upplopp är 218 meter, vilket ger hästar med sparad speed tid att avsluta efter sista sväng. Utan open stretch behöver ekipagen bakom ledaren samtidigt få fritt spår.',
+  angle:'Fråga inte bara vem som spetsar, utan även vem som kan få rätt ryggar och sätta in sin attack i tid.',
+  source:'Svensk Travsport – Östersund',url:'https://www.travsport.se/vara-travbanor/norra-sverige/ostersund'
+ },
+ 'romme':{
+  summary:'Romme har 205 meters upplopp och vinklad startbilsvinge. Kombinationen gör både öppningsfasen och möjligheten att komma loss in på upploppet värda extra uppmärksamhet.',
+  angle:'Värdera startsnabbhet efter spår och hur loppet kan utvecklas om favoriten blir kvar utvändigt eller får ryggar.',
+  source:'Svensk Travsport – Romme',url:'https://www.travsport.se/vara-travbanor/mellersta-sverige/romme'
+ },
+ 'halmstad':{
+  summary:'Halmstad har 203 meters upplopp och förhållandevis gott utrymme vid startplatserna. I snabba autolopp kan positionen genom första sväng bli avgörande för hur mycket kraft som finns kvar till upploppet.',
+  angle:'Bedöm vilka som kan öppna snabbt utan att få en alltför tuff inledning. Banbredden i sig bevisar inte någon generell spårfördel.',
+  source:'Svensk Travsport – Halmstad',url:'https://www.travsport.se/vara-travbanor/sodra-sverige/halmstad'
+ }
 };
+// Transparent arithmetic mean from the 33 Swedish tracks listed at travstat.se/travbanor.
+// Tingsryd is 285 m according to its first-party Svenska Travsport page, not the
+// conflicting 218 m figure in the secondary table. Equal weight per track, not per race.
+const SWEDISH_TRACK_STRETCH_METERS=Object.freeze([
+ 114,227,200,200,207,200,182,177,178,161,203,160,190,207,157,192,200,
+ 177,140,205,187,175,200,193,285,184,200,156,180,105,205,175,218
+]);
+const SWEDISH_STRETCH_MEAN=Math.round(SWEDISH_TRACK_STRETCH_METERS.reduce((a,b)=>a+b,0)/SWEDISH_TRACK_STRETCH_METERS.length);
 function trackBriefEscape(text){return esc(text==null?'':String(text))}
 function trackFixedAnalysis(detail){
-  const key=String(detail.name||'').trim().toLocaleLowerCase('sv-SE').replace(/travet$|travbana$/,'').trim();
+  const key=String(detail.name||'').trim().toLocaleLowerCase('sv-SE')
+    .replace(/(?:travet|travbana|travbanan| hästsportarena)$/,'').trim();
   const note=TRACK_EDITORIAL[key]||null,p=detail.profile||{};
-  const home=Number(p.homeStretchM),width=Number(p.width2140M??p.width1640M),stretch=Number.isFinite(home)&&home>0?home:null;
-  const validWidth=Number.isFinite(width)&&width>0?width:null;
+  const home=p.homeStretchM==null?null:Number(p.homeStretchM);
+  const stretch=Number.isFinite(home)&&home>0?home:null;
+  const w=p.width2140M??p.width1640M;
+  const width=w!=null&&Number.isFinite(Number(w))&&Number(w)>0?Number(w):null;
   const open=p.openStretchLanes==null?null:Number(p.openStretchLanes);
-  const angled=p.angledMobileWing===true||p.angledMobileWing===1;
   const facts=[];
-  if(stretch!=null)facts.push('Upplopp: '+stretch+' m');
-  if(validWidth!=null)facts.push('Bredd: '+width.toLocaleString('sv-SE')+' m');
-  if(open!=null)facts.push('Open stretch: '+(open>0?open+' spår':'nej'));
-  if(p.angledMobileWing!=null)facts.push('Vinklad vinge: '+(angled?'ja':'nej'));
+  if(stretch!=null)facts.push(['Upplopp',stretch+' m']);
+  if(width!=null)facts.push(['Banbredd vid start',width.toLocaleString('sv-SE')+' m']);
+  if(open!=null)facts.push(['Open stretch',open>0?open+' spår':'Nej']);
+  if(p.angledMobileWing!=null)facts.push(['Vinklad vinge',p.angledMobileWing?'Ja':'Nej']);
   const sections=[];
-  if(stretch!=null){
-    const comparison=stretch>=205?'längre än':stretch<=175?'kortare än':'i närheten av';
-    sections.push(['Upplopp', 'Upploppet på '+stretch+' meter ligger '+comparison+' jämförelsepunkten cirka 190 meter för svenska travbanor. Det säger något om tillgänglig slutsträcka, men inte i sig hur ofta spets vinner.']);
-  }else if(detail.profileFactsReady===false)sections.push(['Upplopp','Verifierade banmått hämtas separat. Speltekniska slutsatser visas först när underlaget är tillgängligt.']);
-  if(open!=null)sections.push(['Positioner & open stretch',open>0?'Banan har '+open+' invändiga open stretch-spår. Rygg ledaren kan därmed få en friare väg på upploppet; faktisk vinstfrekvens måste grundas på loppresultat.':'Banan saknar open stretch enligt lagrade banfakta. Rygg ledaren behöver normalt en lucka för att få fri väg.']);
-  if(p.angledMobileWing!=null)sections.push(['Startförutsättningar',angled?'Vinklad startbilsvinge ändrar de geometriska förutsättningarna för ytterspåren bakom bilen. Faktiska spårfördelar kräver resultatdata per distans och startmetod.':'Ingen vinklad startbilsvinge är registrerad. Spårfördelar ska bedömas med verifierad statistik, inte antas utifrån detta.']);
-  if(validWidth!=null)sections.push(['Bredd & voltstart','Bredden vid start är '+width.toLocaleString('sv-SE')+' m. En bred startplats kan påverka utrymmet, men någon viss fördel i voltstart är inte belagd av banmåttet ensamt.']);
-  if(note)sections.unshift(['Spelteknisk profil',note.text]);
-  if(note?.study)sections.push(['Publicerad jämförelsestatistik',note.study]);
-  if(!sections.length)sections.push(['Underlag','Det finns ännu inte tillräckligt verifierade banfakta för en särskild spelteknisk profil. Vi visar inga påhittade spår- eller positionsfördelar.']);
-  const list=sections.map(([title,text])=>'<li><strong>'+trackBriefEscape(title)+'</strong>'+trackBriefEscape(text)+'</li>').join('');
-  const source=note?'<a target="_blank" rel="noopener noreferrer" href="'+note.url+'">'+trackBriefEscape(note.source)+'</a>':'<a target="_blank" rel="noopener noreferrer" href="https://www.travsport.se/svensk-travsport/travsporten-i-sverige/travbanorna">Svensk Travsport – banmått</a>';
-  const studySource=note?.studyUrl?' · <a target="_blank" rel="noopener noreferrer" href="'+note.studyUrl+'">ATG – daterad spelstatistik</a>':'';
-  return '<div class="track-analysis-card"><div class="track-analysis-card-head">Spelteknisk banprofil</div><div class="track-analysis-copy"><p class="track-brief-subtitle">Förberedd, källbelagd genomgång. Ingen tung beräkning när sidan öppnas.</p><div class="track-brief-facts">'+facts.map(x=>'<span>'+trackBriefEscape(x)+'</span>').join('')+'</div><ul class="track-brief-list">'+list+'</ul><div class="track-brief-source">Källor: '+source+studySource+'. Jämförelsepunkt för upplopp ca 190 m är en ungefärlig referens, inte en beräkning av alla banors aktuella medelvärde. För aktuella vinstfrekvenser per spår: se Spårstatistik.</div></div></div>';
+  if(note){
+    sections.push(['Banans karaktär',note.summary]);
+    sections.push(['Att tänka på i analysen',note.angle]);
+  }else if(stretch!=null){
+    const shape=stretch<SWEDISH_STRETCH_MEAN-10
+      ? 'Det relativt korta upploppet gör ett bra läge ur sista sväng extra viktigt.'
+      : stretch>SWEDISH_STRETCH_MEAN+15
+      ? 'Det relativt långa upploppet ger hästar längre tid att avsluta, förutsatt att de får fritt spår.'
+      : 'Upploppet ligger nära rikssnittet, så tempo och position väger ofta tyngre än just banlängden.';
+    sections.push(['Loppbild',shape+' Bedöm hur loppet kan köras, inte bara hästens tidigare placeringar.']);
+    if(open!=null&&open>0)sections.push(['Invändiga möjligheter','Banan har open stretch. Det gör rygg ledaren extra intressant när du bedömer tänkbar spetskörning.']);
+    if(p.angledMobileWing)sections.push(['Autostart','Vinklad startbilsvinge kan påverka vilka ekipage som kommer iväg snabbast från ytterspåren.']);
+  }else if(detail.profileFactsReady===false){
+    sections.push(['Banfakta','Banans mått hämtas separat. När de är tillgängliga visar vi också en jämförelse mot svenska banor.']);
+  }else{
+    sections.push(['Underlag','Tillräckligt verifierade banmått saknas för att dra en specifik spelteknisk slutsats här.']);
+  }
+  if(note?.study)sections.push(['Publicerad spelstatistik',note.study]);
+  const comparison=stretch==null?''
+    :'<div class="track-brief-comparison"><div class="track-brief-comparison-item"><small>Banans upplopp</small><strong>'+stretch+' m</strong></div><div class="track-brief-comparison-item"><small>Rikssnitt, 33 banor</small><strong>'+SWEDISH_STRETCH_MEAN+' m</strong></div><div class="track-brief-comparison-delta">'+(stretch===SWEDISH_STRETCH_MEAN?'I nivå med rikssnittet':Math.abs(stretch-SWEDISH_STRETCH_MEAN)+' m '+(stretch>SWEDISH_STRETCH_MEAN?'längre':'kortare'))+'</div></div>';
+  const pills=facts.length?'<div class="track-brief-facts">'+facts.map(([label,value])=>'<span><small>'+trackBriefEscape(label)+'</small><strong>'+trackBriefEscape(value)+'</strong></span>').join('')+'</div>':'';
+  const narrative=sections.map(([title,text])=>'<section class="track-brief-section"><h3>'+trackBriefEscape(title)+'</h3><p>'+trackBriefEscape(text)+'</p></section>').join('');
+  const source=note?'<a target="_blank" rel="noopener noreferrer" href="'+note.url+'">'+trackBriefEscape(note.source)+'</a>':'';
+  const sourceMean='<a target="_blank" rel="noopener noreferrer" href="https://travstat.se/travbanor/">Banmått för 33 svenska banor</a> · <a target="_blank" rel="noopener noreferrer" href="https://www.travsport.se/vara-travbanor/sodra-sverige/tingsryd">Tingsryd (Svensk Travsport)</a>';
+  const studySource=note?.studyUrl?'<a target="_blank" rel="noopener noreferrer" href="'+note.studyUrl+'">ATG:s historiska analys</a>':'';
+  const sources=[source,studySource,sourceMean].filter(Boolean).join(' · ');
+  return '<article class="track-analysis-card track-brief">'
+    +'<div class="track-brief-header"><h2>Spelteknisk bananalys</h2><p>Banans förutsättningar och vad de kan betyda för loppbilden.</p></div>'
+    +comparison+pills
+    +'<div class="track-brief-narrative">'+narrative+'</div>'
+    +'<footer class="track-brief-source"><strong>Källor och jämförelse</strong><div>'+sources+'</div><p>Rikssnittet är ett oviktat medelvärde av publicerade upploppsmått för 33 svenska banor (avrundat). En sekundär källa anger 218 m för Tingsryd; här används Svensk Travsports 285 m. Uppgifter kan ändras över tid. Historiska spårresultat är inte individuella vinstprognoser.</p></footer>'
+    +'</article>';
 }
 
 function trackAnalysisFiltersFor(detail){const key=trackFilterKey(detail.id);if(!state.trackAnalysisFilters[key])state.trackAnalysisFilters[key]={startMethod:'all',distanceGroup:'all'};return state.trackAnalysisFilters[key]}
