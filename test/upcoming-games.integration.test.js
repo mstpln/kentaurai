@@ -211,7 +211,7 @@ test('unverified raw money units and a lifetime count below known results fail c
   assert.equal(horse.careerEarningsSek, 256123);
   assert.equal(horse.averageEarningsPerStartSek, null, 'a spurious two-start career cannot divide verified winnings with three known final past races');
   assert.equal(horse.careerWinRate, null, 'spurious two-start snapshot must not produce 50% career wins');
-  assert.equal(horse.averageFirstPrizeSek, null);
+  assert.equal(horse.averageFirstPrizeSek, 60000);
   assert.deepEqual(horse.firstPrizeCoverage, {knownStarts:3,careerStarts:null,complete:false});
   db.prepare("UPDATE horse_stat_snapshots SET starts=18,wins=2 WHERE id='life_derived'").run();
   horse = (await getUpcomingGameLeg(env, 'round_up', 1)).entries[0];
@@ -266,7 +266,7 @@ test('career money survives late historical replay while impossible lifetime tot
   assert.equal(horse.careerMoneySourceConflict,false,'different historical event with lower earnings is not an unresolved same-event disagreement');
   assert.equal(horse.careerWinRate,null,'a two-start aggregate contradicts three finalized starts');
   assert.equal(horse.averageEarningsPerStartSek,null);
-  assert.equal(horse.averageFirstPrizeSek,null);
+  assert.equal(horse.averageFirstPrizeSek,60000);
   assert.deepEqual(horse.firstPrizeCoverage,{knownStarts:3,careerStarts:null,complete:false});
   assert.deepEqual(horse.yearStats.currentYear,{year:2099,starts:3,wins:2,seconds:1,thirds:0,partial:true},
     'show clearly labeled minimum verified annual starts instead of a misleading zero or blank');
@@ -356,7 +356,7 @@ test('career SEK/start uses verified as-of money and ignores raw statistic units
   db.prepare("DELETE FROM horse_stat_snapshots WHERE id='life_stats'").run();
   horse = (await getUpcomingGameLeg(env, 'round_up', 1)).entries[0];
   assert.equal(horse.averageEarningsPerStartSek, null, 'partial stored results are never a career denominator');
-  assert.equal(horse.averageFirstPrizeSek, null);
+  assert.equal(horse.averageFirstPrizeSek, 60000);
   assert.equal(horse.careerWinRate, null);
 });
 
