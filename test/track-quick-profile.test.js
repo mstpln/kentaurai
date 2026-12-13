@@ -30,7 +30,10 @@ test('static track summary separates verified measurements and dated external ex
   const end=source.indexOf('function trackAnalysisFiltersFor(detail)',start);
   assert.ok(start>0&&end>start);
   const context=createContext({esc:value=>String(value).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;')});
-  new Script(source.slice(start,end)+'\nthis.build=trackFixedAnalysis;').runInContext(context);
+  new Script(source.slice(start,end)+'\nthis.build=trackFixedAnalysis;this.keys=Object.keys(TRACK_EDITORIAL);').runInContext(context);
+  assert.equal(context.keys.length,33,'all Swedish tracks have individual game-oriented descriptions');
+  assert.match(context.build({name:'Visby',profile:{homeStretchM:156}}),/smal bana/);
+  assert.match(context.build({name:'Rättvik',profile:{homeStretchM:187}}),/vinklad startbilsvinge/);
   const detail={name:'Åby',profile:{homeStretchM:180,width2140M:22.3,openStretchLanes:2,angledMobileWing:false}};
   const html=context.build(detail);
   assert.match(html,/Banans upplopp/);
