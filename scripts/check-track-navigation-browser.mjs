@@ -22,8 +22,8 @@ html=enhanceTravdataHtml(html);
 
 function mocks(){
   window.__qaErrors=[];window.__qaCalls=[];
-  window.addEventListener('error',e=>{window.__qaErrors.push('js_error');});
-  window.addEventListener('unhandledrejection',e=>{window.__qaErrors.push('promise_error');});
+  window.addEventListener('error',e=>{window.__qaErrors.push(String(e.message||'error').slice(0,350));});
+  window.addEventListener('unhandledrejection',e=>{window.__qaErrors.push(String(e.reason?.stack||e.reason||'unhandled').slice(0,500));});
   window.fetch=async (input,options={})=>{
     const url=new URL(typeof input==='string'?input:input.url,location.href);
     const path=url.pathname;
@@ -86,6 +86,7 @@ async function run(){
  }catch(e){result.failure=String(e.message).slice(0,100);}
  result.apiCalls=window.__qaCalls.filter(x=>x.startsWith('/app/api/tracks')).map(x=>x.replace(/synthetic-track-1/g,'sample'));
  result.errors=window.__qaErrors.slice(0,10);
+ result.view=(document.getElementById('app')?.textContent||'').trim().slice(0,350);
  result.passed=!result.failure && result.errors.length===0 &&
     ['track_heading','track_tabs','coverage_hydration','profile_facts_hydration'].every(x=>result.checks.includes(x));
  document.getElementById('qa-result').textContent=JSON.stringify(result);
