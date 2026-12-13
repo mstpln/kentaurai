@@ -368,7 +368,7 @@ function metric(label,value,recordContext){
  const place=recordContext?.placing,track=recordContext?.trackName;
  const valid=Number.isSafeInteger(place)&&place>=1&&typeof track==='string'&&track.trim();
  const shade=place===1?'p1-result-win':place>=4?'p1-result-dq':'';
- const detail=valid?'<div class="p1-horse-metric-sub p1-record-context"><span class="p1-record-place '+shade+'">'+esc1(place)+'</span> - '+esc1(track)+'</div>':'';
+ const detail=valid?'<div class="p1-horse-metric-sub p1-record-context"><span class="p1-record-place'+(shade?' '+shade:'')+'">'+esc1(place)+'</span> - '+esc1(track)+'</div>':'';
  return '<div class="p1-horse-metric"><small>'+label+'</small><strong>'+esc1(value)+'</strong>'+detail+'</div>';
 }
 function formHtml(values){if(!Array.isArray(values)||!values.length)return '<span>–</span>';return values.map((value,index)=>{const segs=resultFormSegments(value);const result=segs.map(seg=>'<span class="p1-result '+(seg.kind==='win'?'p1-result-win':seg.kind==='gallop'?'p1-gallop':seg.kind==='disqualified'?'p1-result-dq':'')+'">'+esc1(seg.text)+'</span>').join('');return (index?'<span>-</span>':'')+result}).join('')}
