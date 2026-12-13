@@ -36,7 +36,10 @@ function mocks(){
         profile:{lapLengthM:1000,homeStretchM:200,surface:'sand',evidence:{}},profileFactsReady:false,
         coverageReady:false,coverage:{races:null,starts:null},distanceGroups:[]};
     }else if(path.endsWith('/profile-facts')){
-      response={profile:{lapLengthM:1000,homeStretchM:200,width1640M:20,evidence:{hasVerified:true}}};
+      response={profile:{lapLengthM:1000,homeStretchM:200,width1640M:20,startNotes:'Synthetic track start notes',
+        firstTurnDistances:[{raceDistanceM:2140,startMethod:'auto',distanceToFirstTurnM:360,evidenceType:'verified'},
+          {raceDistanceM:1640,startMethod:'volt',distanceToFirstTurnM:230,evidenceType:'calculated'}],
+        evidence:{hasVerified:true,latestVerifiedAt:'2026-09-10T09:00:00Z'}}};
     }else if(path.endsWith('/coverage')){
       response={coverage:{races:22,racesWithResults:20,starts:100,resultStarts:95,firstRaceDate:'2025-01-01',
         lastRaceDate:'2026-01-01',homeTrainers:null},distanceGroups:[{key:'2140',label:'2140 m',starts:100}]};
@@ -80,6 +83,15 @@ async function run(){
    const profileHead=document.querySelector('.track-fact-block h3');
    if(profileHead){const style=getComputedStyle(profileHead);if(style.backgroundColor!=='rgb(238, 242, 250)'||style.color!=='rgb(10, 0, 71)')throw Error('track_header_contrast');}
    result.checks.push('light_track_headers');
+   const note=document.querySelector('.track-description');
+   const evidenceLabel=document.querySelector('.track-source-line b');
+   const profileText=document.querySelector('#trackTabBody')?.textContent||'';
+   if(!note||getComputedStyle(note).color!=='rgb(52, 57, 85)')throw Error('track_note_contrast');
+   if(!evidenceLabel||getComputedStyle(evidenceLabel).color!=='rgb(52, 57, 85)')throw Error('track_evidence_contrast');
+   if(profileText.includes('Verifierat')||document.querySelector('.track-status-mini'))throw Error('redundant_verified_badge');
+   const calculatedNote=document.querySelector('.track-calculated-note');
+   if(!calculatedNote||getComputedStyle(calculatedNote).color!=='rgb(84, 90, 117)')throw Error('calculated_note_contrast');
+   result.checks.push('track_subtle_text_contrast');
    if(document.querySelector('[data-track-tab="home"]'))throw Error('obsolete_home_tab');
    const analysis=document.querySelector('[data-track-tab="analysis"]');analysis.click();
    await until('static_profile',()=>document.querySelector('#trackTabBody')?.textContent.includes('Spelteknisk bananalys'));
@@ -91,6 +103,10 @@ async function run(){
    const panelStyle=getComputedStyle(brief),headerStyle=getComputedStyle(briefHeader);
    if(panelStyle.backgroundColor!=='rgb(255, 255, 255)'||headerStyle.color!=='rgb(10, 0, 71)')throw Error('brief_contrast');
    if(brief.scrollWidth>brief.clientWidth+2)throw Error('brief_horizontal_overflow');
+   const factGrid=document.querySelector('.track-brief-facts');
+   if(!factGrid||getComputedStyle(factGrid).display!=='grid')throw Error('fact_cards_not_grid');
+   const factChip=factGrid.querySelector('span');
+   if(!factChip||getComputedStyle(factChip).backgroundColor!=='rgb(255, 255, 255)')throw Error('fact_card_incorrect_surface');
    if(!brief.textContent.includes('Rikssnitt, 33 banor'))throw Error('missing_national_average');
    result.checks.push('brief_readability');
    const lane=document.querySelector('[data-track-tab="lanes"]');lane.click();

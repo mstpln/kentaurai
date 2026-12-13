@@ -11,6 +11,8 @@ test('track cards have readable light theme with no obsolete black headers',()=>
   assert.match(html,/\.track-fact-block h3,\.track-analysis-card-head\{background:#EEF2FA!important/);
   assert.match(html,/color:#0A0047!important/);
   assert.match(html,/\.track-detail-icon\{background:#EEF2FA!important/);
+  assert.match(html,/\.track-brief-facts\{padding:10px 20px;display:grid/);
+  assert.doesNotMatch(html,/\.track-brief-facts\{display:flex/);
   for(const script of html.matchAll(/<script(?:\s[^>]*)?>([\s\S]*?)<\/script>/g)) {
     if(script[1].trim())assert.doesNotThrow(()=>new Script(script[1]));
   }

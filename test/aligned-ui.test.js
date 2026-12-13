@@ -87,8 +87,9 @@ test('Bana profile keeps physical facts separate from the dedicated Bananalys ta
   assert.match(html, /trackFactBlock\('Till första sväng'/);
   assert.match(html, /trackFactBlock\('Kurvradier'/);
   assert.match(html, /trackFactBlock\('Dosering'/);
-  assert.match(html, /Beräknat/);
-  assert.match(html, /Verifierat/);
+  assert.match(html, /track-calculated-note/);
+  assert.doesNotMatch(html, /<em class=\"track-status-mini\">Verifierat<\/em>/);
+  assert.doesNotMatch(html, /\.track-status-mini\{/);
   assert.match(html, /Datagrund/);
   assert.match(html, /M20 20v-7a4 4 0 0 0-4-4H4/);
   assert.doesNotMatch(html, /↩ <span>Banor<\/span>/);
