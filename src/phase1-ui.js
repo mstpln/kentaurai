@@ -360,7 +360,7 @@ function horseCard(e,round,leg,isDemo){
  const recordPlace=record?.placing;
  const recordTrack=record?.trackName;
  const recordYear=record?.year;
- const recordContext=Number.isSafeInteger(recordPlace)&&recordPlace>0&&typeof recordTrack==='string'&&recordTrack.trim()
+ const recordContext=Number.isSafeInteger(recordPlace)&&recordPlace>=0&&typeof recordTrack==='string'&&recordTrack.trim()
    &&Number.isSafeInteger(recordYear)&&recordYear>=1800&&recordYear<=2999
    &&record?.raceEntryId?{placing:recordPlace,trackName:recordTrack.trim(),year:recordYear}:null;
  const stats=!horseId?'<div class="p1-small">Häst-ID saknas. Historik och form kan inte kopplas till starten.</div>':'<div class="p1-horse-stats">'+formMetric+metric('Första 200',pace1(e.first200??e.fastestFirst200?.value))+metric('Sista 400',pace1(e.last400??e.fastestLast400?.value))+metric('Rekord',pace1(record?.value??record),recordContext)+'</div>';
@@ -368,9 +368,9 @@ function horseCard(e,round,leg,isDemo){
 }
 function metric(label,value,recordContext){
  const place=recordContext?.placing,track=recordContext?.trackName,year=recordContext?.year;
- const valid=Number.isSafeInteger(place)&&place>=1&&typeof track==='string'&&track.trim()
+ const valid=Number.isSafeInteger(place)&&place>=0&&typeof track==='string'&&track.trim()
    &&Number.isSafeInteger(year)&&year>=1800&&year<=2999;
- const shade=place===1?'p1-result-win':place>=4?'p1-result-dq':'';
+ const shade=place===1?'p1-result-win':place===0||place>=4?'p1-result-dq':'';
  const detail=valid?'<div class="p1-horse-metric-sub p1-record-context"><span class="p1-record-place'+(shade?' '+shade:'')+'">'+esc1(place)+'</span> - '+esc1(track)+' '+esc1(year)+'</div>':'';
  return '<div class="p1-horse-metric"><small>'+label+'</small><strong>'+esc1(value)+'</strong>'+detail+'</div>';
 }
