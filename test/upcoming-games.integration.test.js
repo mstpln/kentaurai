@@ -342,6 +342,19 @@ test('known first-prize mean excludes missing prizes without minimum sample requ
   assert.deepEqual(horse.firstPrizeCoverage, { knownStarts:2, careerStarts:3, complete:false });
 });
 
+test('first-prize mean works with one known race and shows unknown only for zero known races',async()=>{
+  const {env,db}=createTestEnv();seedUpcoming(db);
+  db.prepare("INSERT INTO horse_stat_snapshots(id,horse_id,observed_at,snapshot_scope,starts,source_record_id) VALUES('sample_one','horse_1','2099-09-19T09:05:00Z','life',32,'src_current')").run();
+  db.prepare("UPDATE races SET first_prize_sek=NULL WHERE id IN ('hist_auto_weekday','hist_volt_fast')").run();
+  let horse=(await getUpcomingGameLeg(env,'round_up',1)).entries[0];
+  assert.equal(horse.averageFirstPrizeSek,120000);
+  assert.deepEqual(horse.firstPrizeCoverage,{knownStarts:1,careerStarts:32,complete:false});
+  db.prepare("UPDATE races SET first_prize_sek=NULL WHERE id='hist_auto_high'").run();
+  horse=(await getUpcomingGameLeg(env,'round_up',1)).entries[0];
+  assert.equal(horse.averageFirstPrizeSek,null);
+  assert.deepEqual(horse.firstPrizeCoverage,{knownStarts:0,careerStarts:32,complete:false});
+});
+
 test('career SEK/start uses verified as-of money and ignores raw statistic units', async () => {
   const { env, db } = createTestEnv();
   seedUpcoming(db);
