@@ -187,7 +187,7 @@ export function compareExtendedHorseCards(cards,raw,leg,evidence){
     // Attribution is allowed only when the selected record pace is found in
     // an eligible final result; a faster snapshot record has unknown origin.
     const origin=expectedRecord==null?null:qualifyingResults.find(x=>pace(x.km_time)===expectedRecord);
-    const originPlace=Number.isSafeInteger(origin?.placing)&&origin.placing>0?origin.placing:null;
+    const originPlace=Number.isSafeInteger(origin?.placing)&&origin.placing>=0?origin.placing:null;
     const originTrack=typeof origin?.track_name==='string'&&origin.track_name.trim()?origin.track_name.trim():null;
     const originYear=typeof origin?.race_date==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(origin.race_date)
       ?Number(origin.race_date.slice(0,4)):null;
