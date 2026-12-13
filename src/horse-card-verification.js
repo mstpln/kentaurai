@@ -202,7 +202,9 @@ export async function diagnoseHorseCards(env,now=new Date(),{readFacts=readCurre
       const year=Number(round.round_date.slice(0,4));
       const knownAnnual=linked.some(card=>card.annualSourceConflicts?.prevYear||card.annualSourceConflicts?.currentYear)
         ?await readAnnualLowerBounds(env,round,cutoff,year):new Map();
-      const comparison=compareHorseCardSample(linked,raw,year,knownAnnual);
+      // Arithmetic and card-shape invariants apply to every visible starter;
+      // source-backed identity comparisons remain unknown for null horse IDs.
+      const comparison=compareHorseCardSample(entries,raw,year,knownAnnual);
       const report={sampleAvailable:true,...comparison,cards:entries.length,
         linkedEntries:linked.length,unlinkedEntries:unlinked,identityOnly:linked.length===0};
       if(raw?.mappedHorses&&linked.some(card=>!raw.mappedHorses.has(card.horseId)))report.invariantFailures++;
