@@ -94,6 +94,14 @@ test('extended verification detects wrong first-prize arithmetic, telemetry, for
   assert.equal(report.earningsMedian.matched,1);
   assert.equal(report.earningsCoverage.matched,1);
   assert.equal(report.record.matched,1);
+  const unplacedEvidence={...evidence,prior:new Map([['synthetic-entry',
+    prior.map((row,i)=>i===0?{...row,placing:0}:row)]])};
+  const zeroRecord={...card,matchingRecord:{...card.matchingRecord,placing:0}};
+  const zeroReport=compareExtendedHorseCards([zeroRecord],raw,{distanceM:2140,startMethod:'auto'},unplacedEvidence);
+  assert.equal(zeroReport.record.matched,1,'independent QA accepts a source-backed unplaced record');
+  const unknownRecord={...card,matchingRecord:{...card.matchingRecord,placing:null}};
+  const unknownReport=compareExtendedHorseCards([unknownRecord],raw,{distanceM:2140,startMethod:'auto'},unplacedEvidence);
+  assert.equal(unknownReport.record.mismatched,1,'missing placement must not pass as official zero');
   assert.doesNotMatch(JSON.stringify(report),/synthetic-horse|previous-1|20000/);
   card.medianFirstPrizeSek=30000;card.medianEarningsPerStartSek=10000;
   card.matchingRecord.placing=4;card.fastestFirst200.value='0.00,0';
