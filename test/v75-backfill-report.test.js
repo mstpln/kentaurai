@@ -181,7 +181,10 @@ test('recovery repairs pre-existing reference results before completion and repo
     const url=new URL(rawUrl);
     requested.push(url.pathname);
     const json=value=>new Response(JSON.stringify(value),{headers:{'content-type':'application/json'}});
-    if(url.pathname.includes('/calendar/day/')) return json({date:DATE,tracks:[],games:{V75:[{id:GAME,races:game.races.map(race=>race.id)}]}});
+    if(url.pathname.includes('/calendar/day/')) return json({
+      date:DATE,tracks:[{id:77,countryCode:'SE',sport:'trot',races:game.races.map(race=>({id:race.id}))}],
+      games:{V75:[{id:GAME,races:game.races.map(race=>race.id)}]}
+    });
     if(url.pathname.includes('/games/')) return json(game);
     if(url.pathname.includes('/races/')) {
       const race=structuredClone(game.races.find(item=>url.pathname.endsWith(item.id)));

@@ -237,7 +237,7 @@ test('external workflow exposes independent Step 1, Step 2 and registration cont
 
   const step1Prompt = getExternalAnalysisStep1Prompt('openai');
   assert.match(step1Prompt, /Marknadsblind sportslig analys/);
-  assert.match(step1Prompt, /V75 har 7, V85\/V86 har 8/);
+  assert.match(step1Prompt, /V75\/GS75 har 7, V85\/V86 har 8/);
   assert.doesNotMatch(step1Prompt, /samtliga 8 avdelningar/);
   assert.doesNotMatch(getRegistrationPrompt('openai'), /legs ska innehålla exakt 8/);
   assert.match(step1Prompt, /Bygg inget spelsystem/);

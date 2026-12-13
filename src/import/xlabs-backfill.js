@@ -5,6 +5,7 @@ import { ensureXlabsIntervalsForSource } from './xlabs-interval-repair.js';
 import { normalizeCapturedXlabsPositionReconstruction } from '../xlabs-position-reconstruction-v1.js';
 import { XLABS_SOURCE_GAP_QUALITY, markXlabsSourceGap, xlabsTelemetrySourceGap } from './xlabs-source-gap.js';
 import { activeGameIdsFromCalendar } from './official-live-scheduled.js';
+import { classifyCalendarGameSport } from './official-sport.js';
 import { captureXlabsDate, validateXlabsDate } from '../provider/xlabs.js';
 import { captureReferencedXlabsScript, XLABS_SCRIPT_SELECTOR_VERSION } from '../provider/xlabs-script.js';
 import { inspectCapturedXlabs } from '../routes/xlabs-inspection.js';
@@ -257,10 +258,10 @@ async function dailyGameRacesForDate(env, date) {
     JOIN track_external_ids tx ON tx.track_id = r.track_id
     WHERE gr.round_date = ?
       AND r.race_date = ?
-      AND gr.game_type IN ('V75', 'V85', 'V86')
+      AND gr.game_type IN ('V75', 'V85', 'V86', 'GS75')
       AND (gr.game_type <> 'V75' OR gr.round_date >= ?)
       AND (
-        gr.game_type IN ('V75', 'V86')
+        gr.game_type IN ('V75', 'V86', 'GS75')
         OR EXISTS (SELECT 1 FROM systems s WHERE s.game_round_id=gr.id)
         OR EXISTS (SELECT 1 FROM travdata_manual_systems tm WHERE tm.game_round_id=gr.id AND tm.deleted_at IS NULL)
       )
@@ -330,7 +331,7 @@ async function storedSettledRoundReadiness(env, date, roundId = null) {
               JOIN race_results rr ON rr.race_entry_id=re.id AND rr.placing=1
               WHERE re.race_id=gl.race_id)=1) settled_legs
     FROM game_rounds gr
-    WHERE gr.round_date=? AND gr.game_type IN ('V75','V85','V86')
+    WHERE gr.round_date=? AND gr.game_type IN ('V75','V85','V86','GS75')
       AND (gr.game_type <> 'V75' OR gr.round_date >= ?)
       AND (
         EXISTS (SELECT 1 FROM systems s WHERE s.game_round_id=gr.id)
@@ -360,6 +361,21 @@ async function dailyOfficialReadiness(env, date) {
     return stored || { ready:false,reason:'calendar_missing',gameCount:null,pendingGameCount:null };
   }
   const payload = await readJsonSource(env, calendar, 'official calendar');
+  // A published V75/V86/GS75 with unknown sport is not an empty racing day.
+  // Wait within the existing bounded daily prerequisite policy; never mark it
+  // completed and never issue an X-Labs request for unverified racing.
+  for (const type of ['V75','V86','GS75']) {
+    const listed = payload.games?.[type];
+    if (listed == null) continue;
+    if (!Array.isArray(listed)) throw new Error('official calendar game list is unverified');
+    for (const game of listed) {
+      if (!game?.id) continue; // scheduled but not yet published
+      if (classifyCalendarGameSport(payload, game).status === 'unverified') {
+        return { ready:false, reason:'calendar_sport_unverified',
+          gameCount:null, pendingGameCount:null };
+      }
+    }
+  }
   const gameIds = activeGameIdsFromCalendar(payload, date);
   if (gameIds.length === 0) return stored || { ready:true,gameCount:0,pendingGameCount:0 };
 

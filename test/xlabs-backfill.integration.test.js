@@ -54,6 +54,8 @@ function seedDailyV86OfficialState(db, objects, { gameQuality = 'normalized_veri
   const calendarKey = 'raw/official_provider/calendar.json';
   const calendarPayload = {
     date: DATE,
+    tracks: [{ id:7,countryCode:'SE',sport:'trot',
+      races:Array.from({ length:8 },(_,index)=>({id:`${DATE}_7_${index + 5}`})) }],
     games: {
       V86: [{
         id: GAME_ID,
