@@ -7,7 +7,8 @@ export const OFFICIAL_CORRECTIONS=Object.freeze({
   'umåker':Object.freeze({home_stretch_m:190,source_url:'https://www.travsport.se/vara-travbanor/norra-sverige/umaker'}),
   'örebro':Object.freeze({home_stretch_m:178,source_url:'https://www.travsport.se/vara-travbanor/mellersta-sverige/orebro'}),
   'romme':Object.freeze({angled_mobile_wing:0,source_url:'https://www.travsport.se/vara-travbanor/mellersta-sverige/romme'}),
-  'rättvik':Object.freeze({angled_mobile_wing:0,source_url:'https://www.travsport.se/vara-travbanor/mellersta-sverige/rattvik'})
+  'rättvik':Object.freeze({angled_mobile_wing:0,source_url:'https://www.travsport.se/vara-travbanor/mellersta-sverige/rattvik'}),
+  'tingsryd':Object.freeze({home_stretch_m:285,angled_mobile_wing:1,source_url:'https://www.travsport.se/vara-travbanor/sodra-sverige/tingsryd'})
 });
 
 export function getOfficialTrackCorrection(track){
