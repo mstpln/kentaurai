@@ -171,7 +171,7 @@ async function payoutRows(env,gameType) {
        WHERE ss.system_id=${PRIMARY_SYSTEM_ID}) AS correct_legs
     FROM game_rounds gr
     JOIN game_round_final_results gfr ON gfr.game_round_id=gr.id
-    WHERE gr.game_type IN ('V75','V85','V86')
+    WHERE gr.game_type IN ('V75','V85','V86','GS75')
       AND ${PRIMARY_SYSTEM_ID} IS NOT NULL
       AND (SELECT COUNT(*) FROM game_legs shape WHERE shape.game_round_id=gr.id)=${gameLegCountSql()}
       AND (SELECT COUNT(*) FROM game_legs settled WHERE settled.game_round_id=gr.id

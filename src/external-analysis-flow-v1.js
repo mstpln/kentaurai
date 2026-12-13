@@ -171,7 +171,7 @@ export async function loadRoundIdentity(env, roundId) {
   if (!env?.DB) throw new Error('DB is not configured');
   const id = requiredText(roundId, 'round_id', 200);
   const round = await env.DB.prepare(
-    "SELECT id,game_type,round_date,scheduled_start_at,bet_stop_at,status,(SELECT COUNT(*) FROM game_legs gl WHERE gl.game_round_id=game_rounds.id) AS leg_count FROM game_rounds WHERE id=? AND game_type IN ('V75','V85','V86') LIMIT 1"
+    "SELECT id,game_type,round_date,scheduled_start_at,bet_stop_at,status,(SELECT COUNT(*) FROM game_legs gl WHERE gl.game_round_id=game_rounds.id) AS leg_count FROM game_rounds WHERE id=? AND game_type IN ('V75','V85','V86','GS75') LIMIT 1"
   ).bind(id).first();
   if (!round) throw new Error('V75/V85/V86/GS75 round was not found');
   const legCount = getGameLegCount(round.game_type);

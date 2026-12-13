@@ -29,7 +29,7 @@ import { createTestEnv } from './helpers/d1.js';
 const ROUND_ID = 'external-round';
 
 function seedRound(db, gameType = 'V85') {
-  const legCount = gameType === 'V75' ? 7 : 8;
+  const legCount = ['V75','GS75'].includes(gameType) ? 7 : 8;
   db.prepare("INSERT INTO tracks (id,canonical_name,country_code) VALUES ('external-track','Synthetic Track','SE')").run();
   db.prepare("INSERT INTO track_external_ids (track_id,source_type,external_id) VALUES ('external-track','official','901')").run();
   db.prepare("INSERT INTO game_rounds (id,game_type,round_date,scheduled_start_at,bet_stop_at,status) VALUES (?, ?,'2099-09-20','2099-09-20T14:00:00Z','2099-09-20T13:55:00Z','upcoming')").run(ROUND_ID, gameType);
@@ -560,6 +560,51 @@ test('V75 external workflow calculates seven-leg cost and full-hit results throu
   db.prepare('UPDATE game_round_final_results SET highest_payout_sek=1250 WHERE game_round_id=?').run(ROUND_ID);
   db.prepare("DELETE FROM race_results WHERE race_entry_id='external-entry-7-1'").run();
   assert.equal((await getGameStatistics(env,{gameType:'V75'})).payoutPerformance[0].rounds,0,'partially settled V75 is not a six-right result');
+});
+
+
+test('GS75 external Step 1, market, registration, results and payout statistics work end to end', async () => {
+  const {env,db}=createTestEnv();
+  seedRound(db,'GS75');
+  const rounds=await listExternalAnalysisRounds(env,'analysis');
+  assert.equal(rounds.length,1);
+  assert.equal(rounds[0].gameType,'GS75');
+  assert.equal(rounds[0].legCount,7);
+  const market=await buildMarketInput(env,ROUND_ID,'2099-09-20T11:00:00Z');
+  assert.equal(market.entry_map.length,7);
+  assert.equal(market.market.betting.length,14);
+  assert.equal(market.system_policy.game_type,'GS75');
+  assert.equal(market.system_policy.line_price_sek,1);
+  assert.equal(market.system_policy.exact_spike_count,3);
+  const registration=await buildRegistrationContext(env,ROUND_ID);
+  assert.equal(registration.legs.length,7);
+  assert.equal(registration.system_policy.line_price_sek,1);
+  const context=await buildExternalEvidenceContext(env,ROUND_ID,{purpose:'analysis'});
+  assert.equal(context.round.game_type,'GS75');
+
+  const payload=await withProvenance(env,validPayload(7));
+  const imported=await importRecordedSystem(env,payload,{now:'2099-09-20T11:30:00Z'});
+  assert.equal(imported.systems[0].row_count,16);
+  assert.equal(imported.systems[0].cost_sek,16);
+  assert.equal(imported.systems[0].spike_count,3);
+  assert.equal((await importRecordedSystem(env,structuredClone(payload))).reused,true);
+
+  settleRound(db,7);
+  const detail=await getGameHistoryDetail(env,ROUND_ID);
+  assert.equal(detail.systems[0].resultComplete,true);
+  assert.equal(detail.systems[0].correctLegs,7);
+  assert.equal(detail.systems[0].legCount,7);
+  const summary=await getGameHistorySummary(env);
+  assert.equal(summary.gs75.fullHits,1);
+  assert.equal(summary.gs75.completedRounds,1);
+  const stats=await getGameStatistics(env,{gameType:'GS75'});
+  assert.equal(stats.spikes.total,3);
+  assert.equal(stats.kentaurai.byRank.find(row=>row.label==='1').winners,7);
+
+  db.prepare("INSERT INTO game_round_final_results (game_round_id,game_type,source_record_id,captured_at,status,payouts_json,highest_payout_level,highest_payout_sek) VALUES (?,'GS75','external-result-source','2099-09-20T16:00:00Z','results','{}',7,1250)").run(ROUND_ID);
+  const payouts=await getGameStatistics(env,{gameType:'GS75'});
+  assert.equal(payouts.payoutPerformance[0].correct7,1);
+  assert.equal(payouts.payoutPerformance[0].correct8,0);
 });
 
 test('V75 external registration rejects extra or missing legs and still requires exactly three spikes', async () => {
