@@ -5,7 +5,7 @@
   the median of each horse's verified *own race payouts* for "Intjänat
   median"; a career total divided by starts is a mean and cannot supply it.
   Unknown race payouts remain null; real zero payouts count as observed.
-- The record-time fact gains a race placement and a canonical track name
+- The record-time fact gains a race placement, a canonical track name and the race year
   only when its chosen as-of pace is evidenced in an eligible prior finalized
   race. Unattributed official record-snapshot times retain null provenance.
   Color placement 1 green, 2/3 neutral and 4+ red in the same palette as
