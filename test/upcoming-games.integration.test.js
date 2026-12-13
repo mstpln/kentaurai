@@ -694,6 +694,9 @@ for (const gameType of ['V75','V86']) test(gameType+' card independently restore
 
 test('horse form score excludes pending and after-cutoff results',async()=>{
   const {env,db}=createTestEnv();seedUpcoming(db);
+  // This form test exercises the cutoff, not eligibility of legacy 'final' rows.
+  // Declare synthetic historical results official before assigning the controlled source.
+  db.prepare("UPDATE race_results SET result_status='official' WHERE result_status='final'").run();
   db.prepare("UPDATE race_results SET source_record_id='src_current' WHERE source_record_id IS NULL").run();
   let result=await getUpcomingLegHorseForms(env,'round_up',1,{asOfDate:'2099-09-20'});
   assert.equal(result.forms[0].usedStarts,3);
@@ -778,8 +781,9 @@ test('expanded distance stats use actual start distance including handicap; hist
   assert.equal(facts.metrics.rolling12Months.wins,1);
 });
 
-test('the card and form evidence use the same distinct last five final starts across New Year',async()=>{
+test('the card and form evidence use the same distinct last five official starts across New Year',async()=>{
   const {env,db}=createTestEnv();seedUpcoming(db);
+  db.prepare("UPDATE race_results SET result_status='official' WHERE result_status='final'").run();
   db.prepare("UPDATE game_rounds SET round_date='2100-01-03',bet_stop_at='2100-01-03T15:00:00Z',scheduled_start_at='2100-01-03T16:00:00Z' WHERE id='round_up'").run();
   db.prepare("UPDATE races SET race_date='2100-01-03',scheduled_start_at='2100-01-03T16:00:00Z' WHERE id LIKE 'race_%'").run();
   db.prepare("UPDATE race_results SET source_record_id='src_current' WHERE source_record_id IS NULL").run();
@@ -790,7 +794,7 @@ test('the card and form evidence use the same distinct last five final starts ac
   assert.equal(card.recentStarts[0].race_date,'2099-06-01');
   assert.equal(card.recentStarts[0].track_name,'Synthetic Park');
   assert.equal(card.recentStarts[0].driver_name,'Synthetic Driver');
-  assert.equal(card.recentStarts[0].result_status,'final');
+  assert.equal(card.recentStarts[0].result_status,'official');
   db.prepare("UPDATE race_results SET result_status='pending' WHERE race_entry_id='hist_auto_high_entry'").run();
   const after=(await getUpcomingGameLeg(env,'round_up',1)).entries[0];
   const afterForm=(await getUpcomingLegHorseForms(env,'round_up',1,{asOfDate:'2100-01-03',includeEvidence:true})).forms[0];
@@ -799,8 +803,9 @@ test('the card and form evidence use the same distinct last five final starts ac
 });
 
 
-test('form and expanded statistics retain a finalized untimed start from today for a future round',async()=>{
+test('form and expanded statistics retain an official untimed start from today for a future round',async()=>{
   const {env,db}=createTestEnv();seedUpcoming(db);
+  db.prepare("UPDATE race_results SET result_status='official' WHERE result_status='final'").run();
   db.prepare("UPDATE race_results SET source_record_id='src_current' WHERE source_record_id IS NULL").run();
   db.prepare("INSERT INTO races(id,track_id,race_date,race_number,distance_m,start_method,status) VALUES('untimed','track_a','2099-09-19',1,2140,'auto','results')").run();
   db.prepare("INSERT INTO race_entries(id,race_id,horse_id,driver_id,trainer_id,start_number,scratched) VALUES('untimed-e','untimed','horse_1','driver_1','trainer_1',1,0)").run();

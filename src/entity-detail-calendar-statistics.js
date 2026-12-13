@@ -147,7 +147,7 @@ async function loadCore(env,entityId,filters,config){
     SELECT rr.race_entry_id,rr.placing,rr.gallop,rr.disqualified,rr.prize_sek,${distanceSql} AS distance_group,${methodSql} AS start_method_group,COALESCE(tr.canonical_name,'Okänd bana') AS track_label
     FROM race_entries re INDEXED BY ${config.entryIndex}
     JOIN races r ON r.id=re.race_id
-    JOIN race_results rr ON rr.race_entry_id=re.id
+    JOIN race_results rr ON rr.race_entry_id=re.id AND rr.result_status='official'
     JOIN horses h ON h.id=re.horse_id
     LEFT JOIN tracks tr ON tr.id=r.track_id
     WHERE ${conditions.join(' AND ')}
@@ -180,7 +180,7 @@ async function loadHorseFormsBatch(env,entityIds,filters,config){
     if(!filters.formAcrossYears) conditions.push('(rr.placing IS NOT NULL OR rr.disqualified=1)');
     addCommonFilters(conditions,bindings,filters,{includeVolt:false,includeYear:!filters.formAcrossYears});
     if(filters.asOfInstant){
-      conditions.push("rr.result_status IN ('official','final')");
+      conditions.push("rr.result_status='official'");
       conditions.push("((r.scheduled_start_at IS NOT NULL AND julianday(r.scheduled_start_at)<julianday(?)) OR (r.scheduled_start_at IS NULL AND r.race_date<?))");
       const sourceCondition="EXISTS (SELECT 1 FROM source_records result_sr WHERE result_sr.id=rr.source_record_id AND julianday(result_sr.fetched_at)<=julianday(?))";
       conditions.push(filters.formAcrossYears?"(rr.source_record_id IS NULL OR "+sourceCondition+")":sourceCondition);
@@ -193,7 +193,7 @@ async function loadHorseFormsBatch(env,entityIds,filters,config){
           ROW_NUMBER() OVER (PARTITION BY re.horse_id,r.id ORDER BY re.id DESC) AS duplicate_rank
         FROM race_entries re INDEXED BY idx_entries_horse_race
         JOIN races r ON r.id=re.race_id
-        JOIN race_results rr ON rr.race_entry_id=re.id
+        JOIN race_results rr ON rr.race_entry_id=re.id AND rr.result_status='official'
         JOIN horses h ON h.id=re.horse_id
         LEFT JOIN race_stl_classifications rsc ON rsc.race_id=r.id
         WHERE ${conditions.join(' AND ')}
@@ -215,14 +215,13 @@ async function loadHorseFormsBatch(env,entityIds,filters,config){
   for(const raceGroup of chunks(raceIds,FORM_RACE_CHUNK_SIZE)){
     const racePlaceholders=raceGroup.map(()=>'?').join(',');
     const historicalResultJoin=filters.asOfInstant
-      ? `LEFT JOIN race_results rr ON rr.race_entry_id=re.id
-           AND rr.result_status IN ('official','final')
+      ? `LEFT JOIN race_results rr ON rr.race_entry_id=re.id AND rr.result_status='official'
            AND EXISTS (
              SELECT 1 FROM source_records result_sr
              WHERE result_sr.id=rr.source_record_id
                AND julianday(result_sr.fetched_at)<=julianday(?)
            )`
-      : 'LEFT JOIN race_results rr ON rr.race_entry_id=re.id';
+      : "LEFT JOIN race_results rr ON rr.race_entry_id=re.id AND rr.result_status='official'";
     const bindings=[historicalCutoff,...raceGroup];
     if(filters.asOfInstant)bindings.push(historicalCutoff);
     bindings.push(...raceGroup);
@@ -344,7 +343,7 @@ async function loadPersonTargetStarts(env,entityId,filters,config){
   const conditions=['COALESCE(re.scratched,0)=0',`re.${config.entryColumn}=?`,'(rr.placing IS NOT NULL OR rr.disqualified=1)'],bindings=[entityId];
   addCommonFilters(conditions,bindings,filters,{includeVolt:config.volt,includeYear:!filters.formAcrossYears});
   if(filters.asOfInstant){
-    conditions.push("rr.result_status IN ('official','final')");
+    conditions.push("rr.result_status='official'");
     conditions.push("((r.scheduled_start_at IS NOT NULL AND julianday(r.scheduled_start_at)<julianday(?)) OR (r.scheduled_start_at IS NULL AND r.race_date<?))");
     conditions.push("EXISTS (SELECT 1 FROM source_records result_sr WHERE result_sr.id=rr.source_record_id AND julianday(result_sr.fetched_at)<=julianday(?))");
     bindings.push(filters.asOfInstant,filters.formTargetDate||filters.asOfDate,filters.asOfInstant);
@@ -355,7 +354,7 @@ async function loadPersonTargetStarts(env,entityId,filters,config){
       (SELECT COUNT(*) FROM race_entries field_re WHERE field_re.race_id=r.id AND field_re.scratched=0) field_size
     FROM race_entries re INDEXED BY ${config.entryIndex}
     JOIN races r ON r.id=re.race_id
-    JOIN race_results rr ON rr.race_entry_id=re.id
+    JOIN race_results rr ON rr.race_entry_id=re.id AND rr.result_status='official'
     JOIN horses h ON h.id=re.horse_id
     WHERE ${conditions.join(' AND ')}
     ORDER BY r.race_date DESC,julianday(r.scheduled_start_at) DESC,r.race_number DESC,re.id DESC
@@ -412,9 +411,9 @@ async function loadTrainerPriorResults(env,targets,filters){
       FROM targets t
       JOIN race_entries re INDEXED BY idx_entries_horse_race ON re.horse_id=t.horse_id AND re.scratched=0
       JOIN races r ON r.id=re.race_id
-      JOIN race_results rr ON rr.race_entry_id=re.id
+      JOIN race_results rr ON rr.race_entry_id=re.id AND rr.result_status='official'
       WHERE ${filters?.asOfInstant?
-        "(r.race_date<t.race_date OR (r.race_date=t.race_date AND julianday(r.scheduled_start_at)<julianday(t.scheduled_start_at))) AND rr.result_status IN ('official','final') AND EXISTS (SELECT 1 FROM source_records sr WHERE sr.id=rr.source_record_id AND julianday(sr.fetched_at)<=julianday(COALESCE(t.scheduled_start_at,t.race_date||'T00:00:00Z')))":
+        "(r.race_date<t.race_date OR (r.race_date=t.race_date AND julianday(r.scheduled_start_at)<julianday(t.scheduled_start_at))) AND rr.result_status='official' AND EXISTS (SELECT 1 FROM source_records sr WHERE sr.id=rr.source_record_id AND julianday(sr.fetched_at)<=julianday(COALESCE(t.scheduled_start_at,t.race_date||'T00:00:00Z')))":
         "(r.race_date<t.race_date OR (r.race_date=t.race_date AND r.race_number<t.race_number))"}
         AND (rr.placing IS NOT NULL OR rr.disqualified=1)
     )
@@ -491,7 +490,7 @@ async function loadMarket(env,entityId,filters,config,kind){
     )
     SELECT ${coreMetricSelectSql('rr')}
     FROM target_entries te
-    JOIN race_results rr ON rr.race_entry_id=te.race_entry_id
+    JOIN race_results rr ON rr.race_entry_id=te.race_entry_id AND rr.result_status='official'
     JOIN market_at_stop m ON m.race_entry_id=te.race_entry_id
     WHERE ${marketConditions.join(' AND ')}
   `).bind(...targetBindings,...marketBindings).first();
@@ -514,7 +513,7 @@ function restCte(config,filters){
   FROM relevant_horses rh
   JOIN race_entries re INDEXED BY idx_entries_horse_race ON re.horse_id=rh.horse_id
   JOIN races r ON r.id=re.race_id
-  JOIN race_results rr ON rr.race_entry_id=re.id
+  JOIN race_results rr ON rr.race_entry_id=re.id AND rr.result_status='official'
   JOIN horses h ON h.id=re.horse_id
   WHERE re.scratched=0
 ),staged AS (
@@ -562,7 +561,7 @@ async function loadHorseTripScenarios(env,entityId,filters){
         END scenario
       FROM race_entries re INDEXED BY idx_entries_horse_race
       JOIN races r ON r.id=re.race_id
-      JOIN race_results rr ON rr.race_entry_id=re.id
+      JOIN race_results rr ON rr.race_entry_id=re.id AND rr.result_status='official'
       JOIN horses h ON h.id=re.horse_id
       JOIN latest_trip rp ON rp.race_entry_id=re.id AND rp.rn=1
       WHERE ${conditions.join(' AND ')}

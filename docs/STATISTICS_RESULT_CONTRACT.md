@@ -9,3 +9,9 @@ Issue #379, phase 1: harmonize horse, driver and trainer rankings, Trend, filter
 * X-Labs segment measurement rankings are separate independently verified observations and are deliberately not gated by official race results.
 * Track, calendar and game/system statistics remain for a second contract-specific pass. In particular, some track views count declared starts separately from confirmed results and some game settlement views have additional provenance requirements. Do not bulk-replace their joins.
 * Tests and production checks must distinguish synthetic contract consistency from read-only production data provenance. SQL indexed result lookups stay in place; no database migration or production write is involved.
+
+## 2026-12-13 calendar-year follow-up
+
+Calendar-year horse/driver/trainer summaries and form targets now use `race_results.result_status = 'official'` consistently with the historical leaderboard contract. This includes specialty result aggregates (market, rest, tactical trip results) while keeping independent X-Labs evidence separately sourced. Historical pre-race `asOfInstant` form calculations continue to require result-source availability by the requested instant; they do not accept `final` as a substitute for `official`. No provider writes, schema changes or private examples are involved.
+
+Game settlement and historical payout statistics are outside this change because they require a separate final-round result provenance review. Production source authenticity remains a separate verification step.
