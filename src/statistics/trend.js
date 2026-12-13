@@ -69,7 +69,7 @@ export function buildTrendQuery(options = {}) {
         ${coreMetricSelectSql('rr')}
       FROM races r INDEXED BY idx_races_date
       JOIN race_entries re ON re.race_id = r.id
-      JOIN race_results rr ON rr.race_entry_id = re.id
+      JOIN race_results rr ON rr.race_entry_id = re.id AND rr.result_status='official'
       JOIN horses h ON h.id = re.horse_id
       JOIN ${config.entityTable} entity ON entity.id = re.${config.relationColumn}
       WHERE ${conditions.join(' AND ')}
@@ -131,7 +131,7 @@ async function getHorseFormTrendLeaderboard(env, normalized) {
         rsc.stl_class
       FROM races r INDEXED BY idx_races_date
       JOIN race_entries re ON re.race_id = r.id
-      JOIN race_results rr ON rr.race_entry_id = re.id
+      JOIN race_results rr ON rr.race_entry_id = re.id AND rr.result_status='official'
       JOIN horses h ON h.id = re.horse_id
       LEFT JOIN race_stl_classifications rsc ON rsc.race_id = r.id
       WHERE ${conditions.join(' AND ')}
@@ -202,7 +202,7 @@ async function getHorseFormTrendLeaderboard(env, normalized) {
         rr.placing,rr.disqualified,rr.km_time,x.last_400_time,x.extra_distance_m
       FROM race_entries re
       JOIN races r ON r.id=re.race_id
-      LEFT JOIN race_results rr ON rr.race_entry_id=re.id
+      LEFT JOIN race_results rr ON rr.race_entry_id=re.id AND rr.result_status='official'
       LEFT JOIN latest_x x ON x.race_entry_id=re.id AND x.rn=1
       WHERE re.scratched=0 AND re.race_id IN (SELECT value FROM json_each(?))
       ORDER BY re.race_id,re.start_number,re.id
@@ -383,7 +383,7 @@ export async function getTrendFilterOptions(env) {
     FROM tracks t
     JOIN races r ON r.track_id = t.id
     JOIN race_entries re ON re.race_id = r.id AND re.scratched = 0
-    JOIN race_results rr ON rr.race_entry_id = re.id
+    JOIN race_results rr ON rr.race_entry_id = re.id AND rr.result_status='official'
     ORDER BY t.canonical_name COLLATE NOCASE ASC, t.id ASC
   `).all();
   return { tracks: results };
