@@ -56,22 +56,22 @@ test('finance cards use short labels and no explanatory copy while retaining set
 
 test('active builder and saved historical details render the correct leg counts and prices', () => {
   const html = enhancePhase1Html('<html><head></head><body></body></html>', { asOfDate: '2026-12-08' });
-  assert.match(html, /const ACTIVE_GAME_TYPES=\["V75","V86"\]/);
+  assert.match(html, /const ACTIVE_GAME_TYPES=\["V75","V86","GS75"\]/);
   assert.match(html, /builderType='V75'/);
-  assert.match(html, /V75 och V86/);
+  assert.match(html, /V75, V86 och GS75/);
   assert.doesNotMatch(html, />V85<\/option>/);
   const builder = html.match(/function builderLegMarkup\(\)[^\n]+/)[0];
   const summary = html.match(/function builderSummary\(\)[^\n]+/)[0];
   const detail = html.match(/function systemDetail\(s\)\{[\s\S]*?\n\}/)[0];
   const context = {
     builderType:'V75', builderLegs:Array.from({length:7},()=>[1]), builderRound:{legs:[]},
-    legCount1:type=>type==='V75'?7:8, esc1:value=>String(value??''), method1:value=>value||'–',
+    legCount1:type=>(type==='V75'||type==='GS75')?7:8, esc1:value=>String(value??''), method1:value=>value||'–',
     num1:value=>String(value), money1:value=>String(value), calculateSystem, selectionResult, resultNet,
     isSettledResult:()=>true, manualReviewText:()=>''
   };
   vm.createContext(context);
   vm.runInContext(builder+'\n'+summary+'\n'+detail,context);
-  for (const [type,count,price] of [['V75',7,0.6],['V86',8,0.25],['V85',8,0.5]]) {
+  for (const [type,count,price] of [['V75',7,0.6],['V86',8,0.25],['GS75',7,1],['V85',8,0.5]]) {
     context.builderType=type;
     context.builderLegs=Array.from({length:count},()=>[1]);
     const markup=context.builderLegMarkup();
@@ -88,12 +88,12 @@ test('relative demonstration rounds are reproducible, forthcoming, and internall
   const date = '2028-01-02';
   const rounds = createPhase1DemoRounds(date);
   assert.deepEqual(rounds, createPhase1DemoRounds(date));
-  assert.deepEqual(rounds.map(round => round.gameType), ['V75', 'V86']);
+  assert.deepEqual(rounds.map(round => round.gameType), ['V75', 'V86', 'GS75']);
   let missingMeasurement = false;
   for (const round of rounds) {
     assert.ok(round.roundDate > date);
     assert.ok(new Date(round.roundDate) - new Date(date) <= 7 * 86400000);
-    assert.equal(round.legs.length, round.gameType === 'V75' ? 7 : 8);
+    assert.equal(round.legs.length, (round.gameType === 'V75' || round.gameType === 'GS75') ? 7 : 8);
     for (const leg of round.legs) {
       for (const entry of leg.entries) {
         assert.deepEqual(entry.form, entry.history.slice(0, 5).map(row => row.placing));

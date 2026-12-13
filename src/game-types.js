@@ -5,7 +5,8 @@ export const V75_RELAUNCH_DATE = '2026-11-28';
 export const GAME_TYPE_CONFIG = Object.freeze({
   V75: Object.freeze({ legCount: 7, linePriceSek: 0.60, payoutTiers: Object.freeze([7, 6, 5]), active: true, minRoundDate: V75_RELAUNCH_DATE }),
   V85: Object.freeze({ legCount: 8, linePriceSek: 0.50, payoutTiers: Object.freeze([8, 7, 6, 5]), active: false, minRoundDate: null }),
-  V86: Object.freeze({ legCount: 8, linePriceSek: 0.25, payoutTiers: Object.freeze([8, 7, 6]), active: true, minRoundDate: null })
+  V86: Object.freeze({ legCount: 8, linePriceSek: 0.25, payoutTiers: Object.freeze([8, 7, 6]), active: true, minRoundDate: null }),
+  GS75: Object.freeze({ legCount: 7, linePriceSek: 1.00, payoutTiers: Object.freeze([7, 6, 5]), active: true, minRoundDate: null })
 });
 
 export const SUPPORTED_GAME_TYPES = Object.freeze(Object.keys(GAME_TYPE_CONFIG));

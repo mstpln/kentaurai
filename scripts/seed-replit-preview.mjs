@@ -192,9 +192,10 @@ if (!RESET_ONLY) {
     const round = { id:`demo_round_history_${i + 1}`, type, date:day, upcoming:false, legs:[] };
     completedRounds.push(round);
     for (let leg = 1; leg <= getGameTypeConfig(type).legCount; leg += 1) {
+      const track = type === 'V86' ? tracks[(i + (leg % 2)) % tracks.length] : tracks[i % tracks.length];
       const race = {
         id:`demo_race_${round.id}_leg_${leg}`, date:day,
-        track:tracks[(i + leg - 1) % tracks.length], number:leg,
+        track, number:leg,
         type:'game', round, leg, upcoming:false, index:races.length
       };
       races.push(race);
@@ -202,14 +203,20 @@ if (!RESET_ONLY) {
     }
   }
   const upcomingRounds = [];
-  for (const [i, offset] of [2, 5].entries()) {
-    const day = dateAtOffset(offset);
-    const round = { id:`demo_round_upcoming_${i + 1}`, type:i === 0 ? 'V75' : 'V86', date:day, upcoming:true, legs:[] };
+  const upcomingSpecs = [
+    { offset: 2, type: 'V75', tracks: [tracks[0]] },
+    { offset: 3, type: 'GS75', tracks: [tracks[1]] },
+    { offset: 5, type: 'V86', tracks: [tracks[2], tracks[3]] }
+  ];
+  for (const [i, spec] of upcomingSpecs.entries()) {
+    const day = dateAtOffset(spec.offset);
+    const round = { id:`demo_round_upcoming_${i + 1}`, type:spec.type, date:day, upcoming:true, legs:[] };
     upcomingRounds.push(round);
     for (let leg = 1; leg <= getGameTypeConfig(round.type).legCount; leg += 1) {
+      const track = spec.tracks[(leg - 1) % spec.tracks.length];
       const race = {
         id:`demo_race_${round.id}_leg_${leg}`, date:day,
-        track:tracks[(i + leg - 1) % tracks.length], number:leg,
+        track, number:leg,
         type:'game', round, leg, upcoming:true, index:races.length
       };
       races.push(race);

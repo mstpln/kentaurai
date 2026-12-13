@@ -41,6 +41,19 @@ test('V75 arithmetic uses exactly seven legs and 60 ore without changing eight-l
   }
 });
 
+test('GS75 arithmetic uses exactly seven legs and 1 SEK per row', () => {
+  const picks = [[1], [1], [1], [1,2,3,4], [1,2,3,4], [1,2,3,4,5], [1,2,3,4,5]];
+  const result = calculateSystem(picks, 'GS75');
+  assert.equal(result.legCount, 7);
+  assert.equal(result.complete, true);
+  assert.equal(result.rows, 400);
+  assert.equal(result.spikes, 3);
+  assert.equal(result.linePrice, 1);
+  assert.equal(result.cost, 400);
+  assert.equal(calculateSystem(Array.from({ length: 7 }, () => [1]), 'GS75').cost, 1);
+  assert.equal(calculateSystem(legs(1), 'GS75').complete, false);
+});
+
 test('incomplete systems never become one row; arbitrary spike counts are supported', () => {
   assert.equal(calculateSystem([]).rows, 0);
   const incomplete = legs(2);
