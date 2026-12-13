@@ -1,3 +1,3 @@
 release=kentaurai-v0.6.0
-source_main=969118dcb8f2ee89fbb485685a2b32ce7c50369c
-release_nonce=2026-12-13-pr391-disqualification-display-reviewed
+source_main=04a4f0278bc0a02119dea4a20db35bddf2ea4c1d
+release_nonce=2026-12-13-pr392-gs75-visual-support
