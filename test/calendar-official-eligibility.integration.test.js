@@ -7,7 +7,7 @@ import { getFilteredEntityStatBreakdowns } from '../src/routes/entity-stat-break
 function setup() {
   const {db,env}=createTestEnv();
   db.prepare("INSERT INTO tracks(id,canonical_name) VALUES('ct','Synthetic track')").run();
-  db.prepare("INSERT INTO horses(id,canonical_name,breed) VALUES('ch','Synthetic horse','varmblodig travare')").run();
+  db.prepare("INSERT INTO horses(id,canonical_name,breed) VALUES('ch','Synthetic horse','varmblodig travare'),('ch-opponent','Synthetic opponent','varmblodig travare')").run();
   db.prepare("INSERT INTO drivers(id,canonical_name) VALUES('cd','Synthetic driver')").run();
   db.prepare("INSERT INTO trainers(id,canonical_name) VALUES('c-tr','Synthetic trainer')").run();
   const observations=[
@@ -27,6 +27,8 @@ function setup() {
       .run('cr-'+key,'ct',date,i+1,'auto');
     db.prepare('INSERT INTO race_entries(id,race_id,horse_id,driver_id,trainer_id,start_number,scratched) VALUES(?,?,?,?,?,1,?)')
       .run('ce-'+key,'cr-'+key,'ch','cd','c-tr',scratched);
+    // Keep placing=2 within a real field size; an invalid solo runner would have no result-score sample.
+    if(key==='official-3') db.prepare("INSERT INTO race_entries(id,race_id,horse_id,start_number,scratched) VALUES('ce-opponent','cr-official-3','ch-opponent',2,0)").run();
     if(status!==undefined) db.prepare('INSERT INTO race_results(race_entry_id,placing,prize_sek,gallop,disqualified,result_status) VALUES(?,?,?,0,0,?)')
       .run('ce-'+key,placing,prize,status);
   });
