@@ -60,19 +60,19 @@ const ROUND_HISTORY_SELECT = `
       SELECT COUNT(DISTINCT gl.leg_number)
       FROM game_legs gl
       JOIN race_entries re ON re.race_id = gl.race_id
-      JOIN race_results rr ON rr.race_entry_id = re.id AND rr.placing = 1
+      JOIN race_results rr ON rr.race_entry_id = re.id AND rr.placing = 1 AND rr.result_status='official'
       WHERE gl.game_round_id = rb.id
     ) AS settled_legs,
     (
       SELECT COUNT(DISTINCT ss.leg_number)
       FROM system_selections ss
-      JOIN race_results rr ON rr.race_entry_id = ss.race_entry_id AND rr.placing = 1
+      JOIN race_results rr ON rr.race_entry_id = ss.race_entry_id AND rr.placing = 1 AND rr.result_status='official'
       WHERE ss.system_id = rb.primary_system_id
     ) AS correct_legs,
     (
       SELECT COUNT(DISTINCT ss.leg_number)
       FROM system_selections ss
-      JOIN race_results rr ON rr.race_entry_id = ss.race_entry_id AND rr.placing = 1
+      JOIN race_results rr ON rr.race_entry_id = ss.race_entry_id AND rr.placing = 1 AND rr.result_status='official'
       WHERE ss.system_id = rb.primary_system_id AND ss.is_spike = 1
     ) AS correct_spikes,
     (
@@ -137,19 +137,19 @@ const SYSTEM_HISTORY_SELECT = `
       SELECT COUNT(DISTINCT gl.leg_number)
       FROM game_legs gl
       JOIN race_entries re ON re.race_id = gl.race_id
-      JOIN race_results rr ON rr.race_entry_id = re.id AND rr.placing = 1
+      JOIN race_results rr ON rr.race_entry_id = re.id AND rr.placing = 1 AND rr.result_status='official'
       WHERE gl.game_round_id = rs.round_id
     ) AS settled_legs,
     (
       SELECT COUNT(DISTINCT ss.leg_number)
       FROM system_selections ss
-      JOIN race_results rr ON rr.race_entry_id = ss.race_entry_id AND rr.placing = 1
+      JOIN race_results rr ON rr.race_entry_id = ss.race_entry_id AND rr.placing = 1 AND rr.result_status='official'
       WHERE ss.system_id = rs.system_id
     ) AS correct_legs,
     (
       SELECT COUNT(DISTINCT ss.leg_number)
       FROM system_selections ss
-      JOIN race_results rr ON rr.race_entry_id = ss.race_entry_id AND rr.placing = 1
+      JOIN race_results rr ON rr.race_entry_id = ss.race_entry_id AND rr.placing = 1 AND rr.result_status='official'
       WHERE ss.system_id = rs.system_id AND ss.is_spike = 1
     ) AS correct_spikes,
     (
@@ -365,7 +365,7 @@ const TRIP_ROWS_SELECT = `
   FROM game_legs gl
   JOIN races r ON r.id = gl.race_id
   JOIN race_entries winner ON winner.race_id = r.id
-  JOIN race_results rr ON rr.race_entry_id = winner.id AND rr.placing = 1
+  JOIN race_results rr ON rr.race_entry_id = winner.id AND rr.placing = 1 AND rr.result_status='official'
   LEFT JOIN race_positions rp ON rp.race_entry_id = winner.id
 `;
 
@@ -522,19 +522,19 @@ export async function getGameHistoryDetail(env, roundId) {
         SELECT COUNT(DISTINCT gl.leg_number)
         FROM game_legs gl
         JOIN race_entries re ON re.race_id = gl.race_id
-        JOIN race_results rr ON rr.race_entry_id = re.id AND rr.placing = 1
+        JOIN race_results rr ON rr.race_entry_id = re.id AND rr.placing = 1 AND rr.result_status='official'
         WHERE gl.game_round_id = s.game_round_id
       ) AS settled_legs,
       (
         SELECT COUNT(DISTINCT ss.leg_number)
         FROM system_selections ss
-        JOIN race_results rr ON rr.race_entry_id = ss.race_entry_id AND rr.placing = 1
+        JOIN race_results rr ON rr.race_entry_id = ss.race_entry_id AND rr.placing = 1 AND rr.result_status='official'
         WHERE ss.system_id = s.id
       ) AS correct_legs,
       (
         SELECT COUNT(DISTINCT ss.leg_number)
         FROM system_selections ss
-        JOIN race_results rr ON rr.race_entry_id = ss.race_entry_id AND rr.placing = 1
+        JOIN race_results rr ON rr.race_entry_id = ss.race_entry_id AND rr.placing = 1 AND rr.result_status='official'
         WHERE ss.system_id = s.id AND ss.is_spike = 1
       ) AS correct_spikes
     FROM systems s
@@ -570,10 +570,10 @@ export async function getGameHistoryDetail(env, roundId) {
     JOIN races r ON r.id = gl.race_id
     LEFT JOIN tracks t ON t.id = r.track_id
     LEFT JOIN race_entries winner ON winner.race_id = r.id AND EXISTS (
-      SELECT 1 FROM race_results rrw WHERE rrw.race_entry_id = winner.id AND rrw.placing = 1
+      SELECT 1 FROM race_results rrw WHERE rrw.race_entry_id = winner.id AND rrw.placing = 1 AND rrw.result_status='official'
     )
     LEFT JOIN horses h ON h.id = winner.horse_id
-    LEFT JOIN race_results rr ON rr.race_entry_id = winner.id
+    LEFT JOIN race_results rr ON rr.race_entry_id = winner.id AND rr.result_status='official'
     WHERE gl.game_round_id = ?
     ORDER BY gl.leg_number ASC
   `).bind(id).all();
