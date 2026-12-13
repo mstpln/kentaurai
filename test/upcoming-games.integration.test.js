@@ -172,7 +172,7 @@ test('upcoming leg uses fastest first 200 from matching start method and fastest
   assert.equal(horse.betPercent, 21);
 });
 
-test('career money per start matches verified ATG values while first-prize averages use known races', async () => {
+test('career amount remains independently verified while race medians use only known individual prizes', async () => {
   const { env, db } = createTestEnv();
   seedUpcoming(db);
   db.prepare("UPDATE horses SET career_earnings_sek=235199,birth_year=2096 WHERE id='horse_1'").run();
@@ -185,8 +185,8 @@ test('career money per start matches verified ATG values while first-prize avera
   const result = await getUpcomingGameLeg(env, 'round_up', 1);
   const horse = result.entries.find(e => e.horseId === 'horse_1');
   assert.equal(horse.careerEarningsSek, 235199);
-  assert.equal(horse.averageEarningsPerStartSek, 7839, 'calculate whole SEK only from verified as-of career money and credible starts, never the raw aggregate');
-  assert.equal(horse.averageFirstPrizeSek, 60000, 'three verified race prizes average to 60000 regardless of thirty career starts');
+  assert.equal(horse.medianEarningsPerStartSek, null, 'the verified cumulative amount cannot establish an individual-race payout median');
+  assert.equal(horse.medianFirstPrizeSek, 30000, 'median of known 30000,30000,120000 is 30000 regardless of lifetime starts');
   assert.deepEqual(horse.firstPrizeCoverage, { knownStarts:3, careerStarts:30, complete:false });
   assert.equal(horse.careerWinRate, 4 / 30, 'derive wins per verified lifetime starts; do not treat raw percentage as a verified scale');
   assert.equal(horse.age, 5, 'verified official current-year age outranks a conflicting birth-year inference');
@@ -194,8 +194,8 @@ test('career money per start matches verified ATG values while first-prize avera
   assert.deepEqual(horse.yearStats.currentYear, { year:2099, starts:5, wins:2, seconds:2, thirds:0 });
 
   const unknown = result.entries.find(e => e.horseId === 'horse_2');
-  assert.equal(unknown.averageEarningsPerStartSek, null);
-  assert.equal(unknown.averageFirstPrizeSek, null);
+  assert.equal(unknown.medianEarningsPerStartSek, null);
+  assert.equal(unknown.medianFirstPrizeSek, null);
   assert.equal(unknown.careerWinRate, null);
   assert.equal(unknown.yearStats.prevYear, null);
   assert.equal(unknown.yearStats.currentYear, null);
@@ -209,15 +209,15 @@ test('unverified raw money units and a lifetime count below known results fail c
   db.prepare("INSERT INTO horse_stat_snapshots (id,horse_id,observed_at,snapshot_scope,starts,earnings_raw,earnings_per_start_raw,wins,win_percentage_raw,source_record_id) VALUES ('life_derived','horse_1','2099-09-19T09:05:00Z','life',2,1300000,715000,1,5000,'src_current')").run();
   let horse = (await getUpcomingGameLeg(env, 'round_up', 1)).entries[0];
   assert.equal(horse.careerEarningsSek, 256123);
-  assert.equal(horse.averageEarningsPerStartSek, null, 'a spurious two-start career cannot divide verified winnings with three known final past races');
+  assert.equal(horse.medianEarningsPerStartSek, null, 'no individual payout amounts were recorded, regardless of lifetime starts');
   assert.equal(horse.careerWinRate, null, 'spurious two-start snapshot must not produce 50% career wins');
-  assert.equal(horse.averageFirstPrizeSek, 60000);
+  assert.equal(horse.medianFirstPrizeSek, 30000);
   assert.deepEqual(horse.firstPrizeCoverage, {knownStarts:3,careerStarts:null,complete:false});
   db.prepare("UPDATE horse_stat_snapshots SET starts=18,wins=2 WHERE id='life_derived'").run();
   horse = (await getUpcomingGameLeg(env, 'round_up', 1)).entries[0];
-  assert.equal(horse.averageEarningsPerStartSek, 14229, 'trusted 256123 SEK divided by verified 18 starts, truncated');
+  assert.equal(horse.medianEarningsPerStartSek, null, 'career aggregate cannot establish an individual-race median');
   assert.equal(horse.careerWinRate, 2/18);
-  assert.equal(horse.averageFirstPrizeSek, 60000, 'known first-prize mean divides by three, never by eighteen total starts');
+  assert.equal(horse.medianFirstPrizeSek, 30000, 'known first-prize median uses three individual known races, not total lifetime starts');
   assert.deepEqual(horse.firstPrizeCoverage, {knownStarts:3,careerStarts:18,complete:false});
 });
 
@@ -227,19 +227,19 @@ test('as-of career earnings cannot use mutable post-cutoff horse money', async (
   db.prepare("UPDATE horses SET career_earnings_sek=999999 WHERE id='horse_1'").run();
   db.prepare("INSERT INTO horse_stat_snapshots (id,horse_id,observed_at,snapshot_scope,starts,earnings_per_start_raw,source_record_id) VALUES ('life_verified','horse_1','2099-09-19T09:05:00Z','life',18,99999999,'src_current')").run();
   let horse = (await getUpcomingGameLeg(env, 'round_up', 1)).entries[0];
-  assert.equal(horse.averageEarningsPerStartSek, null, 'a later mutable horse balance is never mixed with an older denominator');
+  assert.equal(horse.medianEarningsPerStartSek, null, 'later mutable career money must not invent per-race earnings');
   db.prepare("INSERT INTO normalized_observations (id,entity_type,entity_id,source_record_id,observed_at,fields_json,quality_status) VALUES ('money_late','horse','horse_1','src_current','2099-09-21T09:05:00Z','{\"careerEarningsSek\":270456}','normalized_verified_subset')").run();
   horse = (await getUpcomingGameLeg(env, 'round_up', 1)).entries[0];
-  assert.equal(horse.averageEarningsPerStartSek, null, 'later observation may not enter the earlier race card');
+  assert.equal(horse.medianEarningsPerStartSek, null, 'later observation must not invent pre-race payouts');
   db.prepare("INSERT INTO source_records (id,source_type,external_id,fetched_at,quality_status) VALUES ('source_money_other','official_provider','synthetic-other-money','2099-09-19T09:05:00Z','normalized_verified_subset')").run();
   db.prepare("UPDATE normalized_observations SET observed_at='2099-09-19T09:05:00Z',source_record_id='source_money_other' WHERE id='money_late'").run();
   horse = (await getUpcomingGameLeg(env, 'round_up', 1)).entries[0];
-  assert.equal(horse.averageEarningsPerStartSek, null,
-    'an as-of valid money observation from a different official source may not be divided by an older lifetime snapshot');
+  assert.equal(horse.medianEarningsPerStartSek, null,
+    'other source career money cannot establish per-race payout median');
   db.prepare("UPDATE normalized_observations SET source_record_id='src_current' WHERE id='money_late'").run();
   horse = (await getUpcomingGameLeg(env, 'round_up', 1)).entries[0];
-  assert.equal(horse.averageEarningsPerStartSek, 15025,
-    'same immutable official source may supply the numerator and lifetime denominator');
+  assert.equal(horse.medianEarningsPerStartSek, null,
+    'same-source lifetime total is still insufficient to establish median race payout');
 });
 
 test('annual zero starts are suppressed when verified past results contradict them', async () => {
@@ -265,8 +265,8 @@ test('career money survives late historical replay while impossible lifetime tot
   assert.equal(horse.careerEarningsSek,328900,'restore archived pre-race cumulative amount despite a lower mutable value');
   assert.equal(horse.careerMoneySourceConflict,false,'different historical event with lower earnings is not an unresolved same-event disagreement');
   assert.equal(horse.careerWinRate,null,'a two-start aggregate contradicts three finalized starts');
-  assert.equal(horse.averageEarningsPerStartSek,null);
-  assert.equal(horse.averageFirstPrizeSek,60000);
+  assert.equal(horse.medianEarningsPerStartSek,null);
+  assert.equal(horse.medianFirstPrizeSek,30000);
   assert.deepEqual(horse.firstPrizeCoverage,{knownStarts:3,careerStarts:null,complete:false});
   assert.deepEqual(horse.yearStats.currentYear,{year:2099,starts:3,wins:2,seconds:1,thirds:0,partial:true},
     'show clearly labeled minimum verified annual starts instead of a misleading zero or blank');
@@ -291,7 +291,7 @@ test('a later invalid aggregate does not suppress an older completed and consist
   assert.equal(horse.careerEarningsSek,328900);
   assert.equal(horse.careerWinRate,4/30,'use prior consistent completed-source lifetime when newer aggregate is contradicted');
   assert.deepEqual(horse.yearStats.currentYear,{year:2099,starts:8,wins:2,seconds:null,thirds:null});
-  assert.equal(horse.averageEarningsPerStartSek,Math.floor(328900/30));
+  assert.equal(horse.medianEarningsPerStartSek,null);
 });
 test('unchanged official stat snapshots remain available through completed source reobservations', async () => {
   const {env,db}=createTestEnv();
@@ -299,7 +299,7 @@ test('unchanged official stat snapshots remain available through completed sourc
   db.prepare("INSERT INTO normalized_observations (id,entity_type,entity_id,source_record_id,observed_at,fields_json,quality_status) VALUES ('money_first','horse','horse_1','src_current','2099-09-19T09:05:00Z','{\"careerEarningsSek\":328900}','normalized_verified_subset')").run();
   db.prepare("INSERT INTO horse_stat_snapshots (id,horse_id,observed_at,snapshot_scope,starts,wins,source_record_id) VALUES ('life_original','horse_1','2099-09-19T09:05:00Z','life',30,4,'src_current')").run();
   let horse=(await getUpcomingGameLeg(env,'round_up',1)).entries[0];
-  assert.equal(horse.averageEarningsPerStartSek,Math.floor(328900/30));
+  assert.equal(horse.medianEarningsPerStartSek,null);
 
   db.prepare("INSERT INTO source_records (id,source_type,external_id,fetched_at,quality_status) VALUES ('src_reobserved','official_provider','synthetic-reobserved','2099-09-20T01:00:00Z','normalized_verified_subset')").run();
   db.prepare("INSERT INTO official_snapshot_source_sync (source_record_id,status) VALUES ('src_reobserved','complete')").run();
@@ -308,68 +308,68 @@ test('unchanged official stat snapshots remain available through completed sourc
   horse=(await getUpcomingGameLeg(env,'round_up',1)).entries[0];
   assert.equal(horse.careerEarningsSek,329200);
   assert.equal(horse.careerWinRate,4/30);
-  assert.equal(horse.averageEarningsPerStartSek,Math.floor(329200/30),
+  assert.equal(horse.medianEarningsPerStartSek,null,
     'a completed second source that reuses the unchanged 30-start snapshot still provides a valid same-source denominator');
 
   db.prepare("UPDATE official_snapshot_source_sync SET status='failed' WHERE source_record_id='src_reobserved'").run();
   horse=(await getUpcomingGameLeg(env,'round_up',1)).entries[0];
-  assert.equal(horse.averageEarningsPerStartSek,null,
+  assert.equal(horse.medianEarningsPerStartSek,null,
     'a failed reobservation cannot be paired with the newer cumulative money');
   db.prepare("UPDATE official_snapshot_source_sync SET status='complete' WHERE source_record_id='src_reobserved'").run();
   db.prepare("UPDATE source_records SET fetched_at='2099-09-21T01:00:00Z' WHERE id='src_reobserved'").run();
   horse=(await getUpcomingGameLeg(env,'round_up',1)).entries[0];
   assert.equal(horse.careerEarningsSek,328900);
-  assert.equal(horse.averageEarningsPerStartSek,Math.floor(328900/30),
+  assert.equal(horse.medianEarningsPerStartSek,null,
     'post-cutoff snapshot reobservation and associated money cannot leak into this pre-race context');
 });
-test('known first-prize mean excludes missing prizes without minimum sample requirements', async () => {
+test('known first-prize median excludes missing prizes without minimum sample requirements', async () => {
   const { env, db } = createTestEnv();
   seedUpcoming(db);
   db.prepare("INSERT INTO horse_stat_snapshots (id,horse_id,observed_at,snapshot_scope,starts,source_record_id) VALUES ('life_stats','horse_1','2099-09-19T09:05:00Z','life',3,'src_current')").run();
   let horse = (await getUpcomingGameLeg(env, 'round_up', 1)).entries[0];
-  assert.equal(horse.averageFirstPrizeSek, 60000, 'three verified race first prizes / three career starts');
+  assert.equal(horse.medianFirstPrizeSek, 30000, 'median of 30000,30000,120000');
   assert.deepEqual(horse.firstPrizeCoverage, { knownStarts:3, careerStarts:3, complete:true });
 
   db.prepare("UPDATE races SET first_prize_sek=NULL WHERE id='hist_volt_fast'").run();
   horse = (await getUpcomingGameLeg(env, 'round_up', 1)).entries[0];
-  assert.equal(horse.averageFirstPrizeSek, 75000, 'known 120000+30000 divided by two');
+  assert.equal(horse.medianFirstPrizeSek, 75000, 'median of the two known 120000 and 30000 prizes');
   assert.deepEqual(horse.firstPrizeCoverage, { knownStarts:2, careerStarts:3, complete:false });
 
   db.prepare("UPDATE races SET first_prize_sek=30000 WHERE id='hist_volt_fast'").run();
   db.prepare("DELETE FROM race_results WHERE race_entry_id='hist_volt_fast_entry'").run();
   horse = (await getUpcomingGameLeg(env, 'round_up', 1)).entries[0];
-  assert.equal(horse.averageFirstPrizeSek, 75000, 'known 120000+30000 divided by two after resultless race exclusion');
+  assert.equal(horse.medianFirstPrizeSek, 75000, 'median of the two known 120000 and 30000 prizes after resultless race exclusion');
   assert.deepEqual(horse.firstPrizeCoverage, { knownStarts:2, careerStarts:3, complete:false });
 });
 
-test('first-prize mean works with one known race and shows unknown only for zero known races',async()=>{
+test('first-prize median uses one known race and stays unknown with zero known races',async()=>{
   const {env,db}=createTestEnv();seedUpcoming(db);
   db.prepare("INSERT INTO horse_stat_snapshots(id,horse_id,observed_at,snapshot_scope,starts,source_record_id) VALUES('sample_one','horse_1','2099-09-19T09:05:00Z','life',32,'src_current')").run();
   db.prepare("UPDATE races SET first_prize_sek=NULL WHERE id IN ('hist_auto_weekday','hist_volt_fast')").run();
   let horse=(await getUpcomingGameLeg(env,'round_up',1)).entries[0];
-  assert.equal(horse.averageFirstPrizeSek,120000);
+  assert.equal(horse.medianFirstPrizeSek,120000);
   assert.deepEqual(horse.firstPrizeCoverage,{knownStarts:1,careerStarts:32,complete:false});
   db.prepare("UPDATE races SET first_prize_sek=NULL WHERE id='hist_auto_high'").run();
   horse=(await getUpcomingGameLeg(env,'round_up',1)).entries[0];
-  assert.equal(horse.averageFirstPrizeSek,null);
+  assert.equal(horse.medianFirstPrizeSek,null);
   assert.deepEqual(horse.firstPrizeCoverage,{knownStarts:0,careerStarts:32,complete:false});
 });
 
-test('career SEK/start uses verified as-of money and ignores raw statistic units', async () => {
+test('lifetime money remains separate from the per-race payout median', async () => {
   const { env, db } = createTestEnv();
   seedUpcoming(db);
   db.prepare("UPDATE horses SET career_earnings_sek=230059 WHERE id='horse_1'").run();
   db.prepare("INSERT INTO normalized_observations (id,entity_type,entity_id,source_record_id,observed_at,fields_json,quality_status) VALUES ('money_verified','horse','horse_1','src_current','2099-09-19T09:05:00Z','{\"careerEarningsSek\":230059}','normalized_verified_subset')").run();
   db.prepare("INSERT INTO horse_stat_snapshots (id,horse_id,observed_at,snapshot_scope,starts,earnings_raw,source_record_id) VALUES ('life_stats','horse_1','2099-09-19T09:05:00Z','life',20,2300590,'src_current')").run();
   let horse = (await getUpcomingGameLeg(env, 'round_up', 1)).entries[0];
-  assert.equal(horse.averageEarningsPerStartSek, 11502);
+  assert.equal(horse.medianEarningsPerStartSek, null);
   db.prepare("UPDATE horse_stat_snapshots SET earnings_raw=230058 WHERE id='life_stats'").run();
   horse = (await getUpcomingGameLeg(env, 'round_up', 1)).entries[0];
-  assert.equal(horse.averageEarningsPerStartSek, 11502, 'raw earnings are not the trusted SEK numerator, and the trusted ratio truncates');
+  assert.equal(horse.medianEarningsPerStartSek, null, 'unverified raw earnings are not verified race payouts');
   db.prepare("DELETE FROM horse_stat_snapshots WHERE id='life_stats'").run();
   horse = (await getUpcomingGameLeg(env, 'round_up', 1)).entries[0];
-  assert.equal(horse.averageEarningsPerStartSek, null, 'partial stored results are never a career denominator');
-  assert.equal(horse.averageFirstPrizeSek, 60000);
+  assert.equal(horse.medianEarningsPerStartSek, null, 'unknown race payouts remain unknown without verified per-race amounts');
+  assert.equal(horse.medianFirstPrizeSek, 30000);
   assert.equal(horse.careerWinRate, null);
 });
 
@@ -379,18 +379,18 @@ test('unverified or future-captured official stats and ages cannot change the ca
   db.prepare("INSERT INTO horse_stat_snapshots (id,horse_id,observed_at,snapshot_scope,starts,earnings_raw,earnings_per_start_raw,wins,source_record_id) VALUES ('life_fact','horse_1','2099-09-19T09:05:00Z','life',20,200199,10009,5,'src_current')").run();
   db.prepare("INSERT INTO horse_profile_snapshots (id,horse_id,observed_at,age_years,source_record_id) VALUES ('age_fact','horse_1','2099-09-19T09:05:00Z',7,'src_current')").run();
   let horse = (await getUpcomingGameLeg(env, 'round_up', 1)).entries[0];
-  assert.equal(horse.averageEarningsPerStartSek, null, 'raw per-start has unknown units and no verified as-of SEK earnings');
+  assert.equal(horse.medianEarningsPerStartSek, null, 'raw per-start has unknown units and cannot establish a SEK median');
   assert.equal(horse.age, 7);
 
   db.prepare("UPDATE official_snapshot_source_sync SET status='failed' WHERE source_record_id='src_current'").run();
   horse = (await getUpcomingGameLeg(env, 'round_up', 1)).entries[0];
-  assert.equal(horse.averageEarningsPerStartSek, null, 'failed partial snapshot cannot be read as an official complete lifetime figure');
+  assert.equal(horse.medianEarningsPerStartSek, null, 'failed snapshot cannot supply a known race payout');
   assert.equal(horse.age, null, 'partial official age snapshot must not be used');
 
   db.prepare("UPDATE official_snapshot_source_sync SET status='complete' WHERE source_record_id='src_current'").run();
   db.prepare("UPDATE source_records SET fetched_at='2099-09-21T09:05:00Z' WHERE id='src_current'").run();
   horse = (await getUpcomingGameLeg(env, 'round_up', 1)).entries[0];
-  assert.equal(horse.averageEarningsPerStartSek, null, 'future-captured source cannot leak into a pre-race summary');
+  assert.equal(horse.medianEarningsPerStartSek, null, 'future-captured source cannot supply pre-race race payouts');
   assert.equal(horse.age, null, 'future-captured source cannot override current-year unknown age');
 });
 
@@ -400,7 +400,7 @@ test('a pending racing result cannot make a partial first-prize history appear c
   db.prepare("INSERT INTO horse_stat_snapshots (id,horse_id,observed_at,snapshot_scope,starts,source_record_id) VALUES ('life_fact','horse_1','2099-09-19T09:05:00Z','life',3,'src_current')").run();
   db.prepare("UPDATE race_results SET result_status='pending' WHERE race_entry_id='hist_auto_high_entry'").run();
   const horse = (await getUpcomingGameLeg(env, 'round_up', 1)).entries[0];
-  assert.equal(horse.averageFirstPrizeSek, 30000);
+  assert.equal(horse.medianFirstPrizeSek, 30000);
   assert.deepEqual(horse.firstPrizeCoverage, { knownStarts:2, careerStarts:3, complete:false });
 });
 
@@ -411,20 +411,20 @@ test('later-imported historical results cannot leak into a pre-race first-prize 
   db.prepare("INSERT INTO source_records (id,source_type,external_id,fetched_at,quality_status) VALUES ('result_later','official_provider','synthetic-late-race','2099-09-21T09:05:00Z','normalized_verified_subset')").run();
   db.prepare("UPDATE race_results SET result_status='official',source_record_id='result_later' WHERE race_entry_id='hist_auto_high_entry'").run();
   let horse = (await getUpcomingGameLeg(env, 'round_up', 1)).entries[0];
-  assert.equal(horse.averageFirstPrizeSek, 30000, 'late official result never contributes to pre-race mean');
+  assert.equal(horse.medianFirstPrizeSek, 30000, 'late official result never contributes to the pre-race median');
   assert.deepEqual(horse.firstPrizeCoverage, {knownStarts:2,careerStarts:3,complete:false});
   db.prepare("UPDATE source_records SET fetched_at='2099-09-19T09:05:00Z' WHERE id='result_later'").run();
   horse = (await getUpcomingGameLeg(env, 'round_up', 1)).entries[0];
-  assert.equal(horse.averageFirstPrizeSek, 60000);
+  assert.equal(horse.medianFirstPrizeSek, 30000);
 });
 
-test('a negative recorded first prize is unknown rather than polluting the average', async () => {
+test('a negative recorded first prize is unknown rather than polluting the median', async () => {
   const { env, db } = createTestEnv();
   seedUpcoming(db);
   db.prepare("INSERT INTO horse_stat_snapshots (id,horse_id,observed_at,snapshot_scope,starts,source_record_id) VALUES ('life_fact','horse_1','2099-09-19T09:05:00Z','life',3,'src_current')").run();
   db.prepare("UPDATE races SET first_prize_sek=-1 WHERE id='hist_auto_high'").run();
   const horse = (await getUpcomingGameLeg(env, 'round_up', 1)).entries[0];
-  assert.equal(horse.averageFirstPrizeSek, 30000);
+  assert.equal(horse.medianFirstPrizeSek, 30000);
   assert.deepEqual(horse.firstPrizeCoverage, {knownStarts:2,careerStarts:3,complete:false});
 });
 test('unknown annual placements remain null even when year start count is known', async () => {
@@ -576,11 +576,11 @@ test('current game money and complete aggregate outrank a later historical captu
   add('src_current','2099-09-19T09:05:00Z',300000,30,5,3);
   source('old_replay','race:2099-02-01_999_1','2099-09-20T10:00:00Z');add('old_replay','2099-09-20T10:00:00Z',90000,10,3,2);
   let horse=(await getUpcomingGameLeg(env,'round_up',1)).entries[0];
-  assert.equal(horse.careerEarningsSek,300000);assert.equal(horse.averageEarningsPerStartSek,10000);assert.equal(horse.careerWinRate,5/30);
+  assert.equal(horse.careerEarningsSek,300000);assert.equal(horse.medianEarningsPerStartSek,null);assert.equal(horse.careerWinRate,5/30);
   assert.deepEqual(horse.yearStats.currentYear,{year:2099,starts:8,wins:3,seconds:1,thirds:1});
   source('corrected','game:round_up','2099-09-20T11:00:00Z');add('corrected','2099-09-20T11:00:00Z',294000,30,5,3);
   horse=(await getUpcomingGameLeg(env,'round_up',1)).entries[0];
-  assert.equal(horse.careerEarningsSek,294000);assert.equal(horse.averageEarningsPerStartSek,9800);assert.equal(horse.careerMoneySourceConflict,true);
+  assert.equal(horse.careerEarningsSek,294000);assert.equal(horse.medianEarningsPerStartSek,null);assert.equal(horse.careerMoneySourceConflict,true);
   source('wrong_podium','game:round_up','2099-09-20T12:00:00Z');add('wrong_podium','2099-09-20T12:00:00Z',294000,30,1,1);
   horse=(await getUpcomingGameLeg(env,'round_up',1)).entries[0];
   assert.equal(horse.careerWinRate,5/30,'known two career wins disprove the newer one-win aggregate');
@@ -588,7 +588,7 @@ test('current game money and complete aggregate outrank a later historical captu
   assert.equal(horse.yearStats.currentYear.partial,true);
   assert.equal(horse.annualSourceConflicts.currentYear.official.wins,1);
   assert.equal(horse.annualSourceConflicts.currentYear.reason,'podium_below_known');
-  assert.equal(horse.averageEarningsPerStartSek,9800);
+  assert.equal(horse.medianEarningsPerStartSek,null);
 });
 
 test('missing podium fields recover only from compatible aggregates with the same denominator',async()=>{
@@ -643,7 +643,7 @@ for (const gameType of ['V75','V86']) test(gameType+' card independently restore
   for(let cursor=0;cursor<=legs;cursor++) await normalizeCapturedOfficialGameSequential(env,source.sourceRecordId,cursor);
   let card=(await getUpcomingGameLeg(env,gameId,1)).entries[0];
   assert.equal(card.careerEarningsSek,300000);
-  assert.equal(card.averageEarningsPerStartSek,10000);
+  assert.equal(card.medianEarningsPerStartSek,null);
   assert.equal(card.careerWinRate,6/30);
   assert.deepEqual(card.yearStats.currentYear,{year:2099,starts:10,wins:2,seconds:1,thirds:1});
   assert.deepEqual(card.yearStats.prevYear,{year:2098,starts:12,wins:3,seconds:2,thirds:1});
@@ -700,7 +700,7 @@ for (const gameType of ['V75','V86']) test(gameType+' card independently restore
   await env.RAW_BUCKET.put(source.objectKey,'{"corrupt":true}');
   card=(await getUpcomingGameLeg(env,gameId,1)).entries[0];
   assert.equal(card.careerWinRate,null,'a mismatched raw hash must not supply statistics');
-  assert.equal(card.averageEarningsPerStartSek,null);
+  assert.equal(card.medianEarningsPerStartSek,null);
   assert.equal(card.careerEarningsSek,300000,'independent normalized money survives an unavailable raw object');
 });
 
@@ -859,7 +859,7 @@ test('unlinked official starters keep distinct cards and verified start facts wi
     assert.equal(card.horseName,'Declared Horse '+n);
     assert.equal(card.driverName,'Declared Driver '+n);
     assert.equal(card.careerEarningsSek,10000*n);
-    assert.equal(card.averageEarningsPerStartSek,1000*n);
+    assert.equal(card.medianEarningsPerStartSek,1000*n);
     assert.equal(card.careerWinRate,n/10);
     assert.equal(card.yearStats.currentYear.wins,n);
     assert.equal(card.age,4+n);
