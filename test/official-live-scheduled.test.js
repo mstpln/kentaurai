@@ -17,7 +17,7 @@ const GAME_ID = `V86_${TOMORROW}_999_1`;
 function calendar(date = TOMORROW) {
   return {
     date,
-    tracks: [],
+    tracks: [{ id:999, sport:'trot', races:Array.from({ length:8 },(_,index)=>({ id:`${date}_999_${index + 1}` })) }],
     games: {
       V86: [{
         id: GAME_ID,
@@ -62,6 +62,7 @@ test('seven-day morning horizon means today plus six future dates', () => {
 
 test('explicit historical discovery retains exact V85/V86 eight-leg games', () => {
   const payload = calendar();
+  payload.tracks.push({ id:998, sport:'trot', races:Array.from({ length:8 },(_,index)=>({ id:`${TOMORROW}_998_${index + 1}` })) });
   payload.games.V85 = [{
     id: `V85_${TOMORROW}_998_1`,
     races: Array.from({ length: 8 }, (_, index) => `${TOMORROW}_998_${index + 1}`)
@@ -88,7 +89,7 @@ test('scheduled capture archives tomorrow calendar and V86 while evening exclude
       return new Response(JSON.stringify(calendar()), { status: 200, headers: { 'content-type': 'application/json' } });
     }
     if (url.endsWith(`/games/${GAME_ID}`)) {
-      return new Response(JSON.stringify({ id: GAME_ID }), { status: 200, headers: { 'content-type': 'application/json' } });
+      return new Response(JSON.stringify({ id: GAME_ID, races: Array.from({length:8},(_,index)=>({id:`${TOMORROW}_999_${index+1}`,sport:'trot'})) }), { status: 200, headers: { 'content-type': 'application/json' } });
     }
     throw new Error(`unexpected URL ${url}`);
   };
