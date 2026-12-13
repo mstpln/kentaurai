@@ -333,10 +333,10 @@ function horseCard(e,round,leg,isDemo){
   const coverage=e.firstPrizeCoverage;
   const knownFirstPrizeCount=coverage?.knownStarts==null?null:Number(coverage.knownStarts);
   const careerFirstPrizeCount=coverage?.careerStarts==null?null:Number(coverage.careerStarts);
-  const firstPrizeCoverageText=coverage?.complete===true || !Number.isSafeInteger(knownFirstPrizeCount)
+  const firstPrizeCoverageText=!Number.isSafeInteger(knownFirstPrizeCount)
     || knownFirstPrizeCount<0 ? '' : Number.isSafeInteger(careerFirstPrizeCount)&&careerFirstPrizeCount>0
-      ?' ('+knownFirstPrizeCount+'/'+careerFirstPrizeCount+' lopp kända)'
-      : knownFirstPrizeCount>0?' ('+knownFirstPrizeCount+' lopp kända)':'';
+      ?' ('+knownFirstPrizeCount+' av '+careerFirstPrizeCount+' lopp)'
+      : knownFirstPrizeCount>0?' ('+knownFirstPrizeCount+' lopp med uppgift)':'';
   const firstPrizeAvg=(e.averageFirstPrizeSek==null?'–'
     :(typeof moneyWhole1==='function'?moneyWhole1(e.averageFirstPrizeSek):Math.round(Number(e.averageFirstPrizeSek))+' kr'))
     +firstPrizeCoverageText;
