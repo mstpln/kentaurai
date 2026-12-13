@@ -1,8 +1,8 @@
 # KentaurAI - agent rules
 
 This repository implements the KentaurAI build plan. Active products are V75
-(seven legs, 0.60 SEK per full-stake row, from 2026-11-28) and V86 (eight
-legs, 0.25 SEK). Historical V85 remains supported with eight legs and its
+(seven legs, 0.60 SEK per full-stake row, from 2026-11-28), V86 (eight
+legs, 0.25 SEK) and GS75 (seven legs, 1.00 SEK). Historical V85 remains supported with eight legs and its
 original 0.50 SEK price. Use `src/game-types.js` for product rules; never
 globally replace eight-leg historical contracts or reprice stored systems.
 
@@ -30,6 +30,9 @@ globally replace eight-leg historical contracts or reprice stored systems.
 - V75 support is ordinary full-stake mathematical systems from the relaunch date. V7, reduced-stake modes and Boost require separate verified contracts. Historical recovery must retain actual capture times and explicitly report unavailable pre-race evidence.
 - Learning happens from repeated evidence, not one surprising result.
 - Optional C4 named trip labels remain disabled unless their separate validation gate passes. Continuous X-Labs evidence may be used without promoted named labels.
+
+- No gallop races or participants may enter the normalized trotting database. All V75/V86/GS75 legs must have verified ATG `sport=trot` evidence; monté is allowed. Unknown, contradictory or mixed disciplines are skipped without importing the game. Existing race and result imports must reject declared gallop before writing racing entities.
+- GS75 is not inferred to be V75/STL higher-prize class evidence without independent race-level verification.
 
 ## Production safety
 Do not deploy, create/alter production Cloudflare resources, run production backfills, or mutate production data without explicit approval.

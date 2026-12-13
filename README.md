@@ -1,6 +1,17 @@
 # KentaurAI
 
-Private V75/V86 data, analysis backend and Travdata interface with a public codebase. Historical V85 remains supported.
+Private V75/V86/GS75 trotting data, analysis backend and Travdata interface with a public codebase. Historical V85 remains supported.
+
+## GS75 trotting-only data ingestion
+
+GS75 has seven legs, one SEK per full-stake row, 7/6/5 payout tiers and
+the green UI theme already merged in PR #392. The new importer extends the
+existing, usage-guarded morning calendar/game pipeline (no additional cron).
+Before requesting a game, all calendar-listed race IDs must map uniquely to
+ATG `tracks[].sport='trot'`. Any gallop, missing, contradictory or mixed
+discipline skips the whole round. Monté (ridden trotting) and verified foreign
+trot are allowed. Direct captures also reject declared non-trot sport before
+any detailed D1/R2 capture. See [GS75 ingestion and cost-safety plan](docs/GS75_INGESTION.md).
 
 ## V75 migration
 
