@@ -411,6 +411,7 @@ async function loadTrackCoverage(detail){
   }
 }
 async function renderTrackDetail(id,cached=null){
+  if(state.trackTab==='home')state.trackTab='overview';
   state.detail=null;state.gameDetail=null;state.gameSystemId=null;state.trackDetail=id;state.page='tracks';setNav('tracks');
   let detail=cached;
   if(!detail){
@@ -426,7 +427,7 @@ async function renderTrackDetail(id,cached=null){
     }
   }
   if(state.trackDetail!==id)return;const meta=[detail.city,trackCountry(detail.countryCode)].filter(Boolean).join(' · ');app.innerHTML='<button class="back" id="backTracks">'+TRACK_BACK_ICON+'<span>Banor</span></button><div class="detail-head"><div class="track-detail-icon">'+TRACK_ICON+'</div><div><div class="eyebrow">Bana</div><div class="detail-name">'+esc(detail.name)+'</div><div class="detail-meta">'+esc(meta)+'</div></div></div><div class="tabs">'+[['overview','Banprofil'],['analysis','Bananalys'],['lanes','Spårstatistik']].map(([key,label])=>'<button class="tab '+(state.trackTab===key?'active':'')+'" data-track-tab="'+key+'">'+label+'</button>').join('')+'</div><div id="trackTabBody"></div>';document.getElementById('backTracks').onclick=()=>{state.trackDetail=null;renderTracks()};bindTrackTabs(detail);patchTrackHistory(id,state.trackTab);if(state.trackTab==='overview')renderTrackOverview(detail);else if(state.trackTab==='analysis')replaceTrackTabBody(trackFixedAnalysis(detail));else if(state.trackTab==='lanes')await trackLaneView(detail);if(detail.profileFactsReady===false)void loadTrackProfileFacts(detail);if(state.trackTab==='overview'&&detail.coverageReady===false)void loadTrackCoverage(detail)}
-const priorAlignedRenderStart=renderStart;renderStart=async function(){const view=history.state?.view;if(view?.page==='tracks'){state.trackTab=view.trackTab==='home'?'overview':(view.trackTab||'overview');if(view.trackDetail)return renderTrackDetail(view.trackDetail);return renderTracks()}return priorAlignedRenderStart()};
+const priorAlignedRenderStart=renderStart;renderStart=async function(){const view=history.state?.view;if(view?.page==='tracks'){state.trackTab=view.trackTab||'overview';if(view.trackDetail)return renderTrackDetail(view.trackDetail);return renderTracks()}return priorAlignedRenderStart()};
 document.querySelectorAll('.nav-item:not([data-page="tracks"])').forEach(button=>{button.addEventListener('click',()=>{state.trackDetail=null})});
 })();
 </script>`;
