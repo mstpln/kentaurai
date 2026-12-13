@@ -76,7 +76,7 @@ async function eligibleRounds(env, nowIso, roundId = null) {
                  JOIN race_results rr ON rr.race_entry_id=re.id AND rr.placing=1
                  WHERE re.race_id=gl.race_id
                    AND COALESCE(re.scratched,0)=0 AND rr.result_status='official'
-                   AND (gr.game_type='V85' OR ${verifiedOfficialRaceResultSql({resultAlias:'rr',raceIdSql:'gl.race_id',roundIdSql:'gr.id'})})=1
+                   AND (gr.game_type='V85' OR ${verifiedOfficialRaceResultSql({resultAlias:'rr',raceIdSql:'gl.race_id',roundIdSql:'gr.id'})}))=1
             AND NOT EXISTS (SELECT 1 FROM race_entries active_entry
               WHERE active_entry.race_id=gl.race_id AND COALESCE(active_entry.scratched,0)=0
                 AND NOT EXISTS (SELECT 1 FROM race_results active_result
@@ -145,7 +145,7 @@ async function roundState(env, roundId) {
        JOIN race_results rr ON rr.race_entry_id=re.id AND rr.placing=1
        WHERE re.race_id=gl.race_id
          AND COALESCE(re.scratched,0)=0 AND rr.result_status='official'
-         AND (gr.game_type='V85' OR ${verifiedOfficialRaceResultSql({resultAlias:'rr',raceIdSql:'gl.race_id',roundIdSql:'gr.id'})}) AS winner_count,
+         AND (gr.game_type='V85' OR ${verifiedOfficialRaceResultSql({resultAlias:'rr',raceIdSql:'gl.race_id',roundIdSql:'gr.id'})})) AS winner_count,
       (SELECT COUNT(*) FROM race_entries active_entry
        WHERE active_entry.race_id=gl.race_id AND COALESCE(active_entry.scratched,0)=0
          AND NOT EXISTS (SELECT 1 FROM race_results active_result
