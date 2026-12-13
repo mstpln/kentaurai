@@ -77,7 +77,7 @@ test('extended verification detects wrong first-prize arithmetic, telemetry, for
     earningsCoverage:{knownStarts:2,careerStarts:2,complete:true},medianEarningsPerStartSek:4000,
     fastestFirst200:{value:'1.12,0'},fastestLast400:{value:'1.10,0'},
     matchingRecord:{value:'1.14,0',distanceGroup:'2140',startMethod:'auto',
-      raceEntryId:'previous-1',placing:1,trackName:'Synthetic Park'},betPercent:50,
+      raceEntryId:'previous-1',placing:1,trackName:'Synthetic Park',year:2099},betPercent:50,
     recentStarts:[{raceEntryId:'previous-1',race_date:'2099-01-02',placing:1},{raceEntryId:'previous-2',race_date:'2099-01-01',placing:2}]};
   const prior=[{prior_entry_id:'previous-1',race_date:'2099-01-02',placing:1,first_prize_sek:10000,prize_sek:8000,track_name:'Synthetic Park',start_method:'auto',distance_m:2140,km_time:'1.14,0'},
     {prior_entry_id:'previous-2',race_date:'2099-01-01',placing:2,first_prize_sek:30000,prize_sek:0,track_name:'Synthetic Park',start_method:'auto',distance_m:2140,km_time:'1.15,0'}];
