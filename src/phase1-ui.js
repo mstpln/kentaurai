@@ -360,11 +360,17 @@ function horseCard(e,round,leg,isDemo){
  const recordPlace=record?.placing;
  const recordTrack=record?.trackName;
  const recordContext=Number.isSafeInteger(recordPlace)&&recordPlace>0&&typeof recordTrack==='string'&&recordTrack.trim()
-   &&record?.raceEntryId?recordPlace+' - '+recordTrack.trim():null;
+   &&record?.raceEntryId?{placing:recordPlace,trackName:recordTrack.trim()}:null;
  const stats=!horseId?'<div class="p1-small">Häst-ID saknas. Historik och form kan inte kopplas till starten.</div>':'<div class="p1-horse-stats">'+formMetric+metric('Första 200',pace1(e.first200??e.fastestFirst200?.value))+metric('Sista 400',pace1(e.last400??e.fastestLast400?.value))+metric('Rekord',pace1(record?.value??record),recordContext)+'</div>';
  return '<article class="p1-horse'+(scratched?' p1-horse-scratched':'')+(selected?' p1-horse-selected':'')+'"><div class="p1-horse-grid"><div class="p1-horse-top">'+label+topRight+'</div>'+line2+line3+line4+'<div class="p1-horse-separator" aria-hidden="true"></div>'+stats+'</div><div class="p1-expanded-host" data-p1-expanded="'+esc1(entryId)+'" '+(opened?'':'hidden')+'>'+(opened?'<div class="p1-loading-line"></div>':'')+'</div></article>';
 }
-function metric(label,value,subline){return '<div class="p1-horse-metric"><small>'+label+'</small><strong>'+esc1(value)+'</strong>'+(subline?'<div class="p1-horse-metric-sub">'+esc1(subline)+'</div>':'')+'</div>'}
+function metric(label,value,recordContext){
+ const place=recordContext?.placing,track=recordContext?.trackName;
+ const valid=Number.isSafeInteger(place)&&place>=1&&typeof track==='string'&&track.trim();
+ const shade=place===1?'p1-result-win':place>=4?'p1-result-dq':'';
+ const detail=valid?'<div class="p1-horse-metric-sub p1-record-context"><span class="p1-record-place '+shade+'">'+esc1(place)+'</span> - '+esc1(track)+'</div>':'';
+ return '<div class="p1-horse-metric"><small>'+label+'</small><strong>'+esc1(value)+'</strong>'+detail+'</div>';
+}
 function formHtml(values){if(!Array.isArray(values)||!values.length)return '<span>–</span>';return values.map((value,index)=>{const segs=resultFormSegments(value);const result=segs.map(seg=>'<span class="p1-result '+(seg.kind==='win'?'p1-result-win':seg.kind==='gallop'?'p1-gallop':seg.kind==='disqualified'?'p1-result-dq':'')+'">'+esc1(seg.text)+'</span>').join('');return (index?'<span>-</span>':'')+result}).join('')}
 function formSequence(starts){return (starts||[]).slice(0,5).map(start=>displayStartResult(start)??'–')}
 async function toggleHorse(entryId,horseId,isDemo,leg){
