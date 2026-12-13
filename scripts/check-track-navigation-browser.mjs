@@ -112,16 +112,18 @@ const dir=mkdtempSync(join(tmpdir(),'kentaurai-track-navigation-'));
 try{
  const path=join(dir,'index.html');writeFileSync(path,html);
  const browser=process.env.CHROME_BIN||'google-chrome';
- const r=spawnSync(browser,['--headless','--disable-gpu','--no-sandbox','--disable-dev-shm-usage',
-   '--allow-file-access-from-files','--disable-background-networking','--no-first-run',
-   '--user-data-dir='+join(dir,'chrome'),'--window-size=1280,900',
-   '--virtual-time-budget=16000','--dump-dom',pathToFileURL(path).href],
-   {encoding:'utf8',timeout:45000,maxBuffer:10000000});
- if(r.error)throw r.error;
- assert.equal(r.status,0,'Chrome failed to render app');
- const match=r.stdout.match(/<pre id="qa-result">([^<]+)<\/pre>/);
- assert.ok(match,'browser test result missing');
- const data=JSON.parse(match[1].replace(/&quot;/g,'"').replace(/&amp;/g,'&'));
- console.log(JSON.stringify(data));
- assert.equal(data.passed,true,'actual browser navigation to track profile failed');
+ for(const width of [375,1280]){
+  const r=spawnSync(browser,['--headless','--disable-gpu','--no-sandbox','--disable-dev-shm-usage',
+    '--allow-file-access-from-files','--disable-background-networking','--no-first-run',
+    '--user-data-dir='+join(dir,'chrome-'+width),'--window-size='+width+',900',
+    '--virtual-time-budget=16000','--dump-dom',pathToFileURL(path).href],
+    {encoding:'utf8',timeout:45000,maxBuffer:10000000});
+  if(r.error)throw r.error;
+  assert.equal(r.status,0,'Chrome failed to render app at '+width+'px');
+  const match=r.stdout.match(/<pre id="qa-result">([^<]+)<\/pre>/);
+  assert.ok(match,'browser test result missing at '+width+'px');
+  const data=JSON.parse(match[1].replace(/&quot;/g,'"').replace(/&amp;/g,'&'));
+  console.log(JSON.stringify({width,...data}));
+  assert.equal(data.passed,true,'actual browser navigation to track profile failed at '+width+'px');
+ }
 }finally{rmSync(dir,{recursive:true,force:true});}
