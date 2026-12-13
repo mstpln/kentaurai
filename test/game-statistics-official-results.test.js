@@ -33,8 +33,8 @@ test('retrospective game statistics count only official winners, never provision
     assert.equal(after.spikes.total,0,'incomplete official results must not masquerade as settled');
     assert.equal(after.spikes.winners,0);
     const winners=await getWinnerContextsForRound(env,'qa_round');
-    const relevant=[...winners.values()].flatMap(x=>Array.isArray(x)?x:[]);
-    assert.ok(!relevant.some(row=>row?.raceEntryId==='qa_entry_2'));
+    assert.equal(winners.has('qa_system:2'),false,'provisional winner must not be used by after-race analysis');
+    assert.equal(winners.get('qa_system:1')?.raceEntryId,'qa_entry_1');
     db.prepare("UPDATE race_results SET result_status='official' WHERE race_entry_id='qa_entry_2'").run();
     const restored=await getGameStatistics(env,{gameType:'V86'});
     assert.equal(restored.spikes.total,3);
