@@ -466,7 +466,7 @@ test('upcoming horse cards group Streck and Seger in header, show Pengar, yearly
 
   assert.match(rendered, /<small>Rekord<\/small><strong>1\.12,4<\/strong>/);
   assert.doesNotMatch(rendered,/p1-record-context/,'unattributed snapshot record has no invented place or track');
-  for (const [placing,cssClass] of [[1,'p1-result-win'],[2,''],[3,''],[4,'p1-result-dq'],[7,'p1-result-dq']]) {
+  for (const [placing,cssClass] of [[0,'p1-result-dq'],[1,'p1-result-win'],[2,''],[3,''],[4,'p1-result-dq'],[7,'p1-result-dq']]) {
     const highlighted=context.card({
       raceEntryId:'synthetic-'+placing,horseId:'horse-'+placing,startNumber:placing,horseName:'Synthetic Horse',
       matchingRecord:{value:'1.10,2',distanceGroup:'2140',startMethod:'auto',
