@@ -222,7 +222,7 @@ async function loadHorseFormsBatch(env,entityIds,filters,config){
              WHERE result_sr.id=rr.source_record_id
                AND julianday(result_sr.fetched_at)<=julianday(?)
            )`
-      : 'LEFT JOIN race_results rr ON rr.race_entry_id=re.id AND rr.result_status='official'';
+      : "LEFT JOIN race_results rr ON rr.race_entry_id=re.id AND rr.result_status='official'";
     const bindings=[historicalCutoff,...raceGroup];
     if(filters.asOfInstant)bindings.push(historicalCutoff);
     bindings.push(...raceGroup);
