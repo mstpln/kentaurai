@@ -2,7 +2,7 @@
 // Keep raw imported D1 observations immutable; apply official precedence to
 // read models until a separate, provenance-preserving private reconciliation.
 // Only public track geometry is listed here, never private racing payloads.
-const OFFICIAL_CORRECTIONS=Object.freeze({
+export const OFFICIAL_CORRECTIONS=Object.freeze({
   'hagmyren':Object.freeze({home_stretch_m:170,source_url:'https://www.travsport.se/vara-travbanor/norra-sverige/hagmyren'}),
   'umåker':Object.freeze({home_stretch_m:190,source_url:'https://www.travsport.se/vara-travbanor/norra-sverige/umaker'}),
   'örebro':Object.freeze({home_stretch_m:178,source_url:'https://www.travsport.se/vara-travbanor/mellersta-sverige/orebro'}),
