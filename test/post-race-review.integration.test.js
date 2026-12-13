@@ -71,6 +71,17 @@ test('post-race runner respects an existing review for the same system and race 
   assert.equal(db.prepare(`SELECT COUNT(*) AS count FROM post_race_reviews WHERE system_id='system_review' AND race_id='review_race_1'`).get().count, 1);
 });
 
+test('post-race review does not treat reference or provisional final placing as a settled winner', async () => {
+  for (const status of ['reference','final','pending']) {
+    const { env, db } = createTestEnv();
+    seedSettledRound(db);
+    db.prepare('UPDATE race_results SET result_status=? WHERE race_entry_id=?').run(status,'review_win_4');
+    const outcome=await runNextPostRaceReview(env);
+    assert.equal(outcome.status,'idle',status);
+    assert.equal(db.prepare('SELECT COUNT(*) AS count FROM post_race_reviews').get().count,0,status);
+  }
+});
+
 test('post-race runner waits until all eight legs have factual winners', async () => {
   const { env, db } = createTestEnv();
   seedSettledRound(db);
