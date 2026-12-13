@@ -170,7 +170,14 @@ test('foreign GS75 trot including monté uses one calendar plus one game and com
     6:{systems:80,payout:15000},
     5:{systems:700,payout:1200}
   }};
-  const payout=await persistFinalGameResult(env,final,{sourceRecordId:source.id,capturedAt:source.fetched_at});
+  const officialFinal=await captureGame(env,GAME,{
+    fetchImpl:async()=>json(final),
+    verifiedCalendarRaceIds:Array.from({length:7},(_,i)=>RACE(i+1)),
+    metadata:{normalizationOwner:'post_race_settlement_final'}
+  });
+  const payout=await persistFinalGameResult(env,final,{
+    sourceRecordId:officialFinal.sourceRecordId,capturedAt:officialFinal.fetchedAt
+  });
   assert.equal(payout.gameType,'GS75');
   assert.deepEqual(payout.payouts.map(row=>row.level),[7,6,5]);
   assert.equal(db.prepare("SELECT game_type FROM game_round_final_results WHERE game_round_id=?").get(GAME).game_type,'GS75');
