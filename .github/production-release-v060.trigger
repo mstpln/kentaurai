@@ -1,3 +1,3 @@
 release=kentaurai-v0.6.0
-source_main=aec0a6579ca2bdc9a7d67b34a8755ed7b9ab2633
-release_nonce=2026-12-13-horse-card-qa-pr389-verified-identity
+source_main=194f24e8c48b295a9a22f56f192edf3090f98a15
+release_nonce=2026-12-13-pr390-median-record-official-unplaced-zero-review
