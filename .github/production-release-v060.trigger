@@ -1,3 +1,3 @@
 release=kentaurai-v0.6.0
-source_main=fec203f9642596ff2e8ccdb297516c7de531c3bb
-release_nonce=2026-12-13-track-editorial-pr385-private-facts
+source_main=727aa5585bb44cd5544c28deeec3d9085161bc43
+release_nonce=2026-12-13-qa-pr386-pr387-pr388-official-results-first-prize-track-layout
