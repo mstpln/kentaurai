@@ -112,6 +112,17 @@ test('record context is attached only to a qualifying verified race and never gu
   assert.equal(record.trackName,'Synthetic Jagersro');
   assert.equal(record.year,2099,'changed track remains tied to the historical racing year');
 
+  db.prepare("UPDATE race_results SET placing=0 WHERE race_entry_id='hist_auto_weekday_entry'").run();
+  record=(await getUpcomingGameLeg(env,'round_up',1)).entries[0].matchingRecord;
+  assert.equal(record.value,'1.11,4','official unplaced still has the same valid record time');
+  assert.equal(record.placing,0,'official unplaced must not become unknown on the record');
+  assert.equal(record.trackName,'Synthetic Jagersro');
+  assert.equal(record.year,2099);
+  db.prepare("UPDATE race_results SET placing=NULL WHERE race_entry_id='hist_auto_weekday_entry'").run();
+  record=(await getUpcomingGameLeg(env,'round_up',1)).entries[0].matchingRecord;
+  assert.equal(record.placing,null,'an absent placing must never be inferred as zero');
+  db.prepare("UPDATE race_results SET placing=0 WHERE race_entry_id='hist_auto_weekday_entry'").run();
+
   db.prepare("INSERT INTO horse_record_snapshots(id,horse_id,observed_at,record_scope,start_method,distance_group,time_minutes,time_seconds,time_tenths,source_record_id) VALUES('standalone_record','horse_1','2099-09-19T09:05:00Z','life','auto','medium',1,10,1,'src_current')").run();
   record=(await getUpcomingGameLeg(env,'round_up',1)).entries[0].matchingRecord;
   assert.equal(record.value,'1.10,1','a faster verified snapshot determines the record');
@@ -122,6 +133,7 @@ test('record context is attached only to a qualifying verified race and never gu
   db.prepare("UPDATE horse_record_snapshots SET time_seconds=11,time_tenths=4 WHERE id='standalone_record'").run();
   record=(await getUpcomingGameLeg(env,'round_up',1)).entries[0].matchingRecord;
   assert.equal(record.raceEntryId,'hist_auto_weekday_entry','an equally fast official snapshot keeps the actual race context');
+  assert.equal(record.placing,0,'a tied record retains the official unplaced finish');
   assert.equal(record.year,2099,'a tied historical record retains the race date');
   db.prepare("UPDATE race_results SET result_status='pending' WHERE race_entry_id='hist_auto_weekday_entry'").run();
   record=(await getUpcomingGameLeg(env,'round_up',1)).entries[0].matchingRecord;
