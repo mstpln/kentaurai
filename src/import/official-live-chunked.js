@@ -1,6 +1,7 @@
 import { stableId } from '../ids.js';
 import { finishImportRun, startImportRun } from './common.js';
 import { validateOfficialGamePayload } from './official-live.js';
+import { assertNormalizationGameSport } from './official-sport.js';
 import { markOfficialSourceNormalized, officialSourceCanNormalize } from './official-source-gap.js';
 import { officialScheduledStartAt } from '../official-time.js';
 import { canonicalHorseMoneyUpdateSql, officialHorseMoney } from './official-horse-money.js';
@@ -667,6 +668,7 @@ export async function normalizeCapturedOfficialGameChunk(env, sourceRecordId, cu
   }
 
   const validated = validateOfficialGamePayload(payload);
+  assertNormalizationGameSport(payload, source.metadata_json);
   if (source.external_id !== `game:${validated.gameId}`) throw new Error('source record does not match the official game payload');
   const items = workItems(validated.races);
   const cursor = parseCursor(cursorValue, items.length);

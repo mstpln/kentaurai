@@ -1,4 +1,5 @@
 import { stableId } from '../ids.js';
+import { rejectNonTrotOfficialRace } from './official-sport.js';
 import { finishImportRun, startImportRun } from './common.js';
 import {
   finiteNumber,
@@ -26,6 +27,7 @@ function requireObject(value, label) {
 
 export function validateOfficialRacePayload(value) {
   const race = requireObject(value, 'official race payload');
+  rejectNonTrotOfficialRace(race);
   const id = validateRaceId(race.id);
   const [idDate, idTrack, idNumber] = id.split('_');
   if (race.date !== idDate || Number(race.track?.id) !== Number(idTrack) || Number(race.number) !== Number(idNumber)) {
