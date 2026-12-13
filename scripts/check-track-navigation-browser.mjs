@@ -85,10 +85,12 @@ async function run(){
    result.checks.push('light_track_headers');
    const note=document.querySelector('.track-description');
    const evidenceLabel=document.querySelector('.track-source-line b');
-   const verifiedBadge=document.querySelector('.track-status-mini');
+   const profileText=document.querySelector('#trackTabBody')?.textContent||'';
    if(!note||getComputedStyle(note).color!=='rgb(52, 57, 85)')throw Error('track_note_contrast');
    if(!evidenceLabel||getComputedStyle(evidenceLabel).color!=='rgb(52, 57, 85)')throw Error('track_evidence_contrast');
-   if(!verifiedBadge||getComputedStyle(verifiedBadge).backgroundColor!=='rgb(238, 242, 250)')throw Error('track_badge_dark_mode');
+   if(profileText.includes('Verifierat')||document.querySelector('.track-status-mini'))throw Error('redundant_verified_badge');
+   const calculatedNote=document.querySelector('.track-calculated-note');
+   if(!calculatedNote||getComputedStyle(calculatedNote).color!=='rgb(84, 90, 117)')throw Error('calculated_note_contrast');
    result.checks.push('track_subtle_text_contrast');
    if(document.querySelector('[data-track-tab="home"]'))throw Error('obsolete_home_tab');
    const analysis=document.querySelector('[data-track-tab="analysis"]');analysis.click();
