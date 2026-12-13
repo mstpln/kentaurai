@@ -363,14 +363,14 @@ function trackFixedAnalysis(detail){
   const pills=facts.length?'<div class="track-brief-facts">'+facts.map(([label,value])=>'<span><small>'+trackBriefEscape(label)+'</small><strong>'+trackBriefEscape(value)+'</strong></span>').join('')+'</div>':'';
   const narrative=sections.map(([title,text])=>'<section class="track-brief-section"><h3>'+trackBriefEscape(title)+'</h3><p>'+trackBriefEscape(text)+'</p></section>').join('');
   const source=note?'<a target="_blank" rel="noopener noreferrer" href="'+note.url+'">'+trackBriefEscape(note.source)+'</a>':'';
-  const sourceMean='<a target="_blank" rel="noopener noreferrer" href="https://travstat.se/travbanor/">Banmått för 33 svenska banor</a> · <a target="_blank" rel="noopener noreferrer" href="https://www.travsport.se/vara-travbanor/sodra-sverige/tingsryd">Tingsryd (Svensk Travsport)</a>';
+  const sourceMean='<a target="_blank" rel="noopener noreferrer" href="https://travstat.se/travbanor/">Banornas mått</a>';
   const studySource=note?.studyUrl?'<a target="_blank" rel="noopener noreferrer" href="'+note.studyUrl+'">ATG:s historiska analys</a>':'';
   const sources=[source,studySource,sourceMean].filter(Boolean).join(' · ');
   return '<article class="track-analysis-card track-brief">'
     +'<div class="track-brief-header"><h2>Spelteknisk bananalys</h2><p>Banans förutsättningar och vad de kan betyda för loppbilden.</p></div>'
     +comparison+pills
     +'<div class="track-brief-narrative">'+narrative+'</div>'
-    +'<footer class="track-brief-source"><strong>Källor och jämförelse</strong><div>'+sources+'</div><p>Rikssnittet är ett oviktat medelvärde av publicerade upploppsmått för 33 svenska banor (avrundat). En sekundär källa anger 218 m för Tingsryd; här används Svensk Travsports 285 m. Uppgifter kan ändras över tid. Historiska spårresultat är inte individuella vinstprognoser.</p></footer>'
+    +'<footer class="track-brief-source"><strong>Källor</strong><div>'+sources+'</div></footer>'
     +'</article>';
 }
 
