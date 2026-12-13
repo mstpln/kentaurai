@@ -101,7 +101,7 @@ async function statisticsRows(env,gameType) {
         AND (SELECT COUNT(*) FROM game_legs glx
              WHERE glx.game_round_id=gr.id
                AND (SELECT COUNT(*) FROM race_entries rex
-                    JOIN race_results rrx ON rrx.race_entry_id=rex.id AND rrx.placing=1
+                    JOIN race_results rrx ON rrx.race_entry_id=rex.id AND rrx.placing=1 AND rrx.result_status='official'
                     WHERE rex.race_id=glx.race_id)=1)=${gameLegCountSql()}
         ${filter}
     )
@@ -139,7 +139,7 @@ async function statisticsRows(env,gameType) {
     JOIN game_legs gl ON gl.game_round_id=p.round_id
     JOIN race_entries re ON re.race_id=gl.race_id AND re.scratched=0
     LEFT JOIN horses h ON h.id=re.horse_id
-    LEFT JOIN race_results rr ON rr.race_entry_id=re.id
+    LEFT JOIN race_results rr ON rr.race_entry_id=re.id AND rr.result_status='official'
     LEFT JOIN game_round_final_results gfr ON gfr.game_round_id=p.round_id
     LEFT JOIN betting_snapshots bs ON bs.race_entry_id=re.id AND bs.source_record_id=gfr.source_record_id
     LEFT JOIN analysis_entry_form_snapshots afs ON afs.race_entry_id=re.id
@@ -167,7 +167,7 @@ async function payoutRows(env,gameType) {
     SELECT gr.id AS round_id,gr.game_type,gfr.highest_payout_sek,
       (SELECT COUNT(DISTINCT ss.leg_number)
        FROM system_selections ss
-       JOIN race_results rr ON rr.race_entry_id=ss.race_entry_id AND rr.placing=1
+       JOIN race_results rr ON rr.race_entry_id=ss.race_entry_id AND rr.placing=1 AND rr.result_status='official'
        WHERE ss.system_id=${PRIMARY_SYSTEM_ID}) AS correct_legs
     FROM game_rounds gr
     JOIN game_round_final_results gfr ON gfr.game_round_id=gr.id
@@ -175,7 +175,7 @@ async function payoutRows(env,gameType) {
       AND ${PRIMARY_SYSTEM_ID} IS NOT NULL
       AND (SELECT COUNT(*) FROM game_legs shape WHERE shape.game_round_id=gr.id)=${gameLegCountSql()}
       AND (SELECT COUNT(*) FROM game_legs settled WHERE settled.game_round_id=gr.id
-        AND (SELECT COUNT(*) FROM race_entries re JOIN race_results rr ON rr.race_entry_id=re.id AND rr.placing=1
+        AND (SELECT COUNT(*) FROM race_entries re JOIN race_results rr ON rr.race_entry_id=re.id AND rr.placing=1 AND rr.result_status='official'
              WHERE re.race_id=settled.race_id)=1)=${gameLegCountSql()}
       ${filter}
     ORDER BY gr.round_date DESC,gr.id
@@ -272,7 +272,7 @@ export async function getWinnerContextsForRound(env,roundId) {
     FROM systems s
     JOIN game_legs gl ON gl.game_round_id=s.game_round_id
     JOIN race_entries winner ON winner.race_id=gl.race_id
-    JOIN race_results rr ON rr.race_entry_id=winner.id AND rr.placing=1
+    JOIN race_results rr ON rr.race_entry_id=winner.id AND rr.placing=1 AND rr.result_status='official'
     LEFT JOIN game_round_final_results gfr ON gfr.game_round_id=s.game_round_id
     LEFT JOIN betting_snapshots bs ON bs.race_entry_id=winner.id AND bs.source_record_id=gfr.source_record_id
     LEFT JOIN analysis_entry_form_snapshots afs ON afs.race_entry_id=winner.id
