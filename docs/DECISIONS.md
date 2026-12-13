@@ -10,7 +10,7 @@
 2. Missing per-race prize amounts are unknown, not zero; verified zero
    payouts are included. Empty samples remain null. Never fabricate results
    from cumulative snapshots, raw unverified units or future data.
-3. Attach record placings and tracks only when the record time is tied to
+3. Attach record placings, tracks and the race's year only when the record time is tied to
    the actual finalized, as-of, compatible historical race entry. Standalone
    official record snapshots can establish a time but cannot establish
    that race's placement or track. 1 = green, 2/3 = neutral, 4+ = red;
