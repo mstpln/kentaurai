@@ -147,6 +147,18 @@ export function compareHorseCardSample(cards,raw,year,knownAnnual=new Map()) {
   }
   return {cards:cards.length,sourceAvailable:raw!=null,checks,annualConflictReasons,invariantFailures};
 }
+// Validate start-level card identity without assigning unrelated null horse IDs
+// to one common horse. Only mapped identities can be checked against history.
+export function classifyHorseCardIdentity(entries,activeEntries) {
+  if(!Array.isArray(entries)||!Number.isSafeInteger(activeEntries)||entries.length!==activeEntries
+    ||entries.some(card=>typeof card.raceEntryId!=='string'||!card.raceEntryId
+      ||typeof card.horseName!=='string'||!card.horseName.trim())
+    ||new Set(entries.map(card=>card.raceEntryId)).size!==entries.length) return null;
+  const linked=entries.filter(card=>typeof card.horseId==='string'&&card.horseId);
+  if(new Set(linked.map(card=>card.horseId)).size!==linked.length) return null;
+  return {linked,unlinkedEntries:entries.length-linked.length};
+}
+
 export async function diagnoseHorseCards(env,now=new Date(),{readFacts=readCurrentGameHorseFacts,product=null,legNumber=1,includeExtended=false}={}) {
   if(product!=null&&!['V75','V86'].includes(product))throw failure();
   if(!Number.isSafeInteger(legNumber)||legNumber<1||legNumber>8||product==='V75'&&legNumber>7)throw failure();
@@ -177,15 +189,11 @@ export async function diagnoseHorseCards(env,now=new Date(),{readFacts=readCurre
       if(!result||!result.entries.length||result.entries.length>20)throw failure();
       const entries=result.entries.filter(card=>!card.scratched);
       if(entries.length!==result.leg.activeEntries)throw failure();
-      // A declared starter can legitimately lack a permanent identity (e.g.
-      // foreign official feeds). Duplicate null IDs are not duplicate horses.
-      // Independently validate the start-specific identity and card label.
-      if(entries.some(card=>typeof card.raceEntryId!=='string'||!card.raceEntryId
-        ||typeof card.horseName!=='string'||!card.horseName.trim())
-        ||new Set(entries.map(card=>card.raceEntryId)).size!==entries.length)throw failure();
-      const linked=entries.filter(card=>typeof card.horseId==='string'&&card.horseId);
-      const unlinked=entries.length-linked.length;
-      if(new Set(linked.map(card=>card.horseId)).size!==linked.length)throw failure();
+      // Unknown horse IDs remain null; start-level identity is independently
+      // validated. Never turn a declared name into a permanent horse mapping.
+      const identity=classifyHorseCardIdentity(entries,result.leg.activeEntries);
+      if(!identity)throw failure();
+      const {linked,unlinkedEntries:unlinked}=identity;
       phase='raw_comparison';
       // Never compare two distinct unknown starters through the shared null ID.
       // Such entries remain visible but have no identity-based statistics.
