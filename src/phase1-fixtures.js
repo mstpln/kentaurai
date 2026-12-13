@@ -163,9 +163,11 @@ export function createPhase1DemoRounds(asOfDate = stockholmToday()) {
   const horsesForDate = demoHorsesFor(asOfDate);
   const v75Date = nextWeekday(asOfDate < V75_RELAUNCH_DATE ? addDays(V75_RELAUNCH_DATE, -1) : asOfDate, 6);
   const v86Date = nextWeekday(asOfDate, 3);
+  const gs75Date = nextWeekday(asOfDate, 0);
   return [
-    round(`demo-v75-${v75Date}`, 'V75', v75Date, 'Solvalla · Åby', 2140, 'Auto', 0, horsesForDate),
-    round(`demo-v86-${v86Date}`, 'V86', v86Date, 'Bergsåker · Jägersro', 1640, 'Auto', 1, horsesForDate)
+    round(`demo-v75-${v75Date}`, 'V75', v75Date, 'Solvalla', 2140, 'Auto', 0, horsesForDate),
+    round(`demo-v86-${v86Date}`, 'V86', v86Date, 'Bergsåker · Jägersro', 1640, 'Auto', 1, horsesForDate),
+    round(`demo-gs75-${gs75Date}`, 'GS75', gs75Date, 'Eskilstuna', 2140, 'Auto', 2, horsesForDate)
   ];
 }
 

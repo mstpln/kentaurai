@@ -68,12 +68,16 @@ function gameIdsFromCalendar(payload, expectedDate, gameTypes) {
   return ids;
 }
 
+// Live scheduled ingestion remains limited to V75/V86 until GS75 ingestion is enabled separately.
+const SCHEDULED_INGESTION_GAME_TYPES = Object.freeze(['V75', 'V86']);
+const SUPPORTED_INGESTION_GAME_TYPES = Object.freeze(['V75', 'V85', 'V86']);
+
 export function activeGameIdsFromCalendar(payload, expectedDate) {
-  return gameIdsFromCalendar(payload, expectedDate, ACTIVE_GAME_TYPES);
+  return gameIdsFromCalendar(payload, expectedDate, SCHEDULED_INGESTION_GAME_TYPES);
 }
 
 export function supportedGameIdsFromCalendar(payload, expectedDate) {
-  return gameIdsFromCalendar(payload, expectedDate, SUPPORTED_GAME_TYPES);
+  return gameIdsFromCalendar(payload, expectedDate, SUPPORTED_INGESTION_GAME_TYPES);
 }
 
 // Retained for callers verifying archived rounds. Automatic collection uses

@@ -62,8 +62,11 @@ test('V75 forward migration preserves populated V85/V86 rows, indexes and foreig
 });
 
 test('game rules keep active tracking separate from historical support and reject unsupported V75 dates', () => {
-  assert.deepEqual(ACTIVE_GAME_TYPES, ['V75','V86']);
+  assert.deepEqual(ACTIVE_GAME_TYPES, ['V75','V86','GS75']);
   assert.equal(getGameLegCount('V75'), 7);
+  assert.equal(getGameLegCount('GS75'), 7);
+  assert.equal(GAME_TYPE_CONFIG.GS75.linePriceSek, 1);
+  assert.deepEqual(GAME_TYPE_CONFIG.GS75.payoutTiers, [7, 6, 5]);
   assert.equal(getGameLegCount('V85'), 8);
   assert.equal(GAME_TYPE_CONFIG.V85.linePriceSek, 0.5);
   assert.equal(isSupportedGameDate('V75', '2026-11-27'), false);

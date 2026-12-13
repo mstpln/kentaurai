@@ -240,7 +240,7 @@ export async function listUpcomingGames(env, options = {}) {
         )
       ) AS latest_fetched_at
     FROM game_rounds gr
-    WHERE gr.game_type IN ('V75','V86')
+    WHERE gr.game_type IN ('V75','V86','GS75')
       AND (gr.game_type<>'V75' OR gr.round_date>='${V75_RELAUNCH_DATE}')
       AND (
         gr.round_date > ?
@@ -300,7 +300,7 @@ export async function getUpcomingGameRound(env, roundId) {
     SELECT gr.id, gr.game_type, gr.round_date, gr.scheduled_start_at, gr.bet_stop_at, gr.status,
       (SELECT COUNT(*) FROM systems sx WHERE sx.game_round_id=gr.id) system_count
     FROM game_rounds gr
-    WHERE gr.id=? AND gr.game_type IN ('V75','V85','V86')
+    WHERE gr.id=? AND gr.game_type IN ('V75','V85','V86','GS75')
     LIMIT 1
   `).bind(id).first();
   if (!round) return null;

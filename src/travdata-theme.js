@@ -173,6 +173,7 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
 .synthetic-preview-badge{background:#EDF5FF!important;border-color:#1A8CFF!important;color:#0070F3!important;box-shadow:0 2px 8px rgba(10,0,71,.08)!important}
 .p1-chip.demo{background:#EDF5FF!important;border-color:#1A8CFF!important;color:#0070F3!important}
 .p1-game.v86,.p1-filter.active[data-p1-filter="V86"]{background:linear-gradient(180deg,#933A8F 0%,#7A2B7D 100%)!important;border-color:#7A2B7D!important;color:#FFFFFF!important}
+.p1-game.gs75,.p1-filter.active[data-p1-filter="GS75"]{background:linear-gradient(180deg,#037958 0%,#15614E 100%)!important;border-color:#15614E!important;color:#FFFFFF!important}
 [data-p1-game-theme="V75"] .p1-leg-tab.active,[data-p1-game-theme="V75"] .p1-coupon-bar .p1-button.primary,[data-p1-game-theme="V75"] .p1-horse-selected .p1-horse-num{background:linear-gradient(180deg,#026CC5 0%,#0E4899 100%)!important;border-color:#0E4899!important;color:#FFFFFF!important}
 [data-p1-game-theme="V75"] .p1-leg-pick{color:#0E4899!important}
 [data-p1-game-theme="V75"] .p1-leg-tab.active .p1-leg-pick{color:#F3F561!important}
@@ -185,6 +186,12 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
 [data-p1-game-theme="V86"] .p1-coupon-bar.has-picks{border-color:#933A8F!important}
 [data-p1-game-theme="V86"] .p1-coupon-bar .p1-chip.demo{background:#FAF0FA!important;border-color:#933A8F!important;color:#7A2B7D!important}
 [data-p1-game-theme="V86"] .p1-horse-selected{background:linear-gradient(180deg,#FCF4FC 0%,#F5E3F5 100%)!important;border-color:#933A8F!important;box-shadow:0 0 0 1px rgba(147,58,143,.18)!important}
+[data-p1-game-theme="GS75"] .p1-leg-tab.active,[data-p1-game-theme="GS75"] .p1-coupon-bar .p1-button.primary,[data-p1-game-theme="GS75"] .p1-horse-selected .p1-horse-num{background:linear-gradient(180deg,#037958 0%,#15614E 100%)!important;border-color:#15614E!important;color:#FFFFFF!important}
+[data-p1-game-theme="GS75"] .p1-leg-pick{color:#15614E!important}
+[data-p1-game-theme="GS75"] .p1-leg-tab.active .p1-leg-pick{color:#F3F561!important}
+[data-p1-game-theme="GS75"] .p1-coupon-bar.has-picks{border-color:#037958!important}
+[data-p1-game-theme="GS75"] .p1-coupon-bar .p1-chip.demo{background:#EDF8F4!important;border-color:#037958!important;color:#15614E!important}
+[data-p1-game-theme="GS75"] .p1-horse-selected{background:linear-gradient(180deg,#F2FBF7 0%,#E2F4EC 100%)!important;border-color:#037958!important;box-shadow:0 0 0 1px rgba(3,121,88,.18)!important}
 .p1-notice,.notice{background:#EEF2FA!important;border-color:#CBD4E8!important;color:#2E3454!important}
 .p1-error,.error,.settings-result.error{background:#FFF1F1!important;border-color:#D92D20!important;color:#A30A12!important}
 .settings-result.success,.p1-settings-state{background:#EDF7F0!important;border-color:#B8D8C2!important;color:#28784B!important}
