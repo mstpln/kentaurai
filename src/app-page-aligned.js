@@ -63,6 +63,8 @@ const alignedCss = `
 const alignedScript = `
 <script id="kentaurai-aligned-ui-script-v063">
 (function(){
+// Must initialize before any optional UI enhancement can fail.
+let trackPanelRequest=0;
 const TRACK_ICON=${JSON.stringify(trackIcon)};
 const TRACK_BACK_ICON=${JSON.stringify(trackBackIcon)};
 const STATISTICS_NAV_ICON=${JSON.stringify(statisticsNavIcon)};
@@ -135,7 +137,8 @@ const priorAlignedRenderEntityList=renderEntityList;
 renderEntityList=async function(page){if(!['list','stats'].includes(state.tab))state.tab='list';if(STATISTICS_PAGES.includes(page))state.statisticsPage=page;return priorAlignedRenderEntityList(page)};
 function statusWords(status){return ({working:'Fungerar',success:'Klar',warning:'Fel upptäckt',error:'Fel upptäckt',running:'Pågår',unknown:'Ingen körning ännu',never_run:'Ingen körning ännu',waiting:'Väntar',completed:'Klar',error_retrying:'Fel upptäckt',action_required:'Åtgärd krävs'})[status]||status}statusText=statusWords;
 function alignSettingsStatuses(){document.querySelectorAll('.settings-row').forEach(row=>{const pill=row.querySelector(':scope > .status-pill');if(!pill||row.querySelector(':scope > .settings-row-status'))return;const status=pill.className.split(/\\s+/).find(x=>['working','success','warning','error','running','unknown'].includes(x));if(status)pill.textContent=statusWords(status);const bottom=document.createElement('div');bottom.className='settings-row-status';const label=document.createElement('span');label.className='settings-row-status-label';label.textContent='Status';bottom.append(label,pill);row.append(bottom)})}
-const priorAlignedRenderData=renderData;renderData=async function(){await priorAlignedRenderData();if(state.settingsOpen&&state.settingsTab==='data')alignSettingsStatuses()};
+// Settings renderData is local to a different IIFE; do not reference or monkeypatch it.
+// Its existing settings renderer remains unchanged.
 
 const priorAlignedStartCards=startCards;
 function alignedShoe(value,barefoot){const text=String(value??'').trim().toLowerCase();if(['barefoot','barfota'].includes(text)||barefoot===true||barefoot===1)return 'Barfota';if(['shod','shoes','shoe','skor','with_shoes'].includes(text)||barefoot===false||barefoot===0)return 'Med skor';return value||null}
@@ -227,7 +230,6 @@ async function trackAnalysisView(detail){
     trackLoadingError('Bananalysen kunde inte hämtas. Försök igen.',()=>trackAnalysisView(detail));
   }
 }
-let trackPanelRequest=0;
 function trackLoadingError(message,onRetry){
   const host=document.getElementById('trackTabBody');
   if(!host)return;
