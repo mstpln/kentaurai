@@ -782,7 +782,8 @@ export async function getUpcomingGameLeg(env, roundId, legNumber) {
               // Historical snapshot-only records cannot supply that context.
               bestRecord = {
                 seconds:sec,value:item.km_time,raceEntryId:item.prior_entry_id,
-                placing:Number.isSafeInteger(item.placing)&&item.placing>0?item.placing:null,
+                // A source-backed 0 is an official unplaced finish, not missing data.
+                placing:Number.isSafeInteger(item.placing)&&item.placing>=0?item.placing:null,
                 trackName:typeof item.track_name==='string'&&item.track_name.trim()?item.track_name.trim():null,
                 year:typeof item.race_date==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(item.race_date)
                   ?Number(item.race_date.slice(0,4)):null
