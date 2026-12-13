@@ -97,9 +97,9 @@ async function main(){
     }
   }
   // Keep the one-time release from reapplying stale facts after future official changes.
-  execute(['--command',"INSERT OR IGNORE INTO import_runs(id,source_type,started_at,finished_at,status,inserted_count) VALUES ('official-public-track-20261213','official_sport','2026-12-13T18:00:00Z',CURRENT_TIMESTAMP,'success',5)"],'private D1 receipt');
+  execute(['--command',"INSERT OR IGNORE INTO import_runs(id,source_type,started_at,finished_at,status,inserted_count) VALUES ('official-public-track-20261213','official_sport','2026-12-13T18:00:00Z',CURRENT_TIMESTAMP,'success',7)"],'private D1 receipt');
   // Aggregate-only output: no private track IDs, SQL, database contents or payloads.
-  process.stdout.write('Official track profile reconciliation: 5 tracks verified; public facts and private provenance stored.\n');
+  process.stdout.write('Official track profile reconciliation: 6 tracks verified; public facts and private provenance stored.\n');
 }
 if(import.meta.url===new URL('file://'+process.argv[1]).href){
   main().catch(()=>{process.stderr.write('Official track profile reconciliation failed closed.\n');process.exitCode=1});
