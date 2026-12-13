@@ -129,7 +129,7 @@ function buildCoreRanking(filters, metric) {
       SELECT h.id AS entity_id, h.canonical_name AS name, ${coreMetricSelectSql('rr')}
       FROM races r INDEXED BY idx_races_date
       JOIN race_entries re ON re.race_id = r.id
-      JOIN race_results rr ON rr.race_entry_id = re.id
+      JOIN race_results rr ON rr.race_entry_id = re.id AND rr.result_status='official'
       JOIN horses h ON h.id = re.horse_id
       WHERE ${conditions.join(' AND ')}
       GROUP BY h.id, h.canonical_name
@@ -151,7 +151,7 @@ function buildCoreRankingSet(filters) {
       SELECT h.id AS entity_id,h.canonical_name AS name,${coreMetricSelectSql('rr')}
       FROM races r INDEXED BY idx_races_date
       JOIN race_entries re ON re.race_id=r.id
-      JOIN race_results rr ON rr.race_entry_id=re.id
+      JOIN race_results rr ON rr.race_entry_id=re.id AND rr.result_status='official'
       JOIN horses h ON h.id=re.horse_id
       WHERE ${conditions.join(' AND ')}
       GROUP BY h.id,h.canonical_name
@@ -272,7 +272,7 @@ function buildFormQuery(filters, horseId = null, limit = true) {
         ROW_NUMBER() OVER(PARTITION BY h.id ORDER BY r.race_date DESC,COALESCE(r.race_number,0) DESC,re.id DESC) AS rn
       FROM races r INDEXED BY idx_races_date
       JOIN race_entries re ON re.race_id = r.id
-      JOIN race_results rr ON rr.race_entry_id = re.id
+      JOIN race_results rr ON rr.race_entry_id = re.id AND rr.result_status='official'
       JOIN horses h ON h.id = re.horse_id
       WHERE ${conditions.join(' AND ')}
     ), form AS (
@@ -290,7 +290,7 @@ function restSequenceCte() {
       CAST(julianday(r.race_date)-julianday(LAG(r.race_date) OVER(PARTITION BY h.id ORDER BY r.race_date,r.race_number,re.id)) AS INTEGER) AS days_since_previous
     FROM races r
     JOIN race_entries re ON re.race_id = r.id
-    JOIN race_results rr ON rr.race_entry_id = re.id
+    JOIN race_results rr ON rr.race_entry_id = re.id AND rr.result_status='official'
     JOIN horses h ON h.id = re.horse_id
     WHERE re.scratched = 0
   ), staged AS (
@@ -476,7 +476,7 @@ export async function getHorseDetailStatistics(env, horseId, options = {}) {
   const conditions = ['re.scratched = 0','h.id = ?'];
   const bindings = [id];
   addHorseFilters(conditions,bindings,filters);
-  const summaryRow = await env.DB.prepare(`SELECT ${coreMetricSelectSql('rr')} FROM races r JOIN race_entries re ON re.race_id=r.id JOIN race_results rr ON rr.race_entry_id=re.id JOIN horses h ON h.id=re.horse_id WHERE ${conditions.join(' AND ')}`).bind(...bindings).first();
+  const summaryRow = await env.DB.prepare(`SELECT ${coreMetricSelectSql('rr')} FROM races r JOIN race_entries re ON re.race_id=r.id JOIN race_results rr ON rr.race_entry_id=re.id AND rr.result_status='official' JOIN horses h ON h.id=re.horse_id WHERE ${conditions.join(' AND ')}`).bind(...bindings).first();
 
   const restConditions = ['s.entity_id = ?'];
   const restBindings = [id];
@@ -503,7 +503,7 @@ export async function getHorseDetailStatistics(env, horseId, options = {}) {
 export async function getHorseFilterOptions(env) {
   if (!env.DB) throw new Error('DB is not configured');
   const [{results:tracks},{results:years}] = await Promise.all([
-    env.DB.prepare(`SELECT DISTINCT t.id,t.canonical_name AS name FROM tracks t JOIN races r ON r.track_id=t.id JOIN race_entries re ON re.race_id=r.id JOIN race_results rr ON rr.race_entry_id=re.id WHERE re.scratched=0 ORDER BY t.canonical_name COLLATE NOCASE,t.id`).all(),
+    env.DB.prepare(`SELECT DISTINCT t.id,t.canonical_name AS name FROM tracks t JOIN races r ON r.track_id=t.id JOIN race_entries re ON re.race_id=r.id JOIN race_results rr ON rr.race_entry_id=re.id AND rr.result_status='official' WHERE re.scratched=0 ORDER BY t.canonical_name COLLATE NOCASE,t.id`).all(),
     env.DB.prepare(`SELECT DISTINCT birth_year FROM horses WHERE birth_year IS NOT NULL ORDER BY birth_year DESC`).all()
   ]);
   return {tracks:tracks||[],birthYears:(years||[]).map((row)=>Number(row.birth_year)),distanceGroups:[640,1640,2140,2640,3140,3640,4140,'other-long']};

@@ -166,7 +166,7 @@ function buildCoreRanking(filters, metric, extraConditions = [], { includePeriod
       SELECT d.id AS entity_id,d.canonical_name AS name,${coreMetricSelectSql('rr')}
       FROM races r INDEXED BY idx_races_date
       JOIN race_entries re ON re.race_id=r.id
-      JOIN race_results rr ON rr.race_entry_id=re.id
+      JOIN race_results rr ON rr.race_entry_id=re.id AND rr.result_status='official'
       JOIN horses h ON h.id=re.horse_id
       JOIN drivers d ON d.id=re.driver_id
       WHERE ${conditions.join(' AND ')}
@@ -187,7 +187,7 @@ function buildCoreRankingSet(filters) {
       SELECT d.id AS entity_id,d.canonical_name AS name,${coreMetricSelectSql('rr')}
       FROM races r INDEXED BY idx_races_date
       JOIN race_entries re ON re.race_id=r.id
-      JOIN race_results rr ON rr.race_entry_id=re.id
+      JOIN race_results rr ON rr.race_entry_id=re.id AND rr.result_status='official'
       JOIN horses h ON h.id=re.horse_id
       JOIN drivers d ON d.id=re.driver_id
       WHERE ${conditions.join(' AND ')}
@@ -222,7 +222,7 @@ function buildFormQuery(filters, driverId = null, limit = true) {
         ROW_NUMBER() OVER(PARTITION BY d.id ORDER BY r.race_date DESC,COALESCE(r.race_number,0) DESC,re.id DESC) AS rn
       FROM races r INDEXED BY idx_races_date
       JOIN race_entries re ON re.race_id=r.id
-      JOIN race_results rr ON rr.race_entry_id=re.id
+      JOIN race_results rr ON rr.race_entry_id=re.id AND rr.result_status='official'
       JOIN horses h ON h.id=re.horse_id
       JOIN drivers d ON d.id=re.driver_id
       WHERE ${conditions.join(' AND ')}
@@ -263,7 +263,7 @@ function buildMarketRanking(filters, kind, driverId = null, limit = true) {
       SELECT d.id AS entity_id,d.canonical_name AS name,${coreMetricSelectSql('rr')}
       FROM races r INDEXED BY idx_races_date
       JOIN race_entries re ON re.race_id=r.id
-      JOIN race_results rr ON rr.race_entry_id=re.id
+      JOIN race_results rr ON rr.race_entry_id=re.id AND rr.result_status='official'
       JOIN horses h ON h.id=re.horse_id
       JOIN drivers d ON d.id=re.driver_id
       JOIN market_at_stop m ON m.race_entry_id=re.id
@@ -291,7 +291,7 @@ function buildPerformanceRankingSet(filters) {
         EXISTS (SELECT 1 FROM race_positions rp WHERE rp.race_entry_id=re.id AND rp.death_seat=1 AND rp.source_record_id IS NOT NULL) has_death
       FROM races r INDEXED BY idx_races_date
       JOIN race_entries re ON re.race_id=r.id
-      JOIN race_results rr ON rr.race_entry_id=re.id
+      JOIN race_results rr ON rr.race_entry_id=re.id AND rr.result_status='official'
       JOIN horses h ON h.id=re.horse_id
       JOIN drivers d ON d.id=re.driver_id
       WHERE ${conditions.join(' AND ')}
@@ -321,7 +321,7 @@ function buildMarketRankingSet(filters) {
       SELECT d.id entity_id,d.canonical_name name,rr.race_entry_id,rr.placing,rr.gallop,rr.disqualified,rr.prize_sek,m.market_rank,m.bet_percent
       FROM races r INDEXED BY idx_races_date
       JOIN race_entries re ON re.race_id=r.id
-      JOIN race_results rr ON rr.race_entry_id=re.id
+      JOIN race_results rr ON rr.race_entry_id=re.id AND rr.result_status='official'
       JOIN horses h ON h.id=re.horse_id
       JOIN drivers d ON d.id=re.driver_id
       JOIN market_at_stop m ON m.race_entry_id=re.id
@@ -463,7 +463,7 @@ async function driverSummary(env, filters, driverId) {
   const conditions=['re.scratched=0','d.id=?'];
   const bindings=[driverId];
   addDriverFilters(conditions,bindings,filters);
-  const row=await env.DB.prepare(`SELECT ${coreMetricSelectSql('rr')} FROM races r INDEXED BY idx_races_date JOIN race_entries re ON re.race_id=r.id JOIN race_results rr ON rr.race_entry_id=re.id JOIN horses h ON h.id=re.horse_id JOIN drivers d ON d.id=re.driver_id WHERE ${conditions.join(' AND ')}`).bind(...bindings).first();
+  const row=await env.DB.prepare(`SELECT ${coreMetricSelectSql('rr')} FROM races r INDEXED BY idx_races_date JOIN race_entries re ON re.race_id=r.id JOIN race_results rr ON rr.race_entry_id=re.id AND rr.result_status='official' JOIN horses h ON h.id=re.horse_id JOIN drivers d ON d.id=re.driver_id WHERE ${conditions.join(' AND ')}`).bind(...bindings).first();
   return mapCoreMetricRow(row||{});
 }
 
@@ -499,8 +499,8 @@ export async function getDriverDetailStatistics(env, driverId, options = {}) {
 export async function getDriverFilterOptions(env) {
   if (!env.DB) throw new Error('DB is not configured');
   const [{results:tracks},{results:handicaps}] = await Promise.all([
-    env.DB.prepare(`SELECT DISTINCT t.id,t.canonical_name AS name FROM tracks t JOIN races r ON r.track_id=t.id JOIN race_entries re ON re.race_id=r.id JOIN race_results rr ON rr.race_entry_id=re.id WHERE re.scratched=0 AND re.driver_id IS NOT NULL ORDER BY t.canonical_name COLLATE NOCASE,t.id`).all(),
-    env.DB.prepare(`SELECT DISTINCT re.handicap_m AS meters FROM race_entries re JOIN races r ON r.id=re.race_id JOIN race_results rr ON rr.race_entry_id=re.id WHERE re.scratched=0 AND re.driver_id IS NOT NULL AND ${canonicalStartMethodSql('r')}='volt' AND re.actual_start_distance_m IS NOT NULL AND r.distance_m IS NOT NULL AND re.actual_start_distance_m-r.distance_m=re.handicap_m AND re.handicap_m>=0 AND re.handicap_m%20=0 ORDER BY re.handicap_m`).all()
+    env.DB.prepare(`SELECT DISTINCT t.id,t.canonical_name AS name FROM tracks t JOIN races r ON r.track_id=t.id JOIN race_entries re ON re.race_id=r.id JOIN race_results rr ON rr.race_entry_id=re.id AND rr.result_status='official' WHERE re.scratched=0 AND re.driver_id IS NOT NULL ORDER BY t.canonical_name COLLATE NOCASE,t.id`).all(),
+    env.DB.prepare(`SELECT DISTINCT re.handicap_m AS meters FROM race_entries re JOIN races r ON r.id=re.race_id JOIN race_results rr ON rr.race_entry_id=re.id AND rr.result_status='official' WHERE re.scratched=0 AND re.driver_id IS NOT NULL AND ${canonicalStartMethodSql('r')}='volt' AND re.actual_start_distance_m IS NOT NULL AND r.distance_m IS NOT NULL AND re.actual_start_distance_m-r.distance_m=re.handicap_m AND re.handicap_m>=0 AND re.handicap_m%20=0 ORDER BY re.handicap_m`).all()
   ]);
   return {tracks:tracks||[],distanceGroups:[640,1640,2140,2640,3140,3640,4140,'other-long'],ageOptions:Array.from({length:29},(_,index)=>index+2),handicapBuckets:(handicaps||[]).map(row=>Number(row.meters))};
 }

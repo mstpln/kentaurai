@@ -153,7 +153,7 @@ function buildCoreRanking(filters, metric, extraConditions = [], { includePeriod
       SELECT t.id AS entity_id,t.canonical_name AS name,${coreMetricSelectSql('rr')}
       FROM races r INDEXED BY idx_races_date
       JOIN race_entries re ON re.race_id=r.id
-      JOIN race_results rr ON rr.race_entry_id=re.id
+      JOIN race_results rr ON rr.race_entry_id=re.id AND rr.result_status='official'
       JOIN horses h ON h.id=re.horse_id
       JOIN trainers t ON t.id=re.trainer_id
       WHERE ${conditions.join(' AND ')} GROUP BY t.id,t.canonical_name
@@ -172,7 +172,7 @@ function buildCoreRankingSet(filters) {
       SELECT t.id AS entity_id,t.canonical_name AS name,${coreMetricSelectSql('rr')}
       FROM races r INDEXED BY idx_races_date
       JOIN race_entries re ON re.race_id=r.id
-      JOIN race_results rr ON rr.race_entry_id=re.id
+      JOIN race_results rr ON rr.race_entry_id=re.id AND rr.result_status='official'
       JOIN horses h ON h.id=re.horse_id
       JOIN trainers t ON t.id=re.trainer_id
       WHERE ${conditions.join(' AND ')}
@@ -204,7 +204,7 @@ function buildFormQuery(filters, trainerId = null, limit = true) {
   return { sql:`WITH ranked AS (
     SELECT t.id AS entity_id,t.canonical_name AS name,rr.placing,
       ROW_NUMBER() OVER(PARTITION BY t.id ORDER BY r.race_date DESC,COALESCE(r.race_number,0) DESC,re.id DESC) AS rn
-    FROM races r INDEXED BY idx_races_date JOIN race_entries re ON re.race_id=r.id JOIN race_results rr ON rr.race_entry_id=re.id
+    FROM races r INDEXED BY idx_races_date JOIN race_entries re ON re.race_id=r.id JOIN race_results rr ON rr.race_entry_id=re.id AND rr.result_status='official'
     JOIN horses h ON h.id=re.horse_id JOIN trainers t ON t.id=re.trainer_id WHERE ${conditions.join(' AND ')}
   ), form AS (SELECT entity_id,name,COUNT(*) AS used_starts,AVG(placing*1.0) AS avg_placing FROM ranked WHERE rn<=30 GROUP BY entity_id,name)
   SELECT * FROM form ORDER BY avg_placing ASC,used_starts DESC,entity_id ASC${limit?' LIMIT 10':''}`, bindings };
@@ -230,7 +230,7 @@ function buildMarketRanking(filters, kind, trainerId = null, limit = true) {
   if (filters.minStarts != null && !trainerId) bindings.push(filters.minStarts);
   return { sql:`WITH ${marketAtStopCte()}, stats AS (
     SELECT t.id AS entity_id,t.canonical_name AS name,${coreMetricSelectSql('rr')}
-    FROM races r INDEXED BY idx_races_date JOIN race_entries re ON re.race_id=r.id JOIN race_results rr ON rr.race_entry_id=re.id
+    FROM races r INDEXED BY idx_races_date JOIN race_entries re ON re.race_id=r.id JOIN race_results rr ON rr.race_entry_id=re.id AND rr.result_status='official'
     JOIN horses h ON h.id=re.horse_id JOIN trainers t ON t.id=re.trainer_id JOIN market_at_stop m ON m.race_entry_id=re.id
     WHERE ${conditions.join(' AND ')} GROUP BY t.id,t.canonical_name
   ) SELECT * FROM stats WHERE ${min} ORDER BY (wins*1.0/starts) DESC,wins DESC,starts DESC,entity_id ASC${limit?' LIMIT 10':''}`, bindings };
@@ -268,7 +268,7 @@ function restSequenceCte() {
       r.id,r.track_id,r.race_date,r.race_number,r.distance_m,r.start_method,r.first_prize_sek,r.race_name,r.main_class,r.class_flags_json,
       re.id AS race_entry_id,re.actual_lane,re.handicap_m,re.actual_start_distance_m,rr.placing,rr.prize_sek,rr.gallop,rr.disqualified,
       CAST(julianday(r.race_date)-julianday(LAG(r.race_date) OVER(PARTITION BY h.id ORDER BY r.race_date,r.race_number,re.id)) AS INTEGER) AS days_since_previous
-    FROM races r JOIN race_entries re ON re.race_id=r.id JOIN race_results rr ON rr.race_entry_id=re.id
+    FROM races r JOIN race_entries re ON re.race_id=r.id JOIN race_results rr ON rr.race_entry_id=re.id AND rr.result_status='official'
     JOIN horses h ON h.id=re.horse_id JOIN trainers t ON t.id=re.trainer_id WHERE re.scratched=0
   ), staged AS (
     SELECT *,LAG(days_since_previous) OVER(PARTITION BY horse_id ORDER BY race_date,race_number,race_entry_id) AS previous_gap FROM actual
@@ -327,7 +327,7 @@ function buildPerformanceRankingSet(filters){
       ${canonicalStartMethodSql('r')} start_method_group,re.actual_lane,re.handicap_m,re.actual_start_distance_m,r.distance_m
     FROM races r INDEXED BY idx_races_date
     JOIN race_entries re ON re.race_id=r.id
-    JOIN race_results rr ON rr.race_entry_id=re.id
+    JOIN race_results rr ON rr.race_entry_id=re.id AND rr.result_status='official'
     JOIN horses h ON h.id=re.horse_id
     JOIN trainers t ON t.id=re.trainer_id
     WHERE ${conditions.join(' AND ')}
@@ -351,7 +351,7 @@ function buildDistanceProfileRankingSet(filters){
   return{sql:`WITH filtered AS MATERIALIZED (
     SELECT t.id entity_id,t.canonical_name name,rr.race_entry_id,rr.placing,rr.gallop,rr.disqualified,rr.prize_sek,r.distance_m
     FROM races r INDEXED BY idx_races_date
-    JOIN race_entries re ON re.race_id=r.id JOIN race_results rr ON rr.race_entry_id=re.id
+    JOIN race_entries re ON re.race_id=r.id JOIN race_results rr ON rr.race_entry_id=re.id AND rr.result_status='official'
     JOIN horses h ON h.id=re.horse_id JOIN trainers t ON t.id=re.trainer_id
     WHERE ${conditions.join(' AND ')}
   ), categorized AS (
@@ -371,7 +371,7 @@ function buildHomeRankingSet(filters){
   return{sql:`WITH ${verifiedHomeTrackCte()}, filtered AS MATERIALIZED (
     SELECT t.id entity_id,t.canonical_name name,rr.race_entry_id,rr.placing,rr.gallop,rr.disqualified,rr.prize_sek,r.track_id,th.home_track_id
     FROM races r INDEXED BY idx_races_date
-    JOIN race_entries re ON re.race_id=r.id JOIN race_results rr ON rr.race_entry_id=re.id
+    JOIN race_entries re ON re.race_id=r.id JOIN race_results rr ON rr.race_entry_id=re.id AND rr.result_status='official'
     JOIN horses h ON h.id=re.horse_id JOIN trainers t ON t.id=re.trainer_id
     JOIN trainer_home th ON th.trainer_id=re.trainer_id AND th.home_track_id IS NOT NULL
     WHERE ${conditions.join(' AND ')}
@@ -391,7 +391,7 @@ function buildMarketRankingSet(filters){
   return{sql:`WITH ${marketAtStopCte()}, filtered AS MATERIALIZED (
     SELECT t.id entity_id,t.canonical_name name,rr.race_entry_id,rr.placing,rr.gallop,rr.disqualified,rr.prize_sek,m.market_rank,m.bet_percent
     FROM races r INDEXED BY idx_races_date
-    JOIN race_entries re ON re.race_id=r.id JOIN race_results rr ON rr.race_entry_id=re.id
+    JOIN race_entries re ON re.race_id=r.id JOIN race_results rr ON rr.race_entry_id=re.id AND rr.result_status='official'
     JOIN horses h ON h.id=re.horse_id JOIN trainers t ON t.id=re.trainer_id
     JOIN market_at_stop m ON m.race_entry_id=re.id
     WHERE ${conditions.join(' AND ')}
@@ -484,10 +484,10 @@ export async function getTrainerRankings(env,options={}){
   }};
 }
 
-async function trainerSummary(env,f,id){const c=['re.scratched=0','t.id=?'],b=[id];addTrainerFilters(c,b,f);const row=await env.DB.prepare(`SELECT ${coreMetricSelectSql('rr')} FROM races r INDEXED BY idx_races_date JOIN race_entries re ON re.race_id=r.id JOIN race_results rr ON rr.race_entry_id=re.id JOIN horses h ON h.id=re.horse_id JOIN trainers t ON t.id=re.trainer_id WHERE ${c.join(' AND ')}`).bind(...b).first();return mapCoreMetricRow(row||{});}
+async function trainerSummary(env,f,id){const c=['re.scratched=0','t.id=?'],b=[id];addTrainerFilters(c,b,f);const row=await env.DB.prepare(`SELECT ${coreMetricSelectSql('rr')} FROM races r INDEXED BY idx_races_date JOIN race_entries re ON re.race_id=r.id JOIN race_results rr ON rr.race_entry_id=re.id AND rr.result_status='official' JOIN horses h ON h.id=re.horse_id JOIN trainers t ON t.id=re.trainer_id WHERE ${c.join(' AND ')}`).bind(...b).first();return mapCoreMetricRow(row||{});}
 function marketSummary(rows){if(!rows.length)return{starts:0,resultStarts:0,wins:0,losses:0,top3:0,prizeVerifiedStarts:0,prizeSek:null,winRate:null,top3Rate:null};const c=mapCoreMetricRow(rows[0]);return{...c,earningsPerVerifiedStart:c.prizeVerifiedStarts?c.prizeSek/c.prizeVerifiedStarts:null};}
 function restSummary(rows){if(!rows.length)return{starts:0,wins:0,top3:0,winRate:null,top3Rate:null};const r=rows[0];return{starts:Number(r.starts),wins:Number(r.wins),top3:Number(r.top3),winRate:Number(r.win_rate),top3Rate:Number(r.top3_rate)};}
-async function homeSummary(env,f,id,home){const c=home?'EXISTS (SELECT 1 FROM trainer_home th WHERE th.trainer_id=re.trainer_id AND th.home_track_id IS NOT NULL AND th.home_track_id=r.track_id)':'EXISTS (SELECT 1 FROM trainer_home th WHERE th.trainer_id=re.trainer_id AND th.home_track_id IS NOT NULL AND th.home_track_id<>r.track_id)';const conditions=['re.scratched=0','t.id=?',c],bindings=[id];addTrainerFilters(conditions,bindings,f);const row=await env.DB.prepare(`WITH ${verifiedHomeTrackCte()} SELECT ${coreMetricSelectSql('rr')} FROM races r INDEXED BY idx_races_date JOIN race_entries re ON re.race_id=r.id JOIN race_results rr ON rr.race_entry_id=re.id JOIN horses h ON h.id=re.horse_id JOIN trainers t ON t.id=re.trainer_id WHERE ${conditions.join(' AND ')}`).bind(...bindings).first();return mapCoreMetricRow(row||{});}
+async function homeSummary(env,f,id,home){const c=home?'EXISTS (SELECT 1 FROM trainer_home th WHERE th.trainer_id=re.trainer_id AND th.home_track_id IS NOT NULL AND th.home_track_id=r.track_id)':'EXISTS (SELECT 1 FROM trainer_home th WHERE th.trainer_id=re.trainer_id AND th.home_track_id IS NOT NULL AND th.home_track_id<>r.track_id)';const conditions=['re.scratched=0','t.id=?',c],bindings=[id];addTrainerFilters(conditions,bindings,f);const row=await env.DB.prepare(`WITH ${verifiedHomeTrackCte()} SELECT ${coreMetricSelectSql('rr')} FROM races r INDEXED BY idx_races_date JOIN race_entries re ON re.race_id=r.id JOIN race_results rr ON rr.race_entry_id=re.id AND rr.result_status='official' JOIN horses h ON h.id=re.horse_id JOIN trainers t ON t.id=re.trainer_id WHERE ${conditions.join(' AND ')}`).bind(...bindings).first();return mapCoreMetricRow(row||{});}
 
 export async function getTrainerDetailStatistics(env,trainerId,options={}){
   if(!env.DB)throw new Error('DB is not configured');const f=normalizeTrainerStatsFilters(options);await validateTrack(env,f.trackId);
@@ -502,6 +502,6 @@ export async function getTrainerDetailStatistics(env,trainerId,options={}){
 }
 
 export async function getTrainerFilterOptions(env){if(!env.DB)throw new Error('DB is not configured');const[{results:tracks},{results:handicaps}]=await Promise.all([
-  env.DB.prepare(`SELECT DISTINCT t.id,t.canonical_name AS name FROM tracks t JOIN races r ON r.track_id=t.id JOIN race_entries re ON re.race_id=r.id JOIN race_results rr ON rr.race_entry_id=re.id WHERE re.scratched=0 AND re.trainer_id IS NOT NULL ORDER BY t.canonical_name COLLATE NOCASE,t.id`).all(),
-  env.DB.prepare(`SELECT DISTINCT re.handicap_m AS meters FROM race_entries re JOIN races r ON r.id=re.race_id JOIN race_results rr ON rr.race_entry_id=re.id WHERE re.scratched=0 AND re.trainer_id IS NOT NULL AND ${canonicalStartMethodSql('r')}='volt' AND re.actual_start_distance_m IS NOT NULL AND r.distance_m IS NOT NULL AND re.actual_start_distance_m-r.distance_m=re.handicap_m AND re.handicap_m>=0 AND re.handicap_m%20=0 ORDER BY re.handicap_m`).all()
+  env.DB.prepare(`SELECT DISTINCT t.id,t.canonical_name AS name FROM tracks t JOIN races r ON r.track_id=t.id JOIN race_entries re ON re.race_id=r.id JOIN race_results rr ON rr.race_entry_id=re.id AND rr.result_status='official' WHERE re.scratched=0 AND re.trainer_id IS NOT NULL ORDER BY t.canonical_name COLLATE NOCASE,t.id`).all(),
+  env.DB.prepare(`SELECT DISTINCT re.handicap_m AS meters FROM race_entries re JOIN races r ON r.id=re.race_id JOIN race_results rr ON rr.race_entry_id=re.id AND rr.result_status='official' WHERE re.scratched=0 AND re.trainer_id IS NOT NULL AND ${canonicalStartMethodSql('r')}='volt' AND re.actual_start_distance_m IS NOT NULL AND r.distance_m IS NOT NULL AND re.actual_start_distance_m-r.distance_m=re.handicap_m AND re.handicap_m>=0 AND re.handicap_m%20=0 ORDER BY re.handicap_m`).all()
 ]);return{tracks:tracks||[],distanceGroups:[640,1640,2140,2640,3140,3640,4140,'other-long'],ageOptions:Array.from({length:29},(_,i)=>i+2),handicapBuckets:(handicaps||[]).map(r=>Number(r.meters))};}

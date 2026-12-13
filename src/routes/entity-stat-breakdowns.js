@@ -92,7 +92,7 @@ async function loadBreakdownRows(env, { relationColumn, id, year, raceScope, dis
       FROM race_entries re
       JOIN races r ON r.id = re.race_id
       LEFT JOIN tracks t ON t.id = r.track_id
-      JOIN race_results rr ON rr.race_entry_id = re.id
+      JOIN race_results rr ON rr.race_entry_id = re.id AND rr.result_status='official'
       WHERE ${conditions.join(' AND ')}
     )
     SELECT 'summary' AS section, 'all' AS label, ${metricSql}

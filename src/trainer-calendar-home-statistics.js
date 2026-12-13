@@ -101,7 +101,7 @@ async function loadSummary(env, trainerId, filters, home) {
     SELECT ${coreMetricSelectSql('rr')}
     FROM race_entries re INDEXED BY idx_entries_trainer
     JOIN races r ON r.id=re.race_id
-    JOIN race_results rr ON rr.race_entry_id=re.id
+    JOIN race_results rr ON rr.race_entry_id=re.id AND rr.result_status='official'
     JOIN horses h ON h.id=re.horse_id
     WHERE ${conditions.join(' AND ')}`).bind(...bindings).first();
   return mapCoreMetricRow(row || {});
