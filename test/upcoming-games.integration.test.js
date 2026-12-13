@@ -726,7 +726,7 @@ for (const gameType of ['V75','V86']) test(gameType+' card independently restore
   assert.equal(summarizeHorseCardReports(indexed).passed,true);
   const raw=await diagnoseHorseCards(env,diagnosticDate);
   assert.equal(raw[gameType].checks.winRate.matched,1);
-  assert.equal(raw[gameType].checks.earningsPerStart.matched,1);
+  assert.equal(raw[gameType].checks.money.matched,1,'verified career money remains independently checked, not misrepresented as payout median');
   assert.equal(raw[gameType].checks.currentYear.matched,1);
   assert.equal(raw[gameType].checks.previousYear.matched,1);
   assert.equal(summarizeHorseCardReports(raw).passed,true);
@@ -741,6 +741,7 @@ for (const gameType of ['V75','V86']) test(gameType+' card independently restore
     assert.equal(report.checks.firstPrizeCoverage.matched,1);
     assert.equal(report.checks.market.matched,1);
     assert.equal(report.checks.firstPrize.unknown,1);
+    assert.equal(report.checks.earningsMedian.unknown,1,'without verified per-race payouts the median remains unknown');
     assert.equal(report.checks.formArithmetic.unknown,1);
   }
   assert.doesNotMatch(JSON.stringify(raw),/Synthetic Horse|300000|2099-12-19/);
