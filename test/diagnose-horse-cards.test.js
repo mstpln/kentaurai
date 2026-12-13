@@ -136,6 +136,9 @@ test('unlinked-only legs remain visible without manufacturing source-statistic s
   assert.equal(summary.passed,true,'the leg is valid for visibility, not statistical accuracy');
   assert.equal(summary.coverage,0,'no measured history was verified');
   assert.equal(summary.identityOnlyLegs,1);
+  const invalidArithmetic={...identityOnly,invariantFailures:1};
+  assert.equal(summarizeHorseCardReports({V86:invalidArithmetic}).passed,false,
+    'an identity-only leg may not hide invalid arithmetic');
   const broken={...identityOnly,errorStage:'card_read'};
   assert.equal(summarizeHorseCardReports({V86:broken}).passed,false);
   const linkedWithoutSource={...identityOnly,identityOnly:false,linkedEntries:1,unlinkedEntries:10};
