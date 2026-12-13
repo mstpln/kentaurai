@@ -818,3 +818,56 @@ test('form and expanded statistics retain an official untimed start from today f
   const expanded=await getUpcomingEntryFacts(env,'round_up',1,'entry_1',opts);
   assert.equal(expanded.metrics.rolling12Months.starts,4);
 });
+
+test('unlinked official starters keep distinct cards and verified start facts without creating identities',async()=>{
+  const {env,db}=createTestEnv();
+  const date='2099-12-19',gameId='V86_'+date+'_998_1';
+  const payload={id:gameId,status:'bettable',pools:{V86:{id:gameId,status:'bettable',betType:'V86'}},
+    races:Array.from({length:8},(_,i)=>({id:date+'_998_'+(i+1),date,number:i+1,distance:2140,
+      scheduledStartTime:date+'T18:00:00+01:00',startMethod:'auto',status:'upcoming',
+      track:{id:998,name:'Synthetic Track',countryCode:'NO'},
+      starts:[1,2].map(n=>({id:date+'_998_'+(i+1)+'_'+n,number:n,postPosition:n,distance:2140,
+        horse:{...(i===1&&n===2?{id:810002}:{}),name:'Declared Horse '+n,money:10000*n,age:4+n,
+          statistics:{life:{starts:10,placement:{1:n,2:1,3:1}},
+            years:{2099:{starts:5,placement:{1:n,2:1,3:1}}}}},
+        driver:{id:0,firstName:'Declared',lastName:'Driver '+n},pools:{V86:{betDistribution:5000}}}))}))};
+  const source=await archiveRawPayload(env,{sourceType:'official_provider',externalId:'game:'+gameId,
+    fetchedAt:'2099-12-18T10:00:00.000Z',payload,qualityStatus:'captured_unmapped'});
+  for(let cursor=0;cursor<=8;cursor++) await normalizeCapturedOfficialGameSequential(env,source.sourceRecordId,cursor);
+  const read=async leg=>(await getUpcomingGameLeg(env,gameId,leg)).entries;
+  const cards=await read(1);
+  assert.equal(cards.length,2);
+  assert.notEqual(cards[0].raceEntryId,cards[1].raceEntryId);
+  for(const [index,card] of cards.entries()){
+    const n=index+1;
+    assert.equal(card.horseId,null);
+    assert.equal(card.driverId,null);
+    assert.equal(card.horseName,'Declared Horse '+n);
+    assert.equal(card.driverName,'Declared Driver '+n);
+    assert.equal(card.careerEarningsSek,10000*n);
+    assert.equal(card.averageEarningsPerStartSek,1000*n);
+    assert.equal(card.careerWinRate,n/10);
+    assert.equal(card.yearStats.currentYear.wins,n);
+    assert.equal(card.age,4+n);
+    assert.deepEqual(card.recentStarts,[]);
+    assert.equal(await getUpcomingEntryFacts(env,gameId,1,card.raceEntryId),null);
+  }
+  assert.deepEqual((await getUpcomingLegHorseForms(env,gameId,1)).forms,[]);
+  const mixed=await read(2);
+  assert.equal(mixed.length,2);
+  assert.ok(mixed[1].horseId);
+  assert.equal(mixed[1].driverName,'Declared Driver 2');
+  assert.equal((await getUpcomingLegHorseForms(env,gameId,2)).forms.length,1);
+  const indexed=await getUpcomingGameLeg({DB:env.DB},gameId,1);
+  assert.equal(indexed.entries.length,2);
+  assert.equal(indexed.entries[0].careerWinRate,null);
+  db.prepare("UPDATE race_entries SET source_start_id='unrelated' WHERE id=?").run(cards[0].raceEntryId);
+  db.prepare("UPDATE race_entries SET declared_horse_name='Different' WHERE id=?").run(cards[1].raceEntryId);
+  for(const card of await read(1)){
+    assert.equal(card.careerEarningsSek,null);
+    assert.equal(card.yearStats.currentYear,null);
+  }
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM horses').get().n,1);
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM drivers').get().n,0);
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM race_entries').get().n,16);
+});
