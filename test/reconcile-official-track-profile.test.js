@@ -16,11 +16,11 @@ test('private reconciliation fails closed on incomplete or ambiguous track ident
   assert.doesNotThrow(()=>generateReconciliationSql([...rows,external]));
 });
 
-test('D1-compatible idempotent reconciliation updates five official fields and appends sourced observations',()=>{
+test('D1-compatible idempotent reconciliation updates seven official fields and appends sourced observations',()=>{
   const rows=makeRows(),{sql,found}=generateReconciliationSql(rows);
-  assert.equal(found.size,5);
-  assert.equal((sql.match(/UPDATE tracks SET /g)||[]).length,5);
-  assert.equal((sql.match(/INSERT OR IGNORE INTO track_profile_fact_observations/g)||[]).length,5);
+  assert.equal(found.size,6);
+  assert.equal((sql.match(/UPDATE tracks SET /g)||[]).length,7);
+  assert.equal((sql.match(/INSERT OR IGNORE INTO track_profile_fact_observations/g)||[]).length,7);
   assert.doesNotMatch(sql,/BEGIN TRANSACTION|COMMIT;/);
   assert.match(sql,/UPDATE tracks SET/);
   assert.doesNotMatch(sql,/DELETE FROM|DROP TABLE|UPDATE track_profile_fact_observations/i);
@@ -34,9 +34,9 @@ test('D1-compatible idempotent reconciliation updates five official fields and a
   const first=db.prepare('SELECT home_stretch_m FROM tracks WHERE canonical_name=?').get('hagmyren');
   assert.equal(first.home_stretch_m,170);
   assert.equal(db.prepare("SELECT angled_mobile_wing FROM tracks WHERE canonical_name='romme'").get().angled_mobile_wing,0);
-  assert.equal(db.prepare('SELECT count(*) AS n FROM track_profile_fact_observations').get().n,5);
+  assert.equal(db.prepare('SELECT count(*) AS n FROM track_profile_fact_observations').get().n,7);
   db.exec(sql);
-  assert.equal(db.prepare('SELECT count(*) AS n FROM track_profile_fact_observations').get().n,5,'repeated import remains idempotent');
+  assert.equal(db.prepare('SELECT count(*) AS n FROM track_profile_fact_observations').get().n,7,'repeated import remains idempotent');
   const stored=db.prepare('SELECT source_type,source_url,evidence_type,verified_at,status FROM track_profile_fact_observations LIMIT 1').get();
   assert.equal(stored.source_type,'official_sport');
   assert.equal(stored.evidence_type,'verified');
