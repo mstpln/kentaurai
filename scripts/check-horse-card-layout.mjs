@@ -30,6 +30,13 @@ const horse={raceEntryId:'e',horseId:'h',startNumber:15,horseName:'SyntheticVery
   recentStarts:[{placing:12,gallop:1},{placing:12,gallop:1},{gallop:1,disqualified:1},{placing:12,gallop:1},{placing:12,gallop:1}],
   fastestFirst200:{value:'1.07,6 min/km'},fastestLast400:{value:'1.06,5'},matchingRecord:{value:'1.11,4'}};
 const card=context.render(horse,{id:'synthetic',gameType:'V75',roundDate:'2099-12-19'},{startMethod:'volt'},false);
+const declared=context.render({...horse,horseId:null,horseName:'Declared <mare>',driverName:'Declared Driver'},
+  {id:'synthetic',gameType:'V86',roundDate:'2099-12-19'},{startMethod:'auto'},false);
+assert.match(declared,/Declared &lt;mare&gt;/);
+assert.match(declared,/Kusk: Declared Driver/);
+assert.match(declared,/Häst-ID saknas/);
+assert.doesNotMatch(declared,/data-p1-horse-open|data-p1-note-indicator|data-p1-form-sequence/);
+assert.match(card,/data-p1-horse-open/);
 const frame='<!doctype html><html><head><meta charset="utf-8">'+phase1Css+travdataThemeCss+
   '<style>html,body{margin:0}body{padding:8px;box-sizing:border-box}</style></head><body><main>'+card+'</main></body></html>';
 const widths=[320,360,375,390,768,1280];

@@ -360,8 +360,10 @@ export async function getUpcomingGameLeg(env, roundId, legNumber) {
 
   const { results:entries } = await env.DB.prepare(`
     SELECT re.id race_entry_id,re.horse_id,re.driver_id,re.trainer_id,re.start_number,re.actual_lane,re.start_tier,
-      re.actual_start_distance_m,re.handicap_m,re.scratched,h.canonical_name horse_name,h.sex,h.birth_year,
-      d.canonical_name driver_name,tr.canonical_name trainer_name,
+      re.actual_start_distance_m,re.handicap_m,re.scratched,re.source_start_id,re.declared_horse_name,
+      COALESCE(h.canonical_name,re.declared_horse_name) horse_name,h.sex,h.birth_year,
+      COALESCE(d.canonical_name,re.declared_driver_name) driver_name,
+      COALESCE(tr.canonical_name,re.declared_trainer_name) trainer_name,
       (
         SELECT hp.age_years
         FROM horse_profile_snapshots hp INDEXED BY idx_horse_profile_snapshots_asof
@@ -408,7 +410,7 @@ export async function getUpcomingGameLeg(env, roundId, legNumber) {
         ORDER BY julianday(bs.captured_at) DESC,bs.id DESC LIMIT 1
       ) bet_percent
     FROM race_entries re INDEXED BY idx_entries_race
-    CROSS JOIN horses h ON h.id=re.horse_id
+    LEFT JOIN horses h ON h.id=re.horse_id
     LEFT JOIN drivers d ON d.id=re.driver_id
     LEFT JOIN trainers tr ON tr.id=re.trainer_id
     WHERE re.race_id=?
@@ -738,7 +740,13 @@ export async function getUpcomingGameLeg(env, roundId, legNumber) {
       const rows = byEntry.get(row.race_entry_id) || [];
       const legDistanceGroup=distanceGroupForMeters(row.actual_start_distance_m??
         (leg.distanceM==null?null:Number(leg.distanceM)+Number(row.handicap_m||0)));
-      const scopes = statsByHorse.get(row.horse_id) || new Map();
+      const declaration = rawFacts?.declarations.get(row.race_entry_id);
+      const scopes = declaration?.scopes ?? statsByHorse.get(row.horse_id) ?? new Map();
+      if (declaration) {
+        for (const [scope, [candidate]] of scopes) {
+          if (!validAggregate(candidate,emptyCounts())) scopes.delete(scope);
+        }
+      }
       const lifeCandidates=scopes.get('life')||[];
       const lifeSnap=selectAggregate(lifeCandidates,knownFinalByHorse.get(row.horse_id)||emptyCounts());
       const prevSnap=selectAggregate(scopes.get(prevYearScope),knownFinalByHorseYear.get(row.horse_id)?.get(prevYear)||emptyCounts());
@@ -774,7 +782,7 @@ export async function getUpcomingGameLeg(env, roundId, legNumber) {
         }
       }
 
-      for (const rec of recordsByHorse.get(row.horse_id) || []) {
+      for (const rec of declaration?.records ?? recordsByHorse.get(row.horse_id) ?? []) {
         if (leg.startMethod==='unknown'||canonicalStartMethod(rec.start_method) !== leg.startMethod) continue;
         if (!recordSnapshotMatchesDistanceGroup(rec.distance_group, legDistanceGroup.key)) continue;
         const formatted = formatRecordSnapshotTime(rec.time_minutes, rec.time_seconds, rec.time_tenths);
@@ -800,7 +808,7 @@ export async function getUpcomingGameLeg(env, roundId, legNumber) {
       // Only a same-source numerator and denominator may be divided.
       // An older complete observation can supply the ratio if both its
       // career amount and its starts agree with the selected current facts.
-      const moneyRecord=moneyByHorse.get(row.horse_id)||null;
+      const moneyRecord=declaration ?? moneyByHorse.get(row.horse_id) ?? null;
       const careerEarningsSek=moneyRecord?.moneySek??null;
       const careerMoneySourceConflict=moneyRecord?.conflict??false;
       const paired=lifeStarts==null||careerEarningsSek==null?null:lifeCandidates.find(candidate=>
@@ -850,7 +858,7 @@ export async function getUpcomingGameLeg(env, roundId, legNumber) {
         horseName:row.horse_name,
         sex:row.sex || null,
         // Latest verified official age outranks a stale or conflicting birth-year inference.
-        age:rawFacts?.ages.get(row.horse_id) ?? (row.verified_live_age != null ? Number(row.verified_live_age)
+        age:declaration?.age ?? rawFacts?.ages.get(row.horse_id) ?? (row.verified_live_age != null ? Number(row.verified_live_age)
           : (row.verified_profile_age != null ? Number(row.verified_profile_age)
             : (row.birth_year == null ? null : Number(round.roundDate.slice(0, 4)) - Number(row.birth_year)))),
         equipment:equipmentByEntry.get(row.race_entry_id) || null,
@@ -910,7 +918,7 @@ export async function getUpcomingLegHorseForms(env, roundId, legNumber, options 
   const { results } = await env.DB.prepare(`
     SELECT id race_entry_id, horse_id
     FROM race_entries
-    WHERE race_id=? AND COALESCE(scratched,0)=0
+    WHERE race_id=? AND horse_id IS NOT NULL AND COALESCE(scratched,0)=0
     ORDER BY start_number ASC,id ASC
   `).bind(leg.raceId).all();
   const formOptions=roundFormOptions(round,leg,options);

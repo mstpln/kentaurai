@@ -52,20 +52,40 @@ export async function readCurrentGameHorseFacts(env, round, leg, cutoff, entries
       else mapped.set(key,row);
     }
     const stats=[],money=[],records=[],ages=new Map(),equipment=new Map(),mappedHorses=new Set();
+    // A verified declaration belongs to one race entry only. Never put it in
+    // the horse maps (multiple unrelated starters can all have a null ID).
+    const declarations=new Map();
     for (const start of race.starts) {
       const horse=start.horse;
       const row=mapped.get(String(start.number)+'|'+String(horse?.id));
-      if (!row||!entries.some(entry=>entry.race_entry_id===row.id&&entry.horse_id===row.horse_id)) continue;
-      mappedHorses.add(row.horse_id);
+      const linked=row && entries.some(entry=>entry.race_entry_id===row.id && entry.horse_id===row.horse_id);
+      let declaration=null;
+      if (linked) {
+        mappedHorses.add(row.horse_id);
+      } else {
+        // Only use the exact start from this hash-verified game and race.
+        // A newly supplied permanent ID needs normal import and reconciliation.
+        if (horse.id!=null && horse.id!==0 && horse.id!=='0' && horse.id!=='') continue;
+        const matches=entries.filter(entry=>entry.horse_id===null &&
+          entry.source_start_id===start.id && entry.start_number===start.number &&
+          entry.declared_horse_name===horse.name);
+        if (matches.length!==1) continue;
+        declaration={scopes:new Map(),records:[],age:null,moneySek:null};
+        declarations.set(matches[0].race_entry_id,declaration);
+      }
       const shoes=horse.shoes,sulky=horse.sulky;
       const front=shoes?.reported===true&&typeof shoes.front?.hasShoe==='boolean'?!shoes.front.hasShoe:null;
       const rear=shoes?.reported===true&&typeof shoes.back?.hasShoe==='boolean'?!shoes.back.hasShoe:null;
       const sulkyType=sulky?.reported===true&&typeof sulky.type?.text==='string'?sulky.type.text.trim()||null:null;
-      equipment.set(row.horse_id,{barefootFront:front,barefootRear:rear,sulkyType});
+      if (linked) equipment.set(row.horse_id,{barefootFront:front,barefootRear:rear,sulkyType});
       const amount=officialHorseMoney(horse.money);
-      if (amount!=null) money.push({horse_id:row.horse_id,money_sek:amount,
+      if (declaration) declaration.moneySek=amount;
+      else if (amount!=null) money.push({horse_id:row.horse_id,money_sek:amount,
         source_fetched_at:source.fetched_at,external_id:source.external_id,event_date:round.roundDate});
-      if (Number.isSafeInteger(horse.age)&&horse.age>=1&&horse.age<=30) ages.set(row.horse_id,horse.age);
+      if (Number.isSafeInteger(horse.age)&&horse.age>=1&&horse.age<=30) {
+        if (declaration) declaration.age=horse.age;
+        else ages.set(row.horse_id,horse.age);
+      }
       for (const scope of scopes) {
         try {
           const value=scope==='life'?horse.statistics?.life:horse.statistics?.years?.[scope.slice(5)];
@@ -74,6 +94,11 @@ export async function readCurrentGameHorseFacts(env, round, leg, cutoff, entries
           // money units must not hide otherwise valid counts.
           const aggregate=parseHorseAggregate({starts:value.starts,placement:value.placement});
           if (!aggregate) continue;
+          if (declaration) {
+            declaration.scopes.set(scope,[{starts:aggregate.starts,wins:aggregate.wins,
+              seconds:aggregate.seconds,thirds:aggregate.thirds,verified_career_earnings_sek:amount}]);
+            continue;
+          }
           stats.push({horse_id:row.horse_id,snapshot_scope:scope,starts:aggregate.starts,
             wins:aggregate.wins,seconds:aggregate.seconds,thirds:aggregate.thirds,
             effective_source_record_id:source.id,source_external_id:source.external_id,
@@ -84,13 +109,13 @@ export async function readCurrentGameHorseFacts(env, round, leg, cutoff, entries
       for (const value of [horse.record,...(Array.isArray(lifetime)?lifetime:[])]) {
         try {
           const rec=parseOfficialRecord(value);
-          if (rec) records.push({horse_id:row.horse_id,start_method:rec.startMethod,
+          if (rec) (declaration?.records ?? records).push({horse_id:row?.horse_id??null,start_method:rec.startMethod,
             distance_group:rec.distanceGroup,time_minutes:rec.timeMinutes,
             time_seconds:rec.timeSeconds,time_tenths:rec.timeTenths});
         } catch { /* Preserve the remaining verified fields. */ }
       }
     }
-    return {stats,money,records,ages,equipment,mappedHorses};
+    return {stats,money,records,ages,equipment,mappedHorses,declarations};
   } catch {
     // Missing retention, hash mismatch or unavailable storage cannot break
     // the indexed path. No private error strings or payloads are logged.
