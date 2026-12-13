@@ -273,6 +273,7 @@ export async function getWinnerContextsForRound(env,roundId) {
     JOIN game_legs gl ON gl.game_round_id=s.game_round_id
     JOIN race_entries winner ON winner.race_id=gl.race_id
     JOIN race_results rr ON rr.race_entry_id=winner.id AND rr.placing=1 AND rr.result_status='official'
+      AND (SELECT COUNT(*) FROM race_entries uw JOIN race_results ur ON ur.race_entry_id=uw.id AND ur.placing=1 AND ur.result_status='official' WHERE uw.race_id=gl.race_id)=1
     LEFT JOIN game_round_final_results gfr ON gfr.game_round_id=s.game_round_id
     LEFT JOIN betting_snapshots bs ON bs.race_entry_id=winner.id AND bs.source_record_id=gfr.source_record_id
     LEFT JOIN analysis_entry_form_snapshots afs ON afs.race_entry_id=winner.id
