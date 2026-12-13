@@ -1,3 +1,28 @@
+## Horse-card median prizes, record provenance and fact-row divider (2026-12-13)
+
+1. Display **Förstapris median** and **Intjänat median**, not means.
+   Both use the median of individually recorded nonnegative official/final
+   pre-cutoff race amounts: the race's first prize and the horse's own actual
+   `race_results.prize_sek`, respectively. Keep the two separate
+   verified-observation coverage counts (known of verified lifetime starts,
+   or known races if the lifetime denominator is unavailable). Never
+   re-label lifetime career money / starts as a median.
+2. Missing per-race prize amounts are unknown, not zero; verified zero
+   payouts are included. Empty samples remain null. Never fabricate results
+   from cumulative snapshots, raw unverified units or future data.
+3. Attach record placings and tracks only when the record time is tied to
+   the actual finalized, as-of, compatible historical race entry. Standalone
+   official record snapshots can establish a time but cannot establish
+   that race's placement or track. 1 = green, 2/3 = neutral, 4+ = red;
+   color the placing only, matching Formpoäng status colors.
+4. Reuse the exact existing `p1-horse-separator` after the horse identity
+   header (start number, name, age, trainer) while retaining the same
+   separator before Formpoäng and the pace/record row, including on mobile.
+5. The read-only independent QA verifies both distributions from official
+   historical rows; identity, provenance, nulls and no-production-mutation
+   rules remain intact. This is a presentation/calculation change, not a
+   historical data rewrite.
+
 ## V75 snapshot write verification and checkpoints (2026-12-08)
 
 1. D1 write metadata can include revision-trigger writes. Preserve the
