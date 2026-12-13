@@ -322,7 +322,7 @@ test('starter cards render verified scratch, handicap and equipment states rathe
 
 test('Formpoäng renders source-backed D/GD in Swedish red without converting unknown finishes',()=>{
   const html=enhancePhase1Html('<html><head></head><body></body></html>',{asOfDate:'2028-01-02'});
-  const snippet=html.match(/function formHtml\\([\\s\\S]*?(?=async function toggleHorse\\()/)?.[0];
+  const snippet=html.match(/function formHtml\([\s\S]*?(?=async function toggleHorse\()/)?.[0];
   assert.ok(snippet,'browser must include the actual form rendering path');
   const context={resultFormSegments,displayStartResult,esc1:value=>String(value)};
   vm.runInNewContext(snippet+';globalThis.renderRecent=starts=>formHtml(formSequence(starts));',context);
@@ -334,11 +334,11 @@ test('Formpoäng renders source-backed D/GD in Swedish red without converting un
     {placing:2,placing_text:null,disqualified:0,gallop:0}
   ];
   const output=context.renderRecent(recent);
-  assert.match(output,/<span class="p1-result p1-result-dq">D<\\/span>/);
-  assert.match(output,/<span class="p1-result p1-result-dq">GD<\\/span>/);
-  assert.match(output,/<span class="p1-result ">0<\\/span>/);
-  assert.match(output,/<span class="p1-result ">–<\\/span>/);
-  assert.match(output,/<span class="p1-result ">2<\\/span>/);
+  assert.match(output,/<span class="p1-result p1-result-dq">D<\/span>/);
+  assert.match(output,/<span class="p1-result p1-result-dq">GD<\/span>/);
+  assert.match(output,/<span class="p1-result ">0<\/span>/);
+  assert.match(output,/<span class="p1-result ">–<\/span>/);
+  assert.match(output,/<span class="p1-result ">2<\/span>/);
   assert.doesNotMatch(output,/DISQUALIFIED|DISKVALIFICERAD/);
   const untranslated=context.renderRecent([{placing:null,placing_text:'rare-source-status',disqualified:0,gallop:0}]);
   assert.match(untranslated,/RARE-SOURCE-STATUS/,'unknown explicit provider status is not guessed');
