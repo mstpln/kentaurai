@@ -226,7 +226,10 @@ export async function diagnoseHorseCards(env,now=new Date(),{readFacts=readCurre
 export function summarizeHorseCardReports(reports) {
   const values=Object.values(reports);
   const checked=values.filter(x=>x.sampleAvailable&&x.sourceAvailable&&x.cards>0);
-  const mismatches=checked.reduce((sum,x)=>sum+x.invariantFailures+Object.values(x.checks).reduce((a,c)=>a+c.mismatched,0),0);
+  // Card-shape/arithmetic invariants apply even when there is no mapped horse
+  // for a source comparison; do not silently forgive invalid declared cards.
+  const mismatches=values.filter(x=>x.sampleAvailable).reduce((sum,x)=>sum+(x.invariantFailures||0),0)
+    +checked.reduce((sum,x)=>sum+Object.values(x.checks).reduce((a,c)=>a+c.mismatched,0),0);
   const coverage=checked.reduce((sum,x)=>sum+Object.values(x.checks).reduce((a,c)=>a+c.matched,0),0);
   const identityOnly=values.filter(x=>x.sampleAvailable&&x.identityOnly&&x.unlinkedEntries>0);
   const comparable=values.filter(x=>x.sampleAvailable&&!x.identityOnly);
