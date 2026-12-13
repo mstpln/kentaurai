@@ -18,7 +18,8 @@ import { createPreMarketAnalysisPackV3 } from '../src/analysis-pack-v3.js';
 import { assertAnalysisPackReplaySafe } from '../src/analysis-pack-v3-asof-guard.js';
 import { buildExternalEvidenceContext } from '../src/external-evidence-flow-v1.js';
 import { persistAnalysisFormSnapshots } from '../src/analysis-form-snapshot-v1.js';
-import { auditStatisticsRound } from '../src/statistics-data-backfill-v1.js';
+import { auditStatisticsRound, ensureStatisticsDataBackfillQueue } from '../src/statistics-data-backfill-v1.js';
+import { getVerifiedAnalysisMarket } from '../src/analysis-market.js';
 import { getGameHistoryDetail, getGameHistorySummary } from '../src/routes/games.js';
 import { getGameStatistics } from '../src/routes/game-statistics.js';
 import { runNextPostRaceReviewV2 } from '../src/post-race-review-v2.js';
@@ -579,6 +580,8 @@ test('GS75 external Step 1, market, registration, results and payout statistics 
   const registration=await buildRegistrationContext(env,ROUND_ID);
   assert.equal(registration.legs.length,7);
   assert.equal(registration.system_policy.line_price_sek,1);
+  const legacyMarket=await getVerifiedAnalysisMarket(env,ROUND_ID,'2099-09-20T11:00:00Z');
+  assert.equal(legacyMarket.betting.length,14);
   const context=await buildExternalEvidenceContext(env,ROUND_ID,{purpose:'analysis'});
   assert.equal(context.round.game_type,'GS75');
 
@@ -590,6 +593,13 @@ test('GS75 external Step 1, market, registration, results and payout statistics 
   assert.equal((await importRecordedSystem(env,structuredClone(payload))).reused,true);
 
   settleRound(db,7);
+  const review=await runNextPostRaceReviewV2(env,{roundId:ROUND_ID});
+  assert.equal(review.externalRunId,imported.externalRunId);
+  const audit=await auditStatisticsRound(env,ROUND_ID);
+  assert.equal(audit.status.results,'complete');
+  assert.equal(audit.status.spikes,'complete');
+  const queue=await ensureStatisticsDataBackfillQueue(env,'2099-09-21T09:00:00Z');
+  assert.equal(queue.created,1);
   const detail=await getGameHistoryDetail(env,ROUND_ID);
   assert.equal(detail.systems[0].resultComplete,true);
   assert.equal(detail.systems[0].correctLegs,7);
