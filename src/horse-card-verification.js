@@ -130,7 +130,19 @@ export function compareHorseCardSample(cards,raw,year,knownAnnual=new Map()) {
     }
     if (card.careerWinRate!=null&&(card.careerWinRate<0||card.careerWinRate>1||!Number.isFinite(card.careerWinRate))) invariantFailures++;
     if (card.averageEarningsPerStartSek!=null&&(!Number.isSafeInteger(card.averageEarningsPerStartSek)||card.averageEarningsPerStartSek<0)) invariantFailures++;
-    if (card.averageFirstPrizeSek!=null&&(!card.firstPrizeCoverage?.complete||!Number.isFinite(card.averageFirstPrizeSek)||card.averageFirstPrizeSek<0)) invariantFailures++;
+    const knownPrizes=card.firstPrizeCoverage?.knownStarts;
+    const careerStarts=card.firstPrizeCoverage?.careerStarts;
+    if (knownPrizes!=null && (!Number.isSafeInteger(knownPrizes)||knownPrizes<0)) invariantFailures++;
+    if (careerStarts!=null && (!Number.isSafeInteger(careerStarts)||careerStarts<1
+      || (Number.isSafeInteger(knownPrizes)&&knownPrizes>careerStarts))) invariantFailures++;
+    // A verified partial sample is valid since PR #387: completeness is
+    // reported separately, never required for a mathematically sound mean.
+    if (card.averageFirstPrizeSek!=null && (!Number.isFinite(card.averageFirstPrizeSek)
+      ||card.averageFirstPrizeSek<0||!Number.isSafeInteger(knownPrizes)||knownPrizes<1)) invariantFailures++;
+    if (knownPrizes===0&&card.averageFirstPrizeSek!=null) invariantFailures++;
+    if (card.firstPrizeCoverage?.complete===true &&
+      !(Number.isSafeInteger(knownPrizes)&&Number.isSafeInteger(careerStarts)
+        &&knownPrizes===careerStarts)) invariantFailures++;
     if ((card.recentStarts||[]).length>5) invariantFailures++;
   }
   return {cards:cards.length,sourceAvailable:raw!=null,checks,annualConflictReasons,invariantFailures};
@@ -164,19 +176,34 @@ export async function diagnoseHorseCards(env,now=new Date(),{readFacts=readCurre
       const result=await getUpcomingGameLeg(env,round.id,legNumber);
       if(!result||!result.entries.length||result.entries.length>20)throw failure();
       const entries=result.entries.filter(card=>!card.scratched);
-      if(entries.length!==result.leg.activeEntries||new Set(entries.map(x=>x.horseId)).size!==entries.length)throw failure();
+      if(entries.length!==result.leg.activeEntries)throw failure();
+      // A declared starter can legitimately lack a permanent identity (e.g.
+      // foreign official feeds). Duplicate null IDs are not duplicate horses.
+      // Independently validate the start-specific identity and card label.
+      if(entries.some(card=>typeof card.raceEntryId!=='string'||!card.raceEntryId
+        ||typeof card.horseName!=='string'||!card.horseName.trim())
+        ||new Set(entries.map(card=>card.raceEntryId)).size!==entries.length)throw failure();
+      const linked=entries.filter(card=>typeof card.horseId==='string'&&card.horseId);
+      const unlinked=entries.length-linked.length;
+      if(new Set(linked.map(card=>card.horseId)).size!==linked.length)throw failure();
       phase='raw_comparison';
-      const raw=await readFacts(env,roundModel,{legNumber,raceId:round.race_id},cutoff,
-        entries.map(card=>({race_entry_id:card.raceEntryId,horse_id:card.horseId})),[]);
+      // Never compare two distinct unknown starters through the shared null ID.
+      // Such entries remain visible but have no identity-based statistics.
+      const raw=linked.length?await readFacts(env,roundModel,{legNumber,raceId:round.race_id},cutoff,
+        linked.map(card=>({race_entry_id:card.raceEntryId,horse_id:card.horseId})),[]):null;
       const year=Number(round.round_date.slice(0,4));
-      const knownAnnual=entries.some(card=>card.annualSourceConflicts?.prevYear||card.annualSourceConflicts?.currentYear)
+      const knownAnnual=linked.some(card=>card.annualSourceConflicts?.prevYear||card.annualSourceConflicts?.currentYear)
         ?await readAnnualLowerBounds(env,round,cutoff,year):new Map();
-      const report={sampleAvailable:true,...compareHorseCardSample(entries,raw,year,knownAnnual)};
-      if(raw?.mappedHorses&&entries.some(card=>!raw.mappedHorses.has(card.horseId)))report.invariantFailures++;
-      if(includeExtended){
+      const comparison=compareHorseCardSample(linked,raw,year,knownAnnual);
+      const report={sampleAvailable:true,...comparison,cards:entries.length,
+        linkedEntries:linked.length,unlinkedEntries:unlinked,identityOnly:linked.length===0};
+      if(raw?.mappedHorses&&linked.some(card=>!raw.mappedHorses.has(card.horseId)))report.invariantFailures++;
+      // Extended statistics are available only for linked identities. Missing
+      // permanent IDs must not cause a made-up telemetry/form comparison.
+      if(includeExtended&&linked.length){
         phase='extended_comparison';
         const evidence=await readExtendedHorseCardEvidence(env,roundModel,result.leg,cutoff,now);
-        Object.assign(report.checks,compareExtendedHorseCards(entries,raw,result.leg,evidence));
+        Object.assign(report.checks,compareExtendedHorseCards(linked,raw,result.leg,evidence));
       }
       reports[type]=report;
     } catch {
@@ -191,7 +218,12 @@ export function summarizeHorseCardReports(reports) {
   const checked=values.filter(x=>x.sampleAvailable&&x.sourceAvailable&&x.cards>0);
   const mismatches=checked.reduce((sum,x)=>sum+x.invariantFailures+Object.values(x.checks).reduce((a,c)=>a+c.mismatched,0),0);
   const coverage=checked.reduce((sum,x)=>sum+Object.values(x.checks).reduce((a,c)=>a+c.matched,0),0);
-  return {passed:checked.length>0&&coverage>0&&mismatches===0
+  const identityOnly=values.filter(x=>x.sampleAvailable&&x.identityOnly&&x.unlinkedEntries>0);
+  const comparable=values.filter(x=>x.sampleAvailable&&!x.identityOnly);
+  return {passed:mismatches===0
     &&checked.every(x=>x.checks.money.matched>0)
-    &&values.every(value=>!value.errorStage&&(!value.sampleAvailable||(value.sourceAvailable&&value.cards>0))),coverage,mismatches};
+    &&comparable.every(x=>x.sourceAvailable&&x.cards>0)
+    &&values.every(value=>!value.errorStage&&(!value.sampleAvailable||value.cards>0))
+    &&(checked.length>0&&coverage>0||identityOnly.length>0&&comparable.length===0),
+    coverage,mismatches,identityOnlyLegs:identityOnly.length};
 }
