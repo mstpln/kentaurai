@@ -16,7 +16,7 @@ test('private reconciliation fails closed on incomplete or ambiguous track ident
   assert.doesNotThrow(()=>generateReconciliationSql([...rows,external]));
 });
 
-test('one guarded transaction updates exactly five official fields and appends sourced observations',()=>{
+test('D1-compatible idempotent reconciliation updates five official fields and appends sourced observations',()=>{
   const rows=makeRows(),{sql,found}=generateReconciliationSql(rows);
   assert.equal(found.size,5);
   assert.equal((sql.match(/UPDATE tracks SET /g)||[]).length,5);
