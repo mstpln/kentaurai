@@ -39,15 +39,23 @@ test('static track summary separates verified measurements and dated external ex
   assert.doesNotMatch(norway,/Rikssnitt, 33 banor/);
   assert.doesNotMatch(norway,/svenska banor/);
   assert.match(norway,/Upploppet mäter 200 meter/);
-  assert.match(context.build({name:'Tingsryd',countryCode:'SE',profile:{homeStretchM:285}}),/99 m längre/);
+  assert.match(context.build({name:'Tingsryd',countryCode:'SE',profile:{homeStretchM:285}}),/98 m längre/);
   assert.match(context.build({name:'Visby',profile:{homeStretchM:156}}),/smal bana/);
+  for(const [name,meters] of [['Hagmyren',170],['Umåker',190],['Örebro',178]]){
+    const page=context.build({name,countryCode:'SE',profile:{homeStretchM:meters}});
+    assert.match(page,new RegExp(name+'(?:s)?(?: upplopp)?[^<]{0,40}'+meters+' meters upplopp'));
+  }
+  for(const name of ['Romme','Rättvik']){
+    const page=context.build({name,countryCode:'SE',profile:{homeStretchM:205}});
+    assert.doesNotMatch(page,/och vinklad startbilsvinge|har vinklad startbilsvinge/);
+  }
   assert.match(context.build({name:'Rättvik',profile:{homeStretchM:187}}),/vinklad startbilsvinge/);
   const detail={name:'Åby',profile:{homeStretchM:180,width2140M:22.3,openStretchLanes:2,angledMobileWing:false}};
   const html=context.build(detail);
   assert.match(html,/Banans upplopp/);
   assert.match(html,/180 m/);
   assert.match(html,/Rikssnitt, 33 banor/);
-  assert.match(html,/186 m/);
+  assert.match(html,/187 m/);
   assert.match(html,/9,7 %/);
   assert.match(html,/ATG:s analys från mars 2025/);
   assert.match(html,/Banans karaktär/);
