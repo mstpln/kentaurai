@@ -44,7 +44,8 @@ test('retrospective game statistics count only official winners, never provision
 
 test('provisional additional winner does not create ambiguity in official winners',async()=>{
   const {env,db}=createTestEnv();seedRound(db);
-  db.prepare("INSERT INTO race_entries(id,race_id,horse_id,start_number,scratched) VALUES('qa_provisional','qa_race_1','qa_horse',2,0)").run();
+  db.prepare("INSERT INTO horses(id,canonical_name) VALUES('qa_horse_alt','Synthetic QA Provisional')").run();
+  db.prepare("INSERT INTO race_entries(id,race_id,horse_id,start_number,scratched) VALUES('qa_provisional','qa_race_1','qa_horse_alt',2,0)").run();
   db.prepare("INSERT INTO race_results(race_entry_id,placing,result_status) VALUES('qa_provisional',1,'reference')").run();
   const stats=await getGameStatistics(env,{gameType:'V86'});
   assert.equal(stats.spikes.total,3);
