@@ -262,9 +262,13 @@ async function mapHistoricalStart(env, race, start, ctx) {
   const result = start.result && typeof start.result === 'object' ? start.result : null;
   if (!result) return;
   const place = finiteNumber(result.place);
-  const placing = Number.isInteger(place) && place > 0 ? place : null;
   const gallop = result.galloped === true;
   const disqualified = result.disqualified === true;
+  // Official place=0 is a verified unplaced finish, not missing data.
+  // Never infer zero from absent place/finishOrder, scratches or disqualification.
+  const placing = Number.isInteger(place) && (
+    place > 0 || (place === 0 && !scratched && !disqualified)
+  ) ? place : null;
   const officialOdds = finiteNumber(result.finalOdds);
   const insert = await env.DB.prepare(`
     INSERT INTO race_results
