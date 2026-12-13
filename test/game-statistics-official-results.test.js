@@ -51,3 +51,15 @@ test('provisional additional winner does not create ambiguity in official winner
   assert.equal(stats.spikes.total,3);
   assert.equal(stats.spikes.winners,3);
 });
+
+test('two official winners in the same leg are ambiguous, not statistical wins or AI review evidence',async()=>{
+  const {env,db}=createTestEnv();seedRound(db);
+  db.prepare("INSERT INTO horses(id,canonical_name) VALUES('qa_horse_deadheat','Synthetic QA Joint Winner')").run();
+  db.prepare("INSERT INTO race_entries(id,race_id,horse_id,start_number,scratched) VALUES('qa_joint','qa_race_1','qa_horse_deadheat',2,0)").run();
+  db.prepare("INSERT INTO race_results(race_entry_id,placing,result_status) VALUES('qa_joint',1,'official')").run();
+  const stats=await getGameStatistics(env,{gameType:'V86'});
+  assert.equal(stats.spikes.total,0,'ambiguous leg makes round ineligible for performance statistics');
+  const contexts=await getWinnerContextsForRound(env,'qa_round');
+  assert.equal(contexts.has('qa_system:1'),false);
+  assert.equal(contexts.get('qa_system:2')?.raceEntryId,'qa_entry_2');
+});
