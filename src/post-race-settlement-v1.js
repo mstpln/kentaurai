@@ -75,13 +75,13 @@ async function eligibleRounds(env, nowIso, roundId = null) {
                  FROM race_entries re
                  JOIN race_results rr ON rr.race_entry_id=re.id AND rr.placing=1
                  WHERE re.race_id=gl.race_id
-                   AND (gr.game_type<>'V75' OR (COALESCE(re.scratched,0)=0
+                   AND (gr.game_type NOT IN ('V75','GS75') OR (COALESCE(re.scratched,0)=0
                      AND ${verifiedOfficialRaceResultSql({resultAlias:'rr',raceIdSql:'gl.race_id',roundIdSql:'gr.id'})})))=1
             AND NOT EXISTS (SELECT 1 FROM race_entries active_entry
               WHERE active_entry.race_id=gl.race_id AND COALESCE(active_entry.scratched,0)=0
                 AND NOT EXISTS (SELECT 1 FROM race_results active_result
                   WHERE active_result.race_entry_id=active_entry.id
-                    AND (gr.game_type<>'V75' OR ${verifiedOfficialRaceResultSql({resultAlias:'active_result',raceIdSql:'gl.race_id',roundIdSql:'gr.id'})})))
+                    AND (gr.game_type NOT IN ('V75','GS75') OR ${verifiedOfficialRaceResultSql({resultAlias:'active_result',raceIdSql:'gl.race_id',roundIdSql:'gr.id'})})))
         )<${gameLegCountSql()}
         OR NOT EXISTS (SELECT 1 FROM game_round_final_results gfr WHERE gfr.game_round_id=gr.id)
         OR (gr.game_type IN ('V75','GS75') AND EXISTS (
@@ -143,13 +143,13 @@ async function roundState(env, roundId) {
        FROM race_entries re
        JOIN race_results rr ON rr.race_entry_id=re.id AND rr.placing=1
        WHERE re.race_id=gl.race_id
-         AND (gr.game_type<>'V75' OR (COALESCE(re.scratched,0)=0
+         AND (gr.game_type NOT IN ('V75','GS75') OR (COALESCE(re.scratched,0)=0
            AND ${verifiedOfficialRaceResultSql({resultAlias:'rr',raceIdSql:'gl.race_id',roundIdSql:'gr.id'})}))) AS winner_count,
       (SELECT COUNT(*) FROM race_entries active_entry
        WHERE active_entry.race_id=gl.race_id AND COALESCE(active_entry.scratched,0)=0
          AND NOT EXISTS (SELECT 1 FROM race_results active_result
            WHERE active_result.race_entry_id=active_entry.id
-             AND (gr.game_type<>'V75' OR ${verifiedOfficialRaceResultSql({resultAlias:'active_result',raceIdSql:'gl.race_id',roundIdSql:'gr.id'})}))) AS missing_result_count
+             AND (gr.game_type NOT IN ('V75','GS75') OR ${verifiedOfficialRaceResultSql({resultAlias:'active_result',raceIdSql:'gl.race_id',roundIdSql:'gr.id'})}))) AS missing_result_count
     FROM game_legs gl
     JOIN game_rounds gr ON gr.id=gl.game_round_id
     JOIN races r ON r.id=gl.race_id

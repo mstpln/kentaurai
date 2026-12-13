@@ -129,7 +129,7 @@ export async function ensureRecentDailyXlabsJobs(env, scheduledTime = Date.now()
       AND (
         j.processed_races>0 OR EXISTS (
           SELECT 1 FROM game_rounds gr
-          WHERE gr.round_date=j.next_date AND gr.game_type IN ('V75','V86')
+          WHERE gr.round_date=j.next_date AND gr.game_type IN ('V75','V86','GS75')
             AND (gr.game_type<>'V75' OR gr.round_date>=?)
             AND (SELECT COUNT(*) FROM game_legs gl WHERE gl.game_round_id=gr.id)=${gameLegCountSql()}
             AND EXISTS (

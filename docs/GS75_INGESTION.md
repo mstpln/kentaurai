@@ -58,7 +58,8 @@ track listings) as provenance. No detailed gallop game/race snapshots.
 - App `/app/api/games/upcoming` and per-round detail already include
   GS75 in the green UI from PR #392. No synthetic fixtures are shipped
   as production racing facts.
-- Daily X-Labs eligibility/horse matching includes verified GS75 alongside V75/V86 while unknown calendar sport waits instead of marking a day empty; no gallop telemetry is requested. Historical X-Labs scheduling remains unchanged.
+- Daily X-Labs eligibility/horse matching and bounded continuation include verified GS75 alongside V75/V86 while unknown calendar sport waits instead of marking a day empty; no gallop telemetry is requested.
+- The automatic pending-game selector explicitly uses the three-product date-aware D1 partial index. GS75 final race results require the same verified official result provenance as new V75, not an unverified reference result. Historical X-Labs scheduling remains unchanged.
 - External-analysis and evidence workflows receive GS75 with strict
   seven-leg and three-singleton-spike arithmetic. Registered systems,
   final payouts, and history use the existing persistence semantics.

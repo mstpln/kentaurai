@@ -106,7 +106,7 @@ test('live pending selection uses the dedicated cost indexes', () => {
   const plan = db.prepare(`
     EXPLAIN QUERY PLAN
     SELECT sr.id, sr.external_id, sr.fetched_at
-    FROM source_records sr
+    FROM source_records sr INDEXED BY idx_source_records_live_game_pending
     WHERE sr.source_type = 'official_provider'
       AND sr.quality_status IN ('captured_unmapped','captured_source_gap')
       AND (
@@ -116,8 +116,8 @@ test('live pending selection uses the dedicated cost indexes', () => {
           AND json_extract(sr.metadata_json, '$.sourceGap.code') = 'missing_horse_identity'
         )
       )
-      AND substr(sr.external_id,1,9) IN ('game:V75_','game:V86_')
-      AND substr(sr.external_id,10,10) >= date('now','-3 day')
+      AND (substr(sr.external_id,1,9) IN ('game:V75_','game:V86_') OR substr(sr.external_id,1,10)='game:GS75_')
+      AND (CASE WHEN substr(sr.external_id,1,10)='game:GS75_' THEN substr(sr.external_id,11,10) ELSE substr(sr.external_id,10,10) END) >= date('now','-3 day')
       AND (
         sr.quality_status = 'captured_source_gap'
         OR (
@@ -129,7 +129,7 @@ test('live pending selection uses the dedicated cost indexes', () => {
         ) < 3
       )
     ORDER BY
-      CASE WHEN substr(sr.external_id,10,10) >= date('now') THEN 0 ELSE 1 END,
+      CASE WHEN (CASE WHEN substr(sr.external_id,1,10)='game:GS75_' THEN substr(sr.external_id,11,10) ELSE substr(sr.external_id,10,10) END) >= date('now') THEN 0 ELSE 1 END,
       sr.fetched_at DESC,
       sr.id DESC
     LIMIT 1

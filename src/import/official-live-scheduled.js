@@ -280,7 +280,7 @@ export async function selectPendingOfficialGameSource(env) {
   if (!env.DB) throw new Error('DB is not configured');
   const pending = await env.DB.prepare(`
     SELECT sr.id, sr.external_id, sr.fetched_at
-    FROM source_records sr
+    FROM source_records sr INDEXED BY idx_source_records_live_game_pending
     LEFT JOIN official_live_normalization_state ns ON ns.source_record_id = sr.id
     WHERE sr.source_type = 'official_provider'
       AND sr.quality_status IN ('captured_unmapped','captured_source_gap')
