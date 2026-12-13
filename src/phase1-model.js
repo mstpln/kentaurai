@@ -78,6 +78,10 @@ export function resultFormSegments(value) {
   if (value == null || value === '') return [];
   const text = String(value).trim().toUpperCase();
   if (text === 'GD') return [{ text: 'GD', kind: 'disqualified' }];
+  // Normalize only the unambiguous source code, not unknown provider labels.
+  // Non-gallop disqualifications are red D; known gallop + disqualification
+  // is the established red GD.
+  if (text === 'D' || text === 'DISQUALIFIED') return [{ text: 'D', kind: 'disqualified' }];
   const match = text.match(/^(\d+)(G)?$/);
   if (!match) return [{ text, kind: 'neutral' }];
   const segments = [{ text: match[1], kind: match[1] === '1' ? 'win' : 'neutral' }];
@@ -85,17 +89,20 @@ export function resultFormSegments(value) {
   return segments;
 }
 
-// Only normalize independently known result flags. Unknown provider codes are
-// preserved rather than interpreted as gallop or disqualification.
+// Only normalize independently known result flags or the exact verified
+// source word DISQUALIFIED. Never infer disqualification from an unknown
+// free-text code; never turn a source-backed unplaced 0 into a disqualification.
 export function displayStartResult(start) {
   if (!start) return null;
   const gallop = start.gallop === true || start.gallop === 1;
-  const disqualified = start.disqualified === true || start.disqualified === 1;
+  const label = start.placing_text ?? start.placing;
+  const sourceDisqualified = typeof start.placing_text === 'string'
+    && start.placing_text.trim().toUpperCase() === 'DISQUALIFIED';
+  const disqualified = start.disqualified === true || start.disqualified === 1 || sourceDisqualified;
   if (disqualified && gallop) return 'GD';
-  if (disqualified) return start.placing_text || null;
+  if (disqualified) return 'D';
   if (start.placing != null && start.placing !== '' && Number.isFinite(Number(start.placing))) {
     return String(start.placing) + (gallop ? 'G' : '');
   }
-  const label = start.placing_text ?? start.placing;
   return label == null || label === '' ? null : String(label);
 }

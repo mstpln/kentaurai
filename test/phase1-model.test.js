@@ -100,6 +100,23 @@ test('form display preserves gallop versus disqualification and unknown codes', 
   assert.equal(displayStartResult({placing:0,placing_text:null,disqualified:0,gallop:0}),'0');
   assert.equal(displayStartResult({placing:null,placing_text:null,disqualified:0,gallop:0}),null);
   assert.equal(displayStartResult({placing:null,placing_text:'GD',disqualified:1,gallop:1}),'GD');
+  assert.equal(displayStartResult({placing:null,placing_text:'disqualified',disqualified:1,gallop:0}),'D',
+    'English stored status must not leak into Swedish Formpoäng');
+  assert.equal(displayStartResult({placing:null,placing_text:'disqualified',disqualified:0,gallop:0}),'D',
+    'exact explicit source code is itself sufficient evidence for D');
+  assert.equal(displayStartResult({placing:null,placing_text:null,disqualified:1,gallop:0}),'D',
+    'verified disqualification without provider text still has a Swedish code');
+  assert.equal(displayStartResult({placing:null,placing_text:'disqualified',disqualified:1,gallop:1}),'GD',
+    'gallop disqualification retains the established GD code');
+  assert.equal(displayStartResult({placing:null,placing_text:'unknown-provider-code',disqualified:0,gallop:0}),'unknown-provider-code',
+    'unknown source text must never be guessed as a disqualification');
+  assert.equal(displayStartResult({placing:null,placing_text:null,disqualified:0,gallop:1}),null,
+    'gallop alone without a finish result does not imply D or GD');
+  assert.equal(displayStartResult({placing:0,placing_text:null,disqualified:0,gallop:0}),'0');
+  assert.equal(displayStartResult({placing:null,placing_text:'scratched',disqualified:0,gallop:0}),'scratched',
+    'scratching is not a disqualification');
+  assert.deepEqual(resultFormSegments('D'), [{ text: 'D', kind: 'disqualified' }]);
+  assert.deepEqual(resultFormSegments('disqualified'), [{ text: 'D', kind: 'disqualified' }]);
   assert.deepEqual(resultFormSegments('3G'), [
     { text: '3', kind: 'neutral' }, { text: 'G', kind: 'gallop' }
   ]);

@@ -5,7 +5,7 @@ import { enhancePhase1Html } from '../src/phase1-ui.js';
 import { enhanceSettingsDriftHtml } from '../src/settings-drift-ui.js';
 import { enhanceTravdataHtml } from '../src/travdata-brand.js';
 import { createPhase1DemoRounds, createPhase1DemoHistoricalRound, createPhase1DemoSystems } from '../src/phase1-fixtures.js';
-import { calculateSystem, displayStartResult, resultNet, selectionResult, summarizeSystems } from '../src/phase1-model.js';
+import { calculateSystem, displayStartResult, resultFormSegments, resultNet, selectionResult, summarizeSystems } from '../src/phase1-model.js';
 import { phase1Api, phase1ApiBrowserSource, completedPhase1Starts } from '../src/phase1-data.js';
 import worker from '../src/worker-v079.js';
 
@@ -137,7 +137,8 @@ test('result mapping uses explicit flags and never guesses unknown provider code
   assert.equal(displayStartResult({ placing: 3, placing_text: '3', gallop: true }), '3G');
   assert.equal(displayStartResult({ placing: null, gallop: true, disqualified: true }), 'GD');
   assert.equal(displayStartResult({ placing_text: 'provider-code', gallop: null }), 'provider-code');
-  assert.equal(displayStartResult({ disqualified: true, gallop: false }), null);
+  assert.equal(displayStartResult({ disqualified: true, gallop: false }), 'D',
+    'an explicit disqualification flag is enough for the short Swedish code');
   assert.equal(displayStartResult({ placing: '3G' }), '3G');
   assert.equal(displayStartResult({ placing: 1, gallop: null }), '1');
   assert.equal(displayStartResult({}), null);
@@ -319,6 +320,30 @@ test('starter cards render verified scratch, handicap and equipment states rathe
   assert.doesNotMatch(html,/sequenceHost\.innerHTML=formHtml/);
 });
 
+
+test('Formpoäng renders source-backed D/GD in Swedish red without converting unknown finishes',()=>{
+  const html=enhancePhase1Html('<html><head></head><body></body></html>',{asOfDate:'2028-01-02'});
+  const snippet=html.match(/function formHtml\([\s\S]*?(?=async function toggleHorse\()/)?.[0];
+  assert.ok(snippet,'browser must include the actual form rendering path');
+  const context={resultFormSegments,displayStartResult,esc1:value=>String(value)};
+  vm.runInNewContext(snippet+';globalThis.renderRecent=starts=>formHtml(formSequence(starts));',context);
+  const recent=[
+    {placing:null,placing_text:'DISQUALIFIED',disqualified:1,gallop:0},
+    {placing:null,placing_text:'disqualified',disqualified:1,gallop:1},
+    {placing:0,placing_text:null,disqualified:0,gallop:0},
+    {placing:null,placing_text:null,disqualified:0,gallop:0},
+    {placing:2,placing_text:null,disqualified:0,gallop:0}
+  ];
+  const output=context.renderRecent(recent);
+  assert.match(output,/<span class="p1-result p1-result-dq">D<\/span>/);
+  assert.match(output,/<span class="p1-result p1-result-dq">GD<\/span>/);
+  assert.match(output,/<span class="p1-result ">0<\/span>/);
+  assert.match(output,/<span class="p1-result ">–<\/span>/);
+  assert.match(output,/<span class="p1-result ">2<\/span>/);
+  assert.doesNotMatch(output,/DISQUALIFIED|DISKVALIFICERAD/);
+  const untranslated=context.renderRecent([{placing:null,placing_text:'rare-source-status',disqualified:0,gallop:0}]);
+  assert.match(untranslated,/RARE-SOURCE-STATUS/,'unknown explicit provider status is not guessed');
+});
 
 test('horse card separator inherits exactly the card border color token', () => {
   const html = enhancePhase1Html('<html><head></head><body></body></html>', { asOfDate: '2028-01-02' });
