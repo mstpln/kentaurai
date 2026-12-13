@@ -11,7 +11,7 @@ const NORMALIZED_QUALITY = 'normalized_verified_subset';
 const BACKFILL_VERSION = 'official-se-trot-v2';
 const MAX_RANGE_DAYS = 1096;
 const MAX_EMPTY_DATES_PER_STEP = 14;
-const HIGHER_PRIZE_GAME_TYPES = ['V75', 'V85', 'V86'];
+const TRACKED_GAME_TYPES = ['V75', 'V85', 'V86', 'GS75'];
 export const DAILY_OFFICIAL_LOOKBACK_DAYS = 3;
 export const MAX_HISTORICAL_CHECKPOINTS_PER_BATCH = 3;
 
@@ -77,7 +77,7 @@ export function swedishTrottingRaceIds(calendar) {
 export function historicalGameTypesForRace(calendar, raceId) {
   const games = calendar?.games;
   if (!games || typeof games !== 'object' || Array.isArray(games)) return [];
-  return HIGHER_PRIZE_GAME_TYPES.filter((gameType) => {
+  return TRACKED_GAME_TYPES.filter((gameType) => {
     const rounds = games[gameType];
     if (!Array.isArray(rounds)) return false;
     return rounds.some((round) => Array.isArray(round?.races) && round.races.includes(raceId));
@@ -214,7 +214,8 @@ async function chooseRaceSource(env, raceId, options, counts, { allowStructuralS
 
   const captured = await captureRace(env, raceId, {
     fetchImpl: options.fetchImpl,
-    allowMissingStarts: allowStructuralSourceGap
+    allowMissingStarts: allowStructuralSourceGap,
+    verifiedCalendarRaceId: raceId
   });
   counts.inserted += Number(!captured.reused);
   counts.skipped += Number(captured.reused);

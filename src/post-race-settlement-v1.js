@@ -43,12 +43,12 @@ async function eligibleRounds(env, nowIso, roundId = null) {
         gr.bet_stop_at
       ) AS last_known_start
     FROM game_rounds gr
-    WHERE gr.game_type IN ('V75','V85','V86')
+    WHERE gr.game_type IN ('V75','V85','V86','GS75')
       AND (gr.game_type<>'V75' OR gr.round_date>='${V75_RELAUNCH_DATE}')
       AND (? IS NULL OR gr.id=?)
       AND (
         gr.id=?
-        OR (gr.game_type IN ('V75','V86') AND gr.round_date>=?
+        OR (gr.game_type IN ('V75','V86','GS75') AND gr.round_date>=?
           AND EXISTS (
             SELECT 1 FROM source_records sr INDEXED BY idx_source_records_unique_external
             WHERE sr.source_type='official_provider' AND sr.external_id='game:' || gr.id
@@ -261,8 +261,14 @@ async function finalizeRoundGame(env, roundId, options = {}) {
   if (existing && (existing.gameType !== 'V75' || hasCompleteFinalGamePayouts(existing))) {
     return { ready:true, reused:true, finalResult:existing };
   }
+  // Existing normalized game legs are a cached calendar-verified sport proof.
+  // Reuse them rather than issuing another calendar API request at settlement.
+  const { results: verifiedLegs } = await env.DB.prepare(
+    'SELECT race_id FROM game_legs WHERE game_round_id=? ORDER BY leg_number'
+  ).bind(roundId).all();
   const captured = await captureGame(env, roundId, {
     fetchImpl:options.fetchImpl,
+    verifiedCalendarRaceIds: verifiedLegs.map(leg => leg.race_id),
     metadata:{ normalizationOwner:'post_race_settlement_final' }
   });
   const payload = await readCapturedJson(env, captured.rawObjectKey, 'final game');
@@ -349,7 +355,9 @@ export async function runNextPostRaceSettlement(env, options = {}) {
     }
 
     const target=state.find(leg=>!legComplete(leg));
-    const captured=await captureRace(env,target.raceId,{fetchImpl:options.fetchImpl});
+    const captured=await captureRace(env,target.raceId,{
+      fetchImpl:options.fetchImpl, verifiedCalendarRaceId:target.raceId
+    });
     const payload=await readCapturedJson(env,captured.rawObjectKey,'post-race');
     if (!officialRaceHasFinalResults(payload)) {
       await releaseWaiting(env,job,token,settled,nowIso,POST_RACE_NOT_FINAL_RETRY_MS,'official race results are not final');
