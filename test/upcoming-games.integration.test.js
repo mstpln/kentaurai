@@ -694,6 +694,9 @@ for (const gameType of ['V75','V86']) test(gameType+' card independently restore
 
 test('horse form score excludes pending and after-cutoff results',async()=>{
   const {env,db}=createTestEnv();seedUpcoming(db);
+  // This form test exercises the cutoff, not eligibility of legacy 'final' rows.
+  // Declare synthetic historical results official before assigning the controlled source.
+  db.prepare("UPDATE race_results SET result_status='official' WHERE result_status='final'").run();
   db.prepare("UPDATE race_results SET source_record_id='src_current' WHERE source_record_id IS NULL").run();
   let result=await getUpcomingLegHorseForms(env,'round_up',1,{asOfDate:'2099-09-20'});
   assert.equal(result.forms[0].usedStarts,3);
