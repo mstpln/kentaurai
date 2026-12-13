@@ -69,6 +69,11 @@ async function main(){
   if(process.argv[2]!=='--apply'||!process.env.CLOUDFLARE_API_TOKEN||!process.env.CLOUDFLARE_ACCOUNT_ID){
     throw new Error('Explicit --apply and authenticated Cloudflare production binding required');
   }
+  const receipt=rows("SELECT id FROM import_runs WHERE id='official-public-track-20261213' AND status='success' LIMIT 1");
+  if(receipt.length){
+    process.stdout.write('Official track profile reconciliation: prior successful receipt; no data write needed.\n');
+    return;
+  }
   const privateRows=rows("SELECT id,canonical_name,country_code FROM tracks WHERE country_code='SE'");
   const {sql,found}=generateReconciliationSql(privateRows);
   const dir=mkdtempSync(join(tmpdir(),'kentaurai-official-track-'));
@@ -89,6 +94,8 @@ async function main(){
       }
     }
   }
+  // Keep the one-time release from reapplying stale facts after future official changes.
+  execute(['--command',"INSERT OR IGNORE INTO import_runs(id,source_type,started_at,finished_at,status,inserted_count) VALUES ('official-public-track-20261213','official_sport','2026-12-13T19:00:00Z',CURRENT_TIMESTAMP,'success',5)"],'private D1 receipt');
   // Aggregate-only output: no private track IDs, SQL, database contents or payloads.
   process.stdout.write('Official track profile reconciliation: 5 tracks verified; public facts and private provenance stored.\n');
 }
