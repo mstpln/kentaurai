@@ -820,8 +820,11 @@ export async function getUpcomingGameLeg(env, roundId, legNumber) {
       // denominator, even if a raw snapshot import was marked complete.
       const completeFirstPrizeCoverage = lifeStarts != null
         && storedResultStarts === lifeStarts && firstPrizeCount === lifeStarts;
-      const averageFirstPrizeSek = completeFirstPrizeCoverage
-        ? totalFirstPrize / lifeStarts : null;
+      // A partial history can still tell us the average first prize of the
+      // *known* races. Divide by verified known first-prize observations only;
+      // never pretend that the partial sample represents the whole career.
+      const averageFirstPrizeSek = firstPrizeCount > 0 && Number.isFinite(totalFirstPrize)
+        ? totalFirstPrize / firstPrizeCount : null;
       const firstPrizeCoverage = {
         knownStarts:firstPrizeCount,
         careerStarts:lifeStarts,

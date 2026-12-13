@@ -377,7 +377,7 @@ test('upcoming horse cards group Streck and Seger in header, show Pengar, yearly
     raceEntryId: 'entry-1', horseId: 'horse-1', startNumber: 4, horseName: 'Norrsken',
     sex: 'hingst', age: 5, trainerName: 'Tränare A', driverName: 'Kusk A', lane: 4,
     betPercent: 12.5, careerWinRate: 0.25, careerEarningsSek: 425000,
-    averageFirstPrizeSek: 60000, averageEarningsPerStartSek: 8500,
+    averageFirstPrizeSek: 60000, firstPrizeCoverage:{knownStarts:32,careerStarts:32,complete:true}, averageEarningsPerStartSek: 8500,
     yearStats: {
       prevYear: { year: 2025, starts: 14, wins: 5, seconds: 2, thirds: 0 },
       currentYear: { year: 2026, starts: 7, wins: 1, seconds: 3, thirds: 0 }
@@ -389,17 +389,29 @@ test('upcoming horse cards group Streck and Seger in header, show Pengar, yearly
   assert.match(rendered, /<small>Streck<\/small><strong>12\.5%<\/strong>/);
   assert.match(rendered, /<small>Seger<\/small><strong>25 %<\/strong>/);
   assert.match(rendered, /Pengar: 425000 kr/);
-  assert.match(rendered, /Pengar: 425000 kr<\/span><span class="p1-info-unit">Förstapris snitt: 60000 kr<\/span><span class="p1-info-unit">Intjänat snitt: 8500 kr/);
+  assert.match(rendered, /Pengar: 425000 kr<\/span><span class="p1-info-unit">Förstapris snitt: 60000 kr \(32 av 32 lopp\)<\/span><span class="p1-info-unit">Intjänat snitt: 8500 kr/);
   const incomplete = context.card({
     raceEntryId:'entry-2', horseId:'horse-2', startNumber:2, horseName:'Testhäst',
     careerEarningsSek:235199, averageEarningsPerStartSek:7839,
-    averageFirstPrizeSek:null,
+    averageFirstPrizeSek:60000,
     firstPrizeCoverage:{knownStarts:3,careerStarts:30,complete:false},
     yearStats:{prevYear:null,currentYear:null}
   }, {id:'round-1',gameType:'V75',roundDate:'2026-12-12'}, {startMethod:'volt'}, false);
-  assert.match(incomplete, /Förstapris snitt: – \(3\/30 lopp kända\)/,
-    'a sparse observed sample must never be shown as a complete first-prize mean');
+  assert.match(incomplete, /Förstapris snitt: 60000 kr \(3 av 30 lopp\)/,
+    'one verified known-race sample is displayed together with its actual coverage');
   assert.match(incomplete, /Intjänat snitt: 7839 kr/);
+  for (const [known,expected] of [
+    [1,'100000 kr (1 av 32 lopp)'],
+    [30,'100000 kr (30 av 32 lopp)'],
+    [32,'100000 kr (32 av 32 lopp)']
+  ]) {
+    const sampled=context.card({raceEntryId:'sample-'+known,horseId:'horse-'+known,
+      startNumber:known,horseName:'Synthetic Sample',averageFirstPrizeSek:100000,
+      firstPrizeCoverage:{knownStarts:known,careerStarts:32,complete:known===32}},
+      {id:'round-1',gameType:'V75',roundDate:'2026-12-12'}, {startMethod:'auto'}, false);
+    assert.ok(sampled.includes('Förstapris snitt: '+expected),
+      'always report the mean and observed sample, even for one known prize');
+  }
   assert.match(incomplete, /2025: –/);
   assert.match(incomplete, /2026: –/);
   const sourceConflictCard = context.card({
@@ -408,10 +420,10 @@ test('upcoming horse cards group Streck and Seger in header, show Pengar, yearly
     averageFirstPrizeSek:null, firstPrizeCoverage:{knownStarts:6,careerStarts:null,complete:false},
     yearStats:{prevYear:null,currentYear:null}
   }, {id:'round-1',gameType:'V75',roundDate:'2026-12-12'}, {startMethod:'auto'}, false);
-  assert.match(sourceConflictCard, /Förstapris snitt: –<\/span>/);
+  assert.match(sourceConflictCard, /Förstapris snitt: – \(6 lopp med uppgift\)<\/span>/);
   assert.match(sourceConflictCard, /Intjänat snitt: –<\/span>/);
   assert.match(sourceConflictCard, /<small>Seger<\/small><strong>–<\/strong>/);
-  assert.doesNotMatch(sourceConflictCard, /6\/2 lopp kända|6\/null lopp kända/);
+  assert.doesNotMatch(sourceConflictCard, /6 av 2 lopp|6 av null lopp/);
 
   const missingPlacings = context.card({
     raceEntryId:'entry-3',horseId:'horse-3',startNumber:3,horseName:'Synthetic C',
@@ -441,7 +453,7 @@ test('upcoming horse cards group Streck and Seger in header, show Pengar, yearly
   assert.match(disputed,/Motstridig årsstatistik/);
   assert.match(disputed,/ATG 2025: 12 \(3-2-1\)/);
   assert.match(restored, /Intjänat snitt: –/);
-  assert.doesNotMatch(restored, /3\/null lopp kända/);
+  assert.doesNotMatch(restored, /3 av null lopp/);
 
   assert.match(rendered, /<div>Rekord:1\.12,4<\/div>/);
   assert.match(html, /Bygg .*?-system/);

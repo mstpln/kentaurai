@@ -331,11 +331,15 @@ function horseCard(e,round,leg,isDemo){
  const lane=esc1(e.lane??e.actual_lane??'–');
  const pengarVal=e.careerEarningsSek==null?'–':(typeof moneyWhole1==='function'?moneyWhole1(e.careerEarningsSek):Math.round(Number(e.careerEarningsSek))+' kr');
   const coverage=e.firstPrizeCoverage;
-  const firstPrizeCoverageText=coverage && Number.isSafeInteger(Number(coverage.careerStarts))
-    && Number(coverage.careerStarts)>0 && Number.isSafeInteger(Number(coverage.knownStarts))
-    ?' ('+Number(coverage.knownStarts)+'/'+Number(coverage.careerStarts)+' lopp kända)' : '';
-  const firstPrizeAvg=e.averageFirstPrizeSek==null?'–'+firstPrizeCoverageText
-    :(typeof moneyWhole1==='function'?moneyWhole1(e.averageFirstPrizeSek):Math.round(Number(e.averageFirstPrizeSek))+' kr');
+  const knownFirstPrizeCount=coverage?.knownStarts==null?null:Number(coverage.knownStarts);
+  const careerFirstPrizeCount=coverage?.careerStarts==null?null:Number(coverage.careerStarts);
+  const firstPrizeCoverageText=!Number.isSafeInteger(knownFirstPrizeCount)
+    || knownFirstPrizeCount<0 ? '' : Number.isSafeInteger(careerFirstPrizeCount)&&careerFirstPrizeCount>0
+      ?' ('+knownFirstPrizeCount+' av '+careerFirstPrizeCount+' lopp)'
+      : knownFirstPrizeCount>0?' ('+knownFirstPrizeCount+' lopp med uppgift)':'';
+  const firstPrizeAvg=(e.averageFirstPrizeSek==null?'–'
+    :(typeof moneyWhole1==='function'?moneyWhole1(e.averageFirstPrizeSek):Math.round(Number(e.averageFirstPrizeSek))+' kr'))
+    +firstPrizeCoverageText;
   const earningsPerStart=e.averageEarningsPerStartSek==null?'–':(typeof moneyWhole1==='function'?moneyWhole1(e.averageEarningsPerStartSek):Math.round(Number(e.averageEarningsPerStartSek))+' kr');
  const line2='<div class="p1-horse-info"><span class="p1-info-unit">Kusk: '+esc1(e.driverName||e.driver_name||e.driver?.name||'Okänd kusk')+'</span>'+equipmentLine(e)+'</div>';
   const sourceConflict=e.careerMoneySourceConflict
