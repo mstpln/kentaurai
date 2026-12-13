@@ -71,18 +71,24 @@ async function run(){
    track.click();
    const heading=await until('detail_title',()=>[...document.querySelectorAll('.detail-name')].find(x=>x.textContent.includes('Synthetic Track')));
    result.checks.push('track_heading');
-   const tabs=await until('detail_tabs',()=>document.querySelectorAll('[data-track-tab]').length>=4);
+   const tabs=await until('detail_tabs',()=>document.querySelectorAll('[data-track-tab]').length===3);
    result.checks.push('track_tabs');
    await until('coverage_values',()=>document.querySelector('#trackTabBody')?.textContent.includes('Datatäckning')&&document.querySelector('#trackTabBody')?.textContent.includes('22'));
    result.checks.push('coverage_hydration');
    await until('geometry_values',()=>document.querySelector('#trackTabBody')?.textContent.includes('20'));
    result.checks.push('profile_facts_hydration');
+   const profileHead=document.querySelector('.track-fact-block h3');
+   if(profileHead){const style=getComputedStyle(profileHead);if(style.backgroundColor!=='rgb(238, 242, 250)'||style.color!=='rgb(10, 0, 71)')throw Error('track_header_contrast');}
+   result.checks.push('light_track_headers');
+   if(document.querySelector('[data-track-tab="home"]'))throw Error('obsolete_home_tab');
+   const analysis=document.querySelector('[data-track-tab="analysis"]');analysis.click();
+   await until('static_profile',()=>document.querySelector('#trackTabBody')?.textContent.includes('Spelteknisk banprofil'));
+   if(window.__qaCalls.some(x=>x.endsWith('/analysis')))throw Error('live_analysis_request');
+   result.checks.push('fast_editorial_analysis');
    const lane=document.querySelector('[data-track-tab="lanes"]');lane.click();
    await until('lanes',()=>document.querySelector('#trackTabBody')?.textContent.includes('Spårstatistik')||document.querySelector('.track-lane-table'));
    result.checks.push('lane_navigation');
-   const home=document.querySelector('[data-track-tab="home"]');home.click();
-   await until('home',()=>document.querySelector('#trackTabBody')?.textContent.includes('Inga hemmatränare'));
-   result.checks.push('home_navigation');
+   if(window.__qaCalls.some(x=>x.endsWith('/home-trainers')))throw Error('unnecessary_home_trainer_query');
  }catch(e){result.failure=String(e.message).slice(0,100);}
  result.apiCalls=window.__qaCalls.filter(x=>x.startsWith('/app/api/tracks')).map(x=>x.replace(/synthetic-track-1/g,'sample'));
  result.errors=window.__qaErrors.slice(0,10);
