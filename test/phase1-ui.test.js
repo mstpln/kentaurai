@@ -286,6 +286,14 @@ test('starter cards render verified scratch, handicap and equipment states rathe
   assert.match(normal, /Luna Lane/);
   assert.match(normal, /s6 \(Test Trainer\)/);
   assert.match(normal, /p1-horse-metric-sub" data-p1-form-sequence="horse-1"/);
+  const dividers=normal.match(/<div class="p1-horse-separator" aria-hidden="true"><\/div>/g)||[];
+  assert.equal(dividers.length,2,'horse identity and statistics use the same divider component');
+  assert.match(normal, /p1-horse-top[\s\S]*?Luna Lane[\s\S]*?Test Trainer[\s\S]*?p1-horse-separator[\s\S]*?Kusk: Test Driver/,
+    'the first divider immediately follows the horse identity, age and trainer row');
+  assert.ok(normal.indexOf('p1-horse-separator')<normal.indexOf('Kusk: Test Driver'),
+    'the new divider is above the first facts row');
+  assert.ok(normal.lastIndexOf('p1-horse-separator')<normal.indexOf('p1-horse-stats'),
+    'the existing divider remains before the bottom statistics row');
   assert.match(normal, /Spår: 3/);
   assert.match(normal, /Skor: –/);
   assert.match(normal, /Vagn: –/);
