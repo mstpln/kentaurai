@@ -2,9 +2,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import worker from '../src/worker-settings.js';
+import releaseWorker from '../src/worker-v064.js';
 import { createAppSessionCookie } from '../src/app-auth.js';
 import {
   getTrackDetail,
+  getTrackCoverage,
   getTrackHomeTrainers,
   getTrackLaneStats,
   listTracks,
@@ -252,4 +254,83 @@ test('track statistics exclude unverified results while retaining factual start 
   const detail=await getTrackDetail(env,'track-a',{includeHomeTrainerCount:false});
   assert.equal(detail.coverage.starts,8);
   assert.equal(detail.coverage.resultStarts,7);
+});
+
+
+test('track shell is immediately available when historical coverage queries would stall',async()=>{
+  const {env,db}=createTestEnv();seedTrackData(db);
+  let historicalReads=0,allReads=0;
+  const normalDB=env.DB;
+  const guardedEnv={...env,DB:{
+    prepare(sql){
+      allReads++;
+      if(/COUNT\(DISTINCT r\.id\)|GROUP BY r\.distance_m|COUNT\(rr\.race_entry_id\)|ROW_NUMBER\(\) OVER/i.test(String(sql))){
+        historicalReads++;
+        throw new Error('simulated expensive history must not block profile shell');
+      }
+      return normalDB.prepare(sql);
+    }
+  }};
+  const detail=await getTrackDetail(guardedEnv,'track-a',{includeHomeTrainerCount:false,includeCoverage:false,includeProfileFacts:false});
+  assert.equal(historicalReads,0);
+  assert.equal(allReads,1,'first track paint must execute exactly one indexed track-row query');
+  assert.equal(detail.name,'Synthetic Track');
+  assert.equal(detail.profile.lapLengthM,1000);
+  assert.equal(detail.profileFactsReady,false);
+  assert.equal(detail.profile.width1640M,null);
+  assert.equal(detail.coverageReady,false);
+  assert.equal(detail.coverage.races,null);
+  assert.equal(detail.coverage.resultStarts,null);
+  assert.deepEqual(detail.distanceGroups,[]);
+});
+
+test('deferred coverage matches full track facts with exact official result denominators',async()=>{
+  const {env,db}=createTestEnv();seedTrackData(db);
+  db.prepare("UPDATE race_results SET result_status='provisional' WHERE race_entry_id='entry-1'").run();
+  const deferred=await getTrackCoverage(env,'track-a');
+  const full=await getTrackDetail(env,'track-a',{includeHomeTrainerCount:false});
+  assert.equal(deferred.coverage.races,6);
+  assert.equal(deferred.coverage.starts,8);
+  assert.equal(deferred.coverage.resultStarts,7);
+  assert.equal(deferred.coverage.racesWithResults,6);
+  assert.equal(deferred.coverage.racesWithResults,full.coverage.racesWithResults);
+  assert.equal(deferred.coverage.starts,full.coverage.starts);
+  assert.equal(deferred.coverage.resultStarts,full.coverage.resultStarts);
+  assert.deepEqual(deferred.distanceGroups,full.distanceGroups);
+  assert.equal(await getTrackCoverage(env,'missing-track'),null);
+});
+
+
+test('authenticated production track endpoints split instant shell and deferred coverage',async()=>{
+  const {env,db}=createTestEnv();seedTrackData(db);
+  env.APP_PASSWORD='synthetic-app-password-with-high-entropy';
+  db.prepare("INSERT INTO track_profile_fact_observations (id,track_id,fact_type,numeric_value,evidence_type,source_type,source_url,verified_at,status) VALUES ('track-fact-test','track-a','width_1640_m',21.5,'verified','measurement','https://example.test/measurement','2026-09-11T00:00:00Z','active')").run();
+  const base='https://example.test/app/api/tracks/track-a';
+  const unauth=await releaseWorker.fetch(new Request(base),env);
+  assert.equal(unauth.status,401);
+  const unauthCoverage=await releaseWorker.fetch(new Request(base+'/coverage'),env);
+  assert.equal(unauthCoverage.status,401);
+  const unauthFacts=await releaseWorker.fetch(new Request(base+'/profile-facts'),env);
+  assert.equal(unauthFacts.status,401);
+  const cookie=(await createAppSessionCookie(env)).split(';')[0];
+  const shellResponse=await releaseWorker.fetch(new Request(base,{headers:{cookie}}),env);
+  assert.equal(shellResponse.status,200);
+  const shell=await shellResponse.json();
+  assert.equal(shell.name,'Synthetic Track');
+  assert.equal(shell.profile.lapLengthM,1000);
+  assert.equal(shell.profile.width1640M,null);
+  assert.equal(shell.profileFactsReady,false);
+  assert.equal(shell.coverageReady,false);
+  assert.equal(shell.coverage.races,null);
+  const factsResponse=await releaseWorker.fetch(new Request(base+'/profile-facts',{headers:{cookie}}),env);
+  assert.equal(factsResponse.status,200);
+  const facts=await factsResponse.json();
+  assert.equal(facts.profile.width1640M,21.5);
+  const coverageResponse=await releaseWorker.fetch(new Request(base+'/coverage',{headers:{cookie}}),env);
+  assert.equal(coverageResponse.status,200);
+  const stats=await coverageResponse.json();
+  assert.equal(stats.coverage.races,6);
+  assert.equal(stats.coverage.starts,8);
+  assert.equal(stats.coverage.resultStarts,8);
+  assert.ok(stats.distanceGroups.some(x=>x.key==='2140'));
 });
