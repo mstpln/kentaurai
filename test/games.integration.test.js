@@ -79,6 +79,27 @@ test('game history lists one row per saved system with result and spike metrics'
   assert.equal(data.items[0].resultComplete, true);
 });
 
+test('saved game history never reports unverified winners, correct legs, spikes or trip evidence', async () => {
+  for(const status of ['reference','final','pending']){
+    const { env, db } = createTestEnv();
+    seedRound(db);
+    db.prepare('UPDATE race_results SET result_status=? WHERE race_entry_id=?').run(status,'winner_2');
+    const history=await listGameHistory(env,{gameType:'V86'});
+    assert.equal(history.items.length,1);
+    assert.equal(history.items[0].resultComplete,false,status);
+    assert.equal(history.items[0].correctLegs,5,status);
+    assert.equal(history.items[0].correctSpikes,2,status);
+    const detail=await getGameHistoryDetail(env,'round_1');
+    assert.equal(detail.systems[0].correctLegs,5,status);
+    assert.equal(detail.legs[1].winner,null,status);
+    assert.equal(detail.legs[0].winner?.horseName,'Alpha Horse');
+    db.prepare("UPDATE race_results SET result_status='official' WHERE race_entry_id='winner_2'").run();
+    const restored=await listGameHistory(env,{gameType:'V86'});
+    assert.equal(restored.items[0].correctLegs,6);
+    assert.equal(restored.items[0].correctSpikes,3);
+  }
+});
+
 test('game history preserves the all filter used by the app without accepting unknown products', async () => {
   const {env,db}=createTestEnv();
   seedRound(db);
