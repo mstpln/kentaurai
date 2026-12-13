@@ -42,7 +42,7 @@ track listings) as provenance. No detailed gallop game/race snapshots.
    the closing market and game payouts. It uses stored validated race
    IDs as cached sport evidence; no new calendar lookup. Existing
    provider retry/backoff, leases and safety stops remain in force.
-7. The historical Swedish-trot-only backfill stays filtered by
+7. Historical V75 recovery reuses its archived calendar to validate each game\'s complete list of seven race IDs and supply missing nested sport evidence. Missing or contradictory sport stops the recovery without falsely declaring coverage complete. No additional HTTP requests are needed.\n8. The historical Swedish-trot-only backfill stays filtered by
    `countryCode=SE` and `sport=trot`, and its membership metadata
    can mention GS75. No automatic multi-year GS75 backfill is added.
 

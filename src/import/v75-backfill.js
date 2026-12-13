@@ -4,6 +4,7 @@ import { v75RoundCutoffSql } from '../analysis-round-time.js';
 import { captureCalendar, captureGame, validateIsoDate } from '../provider/official.js';
 import { sourceFailureRetryDelayMs } from '../provider/source-error.js';
 import { activeGameIdsFromCalendar } from './official-live-scheduled.js';
+import { classifyCalendarGameSport } from './official-sport.js';
 import { normalizeCapturedOfficialGameSequential } from './official-live-sequential.js';
 import { repairCapturedOfficialClosingMarket, validateOfficialGamePayload } from './official-live.js';
 import { syncHorseStartPointsPage } from './official-start-points.js';
@@ -123,6 +124,7 @@ async function finalSource(env, gameId, options) {
   }
   const captured = await captureGame(env, gameId, {
     fetchImpl: options.fetchImpl,
+    verifiedCalendarRaceIds: options.verifiedCalendarRaceIds,
     metadata: { normalizationOwner: 'v75_backfill', recoveryVersion: V75_BACKFILL_VERSION }
   });
   return { ...await capturedSource(env, captured), reused: false };
@@ -235,6 +237,17 @@ async function stepPhase(env, job, token, now, options) {
       captured = await capturedSource(env, await captureCalendar(env, job.next_date, { fetchImpl: options.fetchImpl }));
       await updateCheckpoint(env, job, token, { calendar_source_record_id: captured.source.id });
     }
+    const candidateV75 = captured.payload.games?.V75 || [];
+    // V75 recovery must not silently mark a day complete when a published
+    // race exists but ATG omitted or contradicted its sport information.
+    if (!Array.isArray(candidateV75)) throw new Error('V75 recovery calendar games are unverified');
+    for (const candidate of candidateV75) {
+      if (!candidate?.id) continue;
+      const check = classifyCalendarGameSport(captured.payload, candidate);
+      if (check.status === 'unverified') {
+        throw new Error('V75 recovery calendar race sport is unverified; operator review required');
+      }
+    }
     const ids = activeGameIdsFromCalendar(captured.payload, job.next_date).filter(id => id.startsWith('V75_'));
     const unpublished = captured.payload.games.V75?.some(game => game?.status === 'scheduled'
       && !game.id && Array.isArray(game.races) && game.races.length === 0);
@@ -251,7 +264,18 @@ async function stepPhase(env, job, token, now, options) {
   if (job.phase === 'game') {
     const gameId = gameIdAt(job);
     if (!gameId) throw new Error('recovery game checkpoint is invalid');
-    const captured = await finalSource(env, gameId, { ...options, forceRefresh: Boolean(job.refresh_game) });
+    // The historical final game may omit nested sport. Reuse the exact
+    // race list from the already archived, verified calendar for this date.
+    const { payload: calendar } = await readSource(env, job.calendar_source_record_id);
+    const listed = calendar?.games?.V75?.find(value => value?.id === gameId);
+    const sport = classifyCalendarGameSport(calendar, listed);
+    if (sport.status !== 'trot') {
+      throw new Error('V75 recovery game sport evidence is not verified');
+    }
+    const captured = await finalSource(env, gameId, {
+      ...options, forceRefresh: Boolean(job.refresh_game),
+      verifiedCalendarRaceIds: sport.verifiedRaceIds
+    });
     const verified = validateOfficialGamePayload(captured.payload);
     if (verified.gameId !== gameId || verified.gameType !== 'V75' || verified.roundDate !== job.next_date) {
       throw new Error('recovery game identity does not match the calendar');

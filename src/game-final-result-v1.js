@@ -66,7 +66,7 @@ export function parseFinalGameResultPayload(payload) {
   const pool = payload.pools?.[gameType];
   if (!pool || typeof pool !== 'object' || Array.isArray(pool)) throw new Error(`official final game payload is missing pools.${gameType}`);
   const payouts = payoutRows(pool);
-  if (!payouts.length && !['V75','GS75'].includes(gameType) throw new Error('official final game payload is missing result payouts');
+  if (!payouts.length && !['V75','GS75'].includes(gameType)) throw new Error('official final game payload is missing result payouts');
   if (payouts.some((row) => !getGameTypeConfig(gameType).payoutTiers.includes(row.level))) {
     throw new Error('official final game payload has an unsupported payout tier');
   }
