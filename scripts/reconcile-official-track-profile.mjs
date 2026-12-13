@@ -38,7 +38,9 @@ export function generateReconciliationSql(trackRecords){
   for(const name of Object.keys(OFFICIAL_CORRECTIONS)){
     if(!found.has(name))throw new Error('expected track missing from private database; refusing data updates');
   }
-  const commands=['BEGIN TRANSACTION;'];
+  // D1 prohibits user-managed BEGIN/COMMIT; every statement is replay-safe,
+  // and a private receipt is written only after verifying all corrected rows.
+  const commands=[];
   for(const [name,correction] of Object.entries(OFFICIAL_CORRECTIONS)){
     const row=found.get(name);
     const id=quote(row.id);
@@ -62,7 +64,7 @@ export function generateReconciliationSql(trackRecords){
       );
     }
   }
-  commands.push('COMMIT;');
+  // No explicit transaction statements: D1 uses its own transactional execution.
   return {sql:commands.join('\n'),found};
 }
 async function main(){
