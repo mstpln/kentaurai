@@ -17,8 +17,10 @@
   identity row, keeping the existing separator before the statistics row
   and identical behavior in mobile and desktop layouts.
 - Expand synthetic regressions and independent read-only card verification.
-  No migrations, production writes, private data, historical backfills or
-  source mutation. The branch is a review candidate, **not deployed**.
+  No schema migrations, ad hoc production data repairs, private data or
+  historical backfills. Future official imports preserve source-backed
+  unplaced zero; existing unknown historical rows are never silently
+  rewritten. The branch is a review candidate, **not deployed**.
 
 ## 2026-12-08 resumable snapshot recovery correction (review candidate)
 
