@@ -478,6 +478,7 @@ export async function getGameHistorySummary(env) {
     v75: summarize(rounds.filter((round) => round.gameType === 'V75')),
     v85: summarize(rounds.filter((round) => round.gameType === 'V85')),
     v86: summarize(rounds.filter((round) => round.gameType === 'V86')),
+    gs75: summarize(rounds.filter((round) => round.gameType === 'GS75')),
     savedSystems: rounds.reduce((sum, round) => sum + round.systemCount, 0),
     errorTypes: errorRows.map((row) => ({ type: row.error_type, count: Number(row.count ?? 0) })),
     winnerTrips: Array.from(tripCounts.entries()).map(([label, count]) => ({ label, count })).sort((a, b) => b.count - a.count || a.label.localeCompare(b.label, 'sv')),

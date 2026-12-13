@@ -303,10 +303,10 @@ async function loadRoundIdentity(env, roundId) {
       (SELECT COUNT(*) FROM game_legs gl WHERE gl.game_round_id=gr.id) AS leg_count,
       ${firstLegStartSql()} AS first_leg_start
     FROM game_rounds gr
-    WHERE gr.id=? AND gr.game_type IN ('V75','V85','V86')
+    WHERE gr.id=? AND gr.game_type IN ('V75','V85','V86','GS75')
     LIMIT 1
   `).bind(id).first();
-  if (!round) throw new Error('V75/V85/V86 round was not found');
+  if (!round) throw new Error('V75/V85/V86/GS75 round was not found');
   const legCount = getGameLegCount(round.game_type);
   if (!isSupportedGameDate(round.game_type, round.round_date)) throw new Error('unsupported game rule date');
   const { results: rows } = await env.DB.prepare(`

@@ -58,7 +58,7 @@ export function parseFinalGameResultPayload(payload) {
   if (!payload || typeof payload !== 'object' || Array.isArray(payload)) throw new Error('official final game payload must be an object');
   const gameRoundId = String(payload.id || '').trim();
   const gameType = gameTypeFromId(gameRoundId);
-  if (!gameRoundId || !gameType) throw new Error('official final game payload must identify a V75/V85/V86 game');
+  if (!gameRoundId || !gameType) throw new Error('official final game payload must identify a supported game');
   if (!isSupportedGameDate(gameType, gameRoundId.split('_')[1])) throw new Error('unsupported game rule date');
   const status = String(payload.status || '').trim().toLowerCase();
   if (status !== 'results') return { ready:false, gameRoundId, gameType, status:status || null };

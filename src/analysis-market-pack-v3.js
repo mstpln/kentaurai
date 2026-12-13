@@ -46,7 +46,7 @@ function finiteOrNull(value) {
 function normalizeSystemPolicyV3(value) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('verified system_policy is required');
   const gameType = String(value.game_type || '').trim().toUpperCase();
-  if (!isSupportedGameType(gameType)) throw new Error('system_policy.game_type must be V75, V85 or V86');
+  if (!isSupportedGameType(gameType)) throw new Error('system_policy.game_type must be V75, V85, V86 or GS75');
   const linePrice = Number(value.line_price_sek);
   const targetMin = Number(value.target_budget_min_sek);
   const maxBudget = Number(value.max_budget_sek);
@@ -248,10 +248,10 @@ export async function loadMarketDeadlineV3(env, roundId, asOf = null) {
     SELECT gr.id,gr.game_type,gr.bet_stop_at,gr.scheduled_start_at,
       ${firstLegStartSql()} AS first_leg_start
     FROM game_rounds gr
-    WHERE gr.id=? AND gr.game_type IN ('V75','V85','V86')
+    WHERE gr.id=? AND gr.game_type IN ('V75','V85','V86','GS75')
     LIMIT 1
   `).bind(round).first();
-  if (!row) throw new Error('V75/V85/V86 round was not found');
+  if (!row) throw new Error('V75/V85/V86/GS75 round was not found');
 
   const requestedAsOf = exactIso(asOf ?? new Date().toISOString(), 'as_of');
   let deadlineAt;
