@@ -348,17 +348,25 @@ const SWEDISH_TRACK_STRETCH_METERS=Object.freeze([
 const SWEDISH_STRETCH_MEAN=Math.round(SWEDISH_TRACK_STRETCH_METERS.reduce((a,b)=>a+b,0)/SWEDISH_TRACK_STRETCH_METERS.length);
 function trackBriefEscape(text){return esc(text==null?'':String(text))}
 function trackFixedAnalysis(detail){
-  const key=String(detail.name||'').trim().toLocaleLowerCase('sv-SE')
-    .replace(/(?:travet|travbana|travbanan| hästsportarena)$/,'').trim();
-  const note=TRACK_EDITORIAL[key]||null,p=detail.profile||{};
+  const sourceName=String(detail.name||'').trim().toLocaleLowerCase('sv-SE');
+  const shortName=sourceName.replace(/(?:travet|travbana|travbanan| hästsportarena)$/,'').trim();
+  const trackNameAliases={
+    'sundbyholm':'eskilstuna','eskilstuna sundbyholm':'eskilstuna',
+    'bergsåkers':'bergsåker','gävletravet':'gävle',
+    'åbytravet':'åby','kalmartravet':'kalmar','jägersro travbana':'jägersro',
+    'mantorp hästsportarena':'mantorp'
+  };
+  const key=trackNameAliases[shortName]||shortName;
+  // A Swedish national benchmark must never be shown as a Norwegian national average.
+  const isSwedish=String(detail.countryCode||'').toUpperCase()==='SE'||(!detail.countryCode&&Boolean(TRACK_EDITORIAL[key]));
+  const note=isSwedish?(TRACK_EDITORIAL[key]||null):null,p=detail.profile||{};
   const home=p.homeStretchM==null?null:Number(p.homeStretchM);
   const stretch=Number.isFinite(home)&&home>0?home:null;
   const w=p.width2140M??p.width1640M;
   const width=w!=null&&Number.isFinite(Number(w))&&Number(w)>0?Number(w):null;
   const open=p.openStretchLanes==null?null:Number(p.openStretchLanes);
   const facts=[];
-  if(stretch!=null)facts.push(['Upplopp',stretch+' m']);
-  if(width!=null)facts.push(['Banbredd vid start',width.toLocaleString('sv-SE')+' m']);
+  if(width!=null)facts.push(['Banbredd ('+(p.width2140M!=null?'2140':'1640')+' m)',width.toLocaleString('sv-SE')+' m']);
   if(open!=null)facts.push(['Open stretch',open>0?open+' spår':'Nej']);
   if(p.angledMobileWing!=null)facts.push(['Vinklad vinge',p.angledMobileWing?'Ja':'Nej']);
   const sections=[];
@@ -366,12 +374,13 @@ function trackFixedAnalysis(detail){
     sections.push(['Banans karaktär',note.summary]);
     sections.push(['Att tänka på i analysen',note.angle]);
   }else if(stretch!=null){
-    const shape=stretch<SWEDISH_STRETCH_MEAN-10
+    const shape=!isSwedish?'Upploppet mäter '+stretch+' meter. Hur det påverkar loppet beror även på tempo, startmetod och positioner.'
+      : stretch<SWEDISH_STRETCH_MEAN-10
       ? 'Det relativt korta upploppet gör ett bra läge ur sista sväng extra viktigt.'
       : stretch>SWEDISH_STRETCH_MEAN+15
       ? 'Det relativt långa upploppet ger hästar längre tid att avsluta, förutsatt att de får fritt spår.'
       : 'Upploppet ligger nära rikssnittet, så tempo och position väger ofta tyngre än just banlängden.';
-    sections.push(['Loppbild',shape+' Bedöm hur loppet kan köras, inte bara hästens tidigare placeringar.']);
+    sections.push(['Loppbild',shape+(isSwedish?' Bedöm hur loppet kan köras, inte bara hästens tidigare placeringar.':'')]);
     if(open!=null&&open>0)sections.push(['Invändiga möjligheter','Banan har open stretch. Det gör rygg ledaren extra intressant när du bedömer tänkbar spetskörning.']);
     if(p.angledMobileWing)sections.push(['Autostart','Vinklad startbilsvinge kan påverka vilka ekipage som kommer iväg snabbast från ytterspåren.']);
   }else if(detail.profileFactsReady===false){
@@ -380,12 +389,12 @@ function trackFixedAnalysis(detail){
     sections.push(['Underlag','Tillräckligt verifierade banmått saknas för att dra en specifik spelteknisk slutsats här.']);
   }
   if(note?.study)sections.push(['Publicerad spelstatistik',note.study]);
-  const comparison=stretch==null?''
+  const comparison=stretch==null||!isSwedish?''
     :'<div class="track-brief-comparison"><div class="track-brief-comparison-item"><small>Banans upplopp</small><strong>'+stretch+' m</strong></div><div class="track-brief-comparison-item"><small>Rikssnitt, 33 banor</small><strong>'+SWEDISH_STRETCH_MEAN+' m</strong></div><div class="track-brief-comparison-delta">'+(stretch===SWEDISH_STRETCH_MEAN?'I nivå med rikssnittet':Math.abs(stretch-SWEDISH_STRETCH_MEAN)+' m '+(stretch>SWEDISH_STRETCH_MEAN?'längre':'kortare'))+'</div></div>';
   const pills=facts.length?'<div class="track-brief-facts">'+facts.map(([label,value])=>'<span><small>'+trackBriefEscape(label)+'</small><strong>'+trackBriefEscape(value)+'</strong></span>').join('')+'</div>':'';
   const narrative=sections.map(([title,text])=>'<section class="track-brief-section"><h3>'+trackBriefEscape(title)+'</h3><p>'+trackBriefEscape(text)+'</p></section>').join('');
   const source=note?'<a target="_blank" rel="noopener noreferrer" href="'+note.url+'">'+trackBriefEscape(note.source)+'</a>':'';
-  const sourceMean='<a target="_blank" rel="noopener noreferrer" href="https://travstat.se/travbanor/">Banornas mått</a>';
+  const sourceMean=isSwedish?'<a target="_blank" rel="noopener noreferrer" href="https://travstat.se/travbanor/">Banornas mått</a>':'';
   const studySource=note?.studyUrl?'<a target="_blank" rel="noopener noreferrer" href="'+note.studyUrl+'">ATG:s historiska analys</a>':'';
   const sources=[source,studySource,sourceMean].filter(Boolean).join(' · ');
   return '<article class="track-analysis-card track-brief">'
