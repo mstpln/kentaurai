@@ -330,21 +330,23 @@ function horseCard(e,round,leg,isDemo){
  const topRight='<div class="p1-horse-top-right"><div class="p1-horse-headline-metrics"><div class="p1-horse-headline-metric seger"><small>Seger</small><strong>'+esc1(segerVal)+'</strong></div><div class="p1-horse-headline-metric streck"><small>Streck</small><strong>'+esc1(streckVal)+'</strong></div></div>'+(horseId?'<button type="button" class="p1-expand-btn" aria-expanded="'+opened+'" aria-label="'+(opened?'Dölj':'Visa')+' häststatistik" data-p1-horse-open="'+esc1(entryId)+'" data-p1-entry="'+esc1(horseId)+'" data-p1-source="'+(isDemo?'synthetic':'live')+'">'+(opened?'⌃':'⌄')+'</button>':'')+'</div>';
  const lane=esc1(e.lane??e.actual_lane??'–');
  const pengarVal=e.careerEarningsSek==null?'–':(typeof moneyWhole1==='function'?moneyWhole1(e.careerEarningsSek):Math.round(Number(e.careerEarningsSek))+' kr');
-  const coverage=e.firstPrizeCoverage;
-  const knownFirstPrizeCount=coverage?.knownStarts==null?null:Number(coverage.knownStarts);
-  const careerFirstPrizeCount=coverage?.careerStarts==null?null:Number(coverage.careerStarts);
-  const firstPrizeCoverageText=!Number.isSafeInteger(knownFirstPrizeCount)
-    || knownFirstPrizeCount<0 ? '' : Number.isSafeInteger(careerFirstPrizeCount)&&careerFirstPrizeCount>0
-      ?' ('+knownFirstPrizeCount+' av '+careerFirstPrizeCount+' lopp)'
-      : knownFirstPrizeCount>0?' ('+knownFirstPrizeCount+' lopp med uppgift)':'';
-  const firstPrizeAvg=(e.averageFirstPrizeSek==null?'–'
-    :(typeof moneyWhole1==='function'?moneyWhole1(e.averageFirstPrizeSek):Math.round(Number(e.averageFirstPrizeSek))+' kr'))
-    +firstPrizeCoverageText;
-  const earningsPerStart=e.averageEarningsPerStartSek==null?'–':(typeof moneyWhole1==='function'?moneyWhole1(e.averageEarningsPerStartSek):Math.round(Number(e.averageEarningsPerStartSek))+' kr');
+  // Both medians describe verified per-race amounts, not the career mean.
+  // Show sample size alongside both to avoid overstating partial coverage.
+  const medianCoverageText=coverage=>{
+    const known=coverage?.knownStarts,career=coverage?.careerStarts;
+    if(!Number.isSafeInteger(known)||known<0)return '';
+    if(Number.isSafeInteger(career)&&career>0)return ' ('+known+' av '+career+' lopp)';
+    return known>0?' ('+known+' lopp med uppgift)':'';
+  };
+  const displayMedian=(value,coverage)=>(value==null?'–'
+    :(typeof moneyWhole1==='function'?moneyWhole1(value):Math.round(Number(value))+' kr'))
+    +medianCoverageText(coverage);
+  const firstPrizeMedian=displayMedian(e.medianFirstPrizeSek,e.firstPrizeCoverage);
+  const earningsMedian=displayMedian(e.medianEarningsPerStartSek,e.earningsCoverage);
  const line2='<div class="p1-horse-info"><span class="p1-info-unit">Kusk: '+esc1(e.driverName||e.driver_name||e.driver?.name||'Okänd kusk')+'</span>'+equipmentLine(e)+'</div>';
   const sourceConflict=e.careerMoneySourceConflict
     ?'<span class="p1-money-conflict" role="note" title="Officiella källor har motstridiga karriärbelopp; den mest relevanta källan visas." aria-label="Motstridiga officiella belopp"> ⚠</span>':'';
-  const line3='<div class="p1-horse-info"><span class="p1-info-unit">Spår: '+lane+'</span><span class="p1-info-unit">Pengar: '+esc1(pengarVal)+sourceConflict+'</span><span class="p1-info-unit">Förstapris snitt: '+esc1(firstPrizeAvg)+'</span><span class="p1-info-unit">Intjänat snitt: '+esc1(earningsPerStart)+'</span>'+(hasHandicap?'<span class="p1-handicap-badge">+'+esc1(handicap)+' m tillägg</span>':'')+'</div>';
+  const line3='<div class="p1-horse-info"><span class="p1-info-unit">Spår: '+lane+'</span><span class="p1-info-unit">Pengar: '+esc1(pengarVal)+sourceConflict+'</span><span class="p1-info-unit">Förstapris median: '+esc1(firstPrizeMedian)+'</span><span class="p1-info-unit">Intjänat median: '+esc1(earningsMedian)+'</span>'+(hasHandicap?'<span class="p1-handicap-badge">+'+esc1(handicap)+' m tillägg</span>':'')+'</div>';
  const roundYear=Number(String(round?.roundDate||'').slice(0,4))||new Date().getFullYear();
  const fmtYr=(stat,yr)=>typeof yearStatText==='function'?yearStatText(stat,yr):(stat&&stat.starts!=null?yr+': '+(stat.partial?'minst ':'')+stat.starts+' ('+(stat.wins==null?'–':stat.wins)+'-'+(stat.seconds==null?'–':stat.seconds)+'-'+(stat.thirds==null?'–':stat.thirds)+')':yr+': –');
  const renderYear=(stat,year,conflict)=>{
@@ -354,10 +356,24 @@ function horseCard(e,round,leg,isDemo){
  };
  const line4='<div class="p1-horse-info p1-horse-years"><span class="p1-info-unit">'+renderYear(e.yearStats?.prevYear,roundYear-1,e.annualSourceConflicts?.prevYear)+'</span><span class="p1-info-unit">'+renderYear(e.yearStats?.currentYear,roundYear,e.annualSourceConflicts?.currentYear)+'</span></div>';
  const formMetric='<div class="p1-horse-metric"><small>Formpoäng</small><strong>'+esc1(score==null?'–':score)+'</strong><div class="p1-form p1-horse-metric-sub" data-p1-form-sequence="'+esc1(horseId)+'">'+formHtml(sequence)+'</div></div>';
- const stats=!horseId?'<div class="p1-small">Häst-ID saknas. Historik och form kan inte kopplas till starten.</div>':'<div class="p1-horse-stats">'+formMetric+metric('Första 200',pace1(e.first200??e.fastestFirst200?.value))+metric('Sista 400',pace1(e.last400??e.fastestLast400?.value))+metric('Rekord',pace1(e.matchingRecord?.value??e.matchingRecord))+'</div>';
- return '<article class="p1-horse'+(scratched?' p1-horse-scratched':'')+(selected?' p1-horse-selected':'')+'"><div class="p1-horse-grid"><div class="p1-horse-top">'+label+topRight+'</div>'+line2+line3+line4+'<div class="p1-horse-separator" aria-hidden="true"></div>'+stats+'</div><div class="p1-expanded-host" data-p1-expanded="'+esc1(entryId)+'" '+(opened?'':'hidden')+'>'+(opened?'<div class="p1-loading-line"></div>':'')+'</div></article>';
+ const record=e.matchingRecord;
+ const recordPlace=record?.placing;
+ const recordTrack=record?.trackName;
+ const recordYear=record?.year;
+ const recordContext=Number.isSafeInteger(recordPlace)&&recordPlace>=0&&typeof recordTrack==='string'&&recordTrack.trim()
+   &&Number.isSafeInteger(recordYear)&&recordYear>=1800&&recordYear<=2999
+   &&record?.raceEntryId?{placing:recordPlace,trackName:recordTrack.trim(),year:recordYear}:null;
+ const stats=!horseId?'<div class="p1-small">Häst-ID saknas. Historik och form kan inte kopplas till starten.</div>':'<div class="p1-horse-stats">'+formMetric+metric('Första 200',pace1(e.first200??e.fastestFirst200?.value))+metric('Sista 400',pace1(e.last400??e.fastestLast400?.value))+metric('Rekord',pace1(record?.value??record),recordContext)+'</div>';
+ return '<article class="p1-horse'+(scratched?' p1-horse-scratched':'')+(selected?' p1-horse-selected':'')+'"><div class="p1-horse-grid"><div class="p1-horse-top">'+label+topRight+'</div><div class="p1-horse-separator" aria-hidden="true"></div>'+line2+line3+line4+'<div class="p1-horse-separator" aria-hidden="true"></div>'+stats+'</div><div class="p1-expanded-host" data-p1-expanded="'+esc1(entryId)+'" '+(opened?'':'hidden')+'>'+(opened?'<div class="p1-loading-line"></div>':'')+'</div></article>';
 }
-function metric(label,value){return '<div class="p1-horse-metric"><small>'+label+'</small><strong>'+esc1(value)+'</strong></div>'}
+function metric(label,value,recordContext){
+ const place=recordContext?.placing,track=recordContext?.trackName,year=recordContext?.year;
+ const valid=Number.isSafeInteger(place)&&place>=0&&typeof track==='string'&&track.trim()
+   &&Number.isSafeInteger(year)&&year>=1800&&year<=2999;
+ const shade=place===1?'p1-result-win':place===0||place>=4?'p1-result-dq':'';
+ const detail=valid?'<div class="p1-horse-metric-sub p1-record-context"><span class="p1-record-place'+(shade?' '+shade:'')+'">'+esc1(place)+'</span> - '+esc1(track)+' '+esc1(year)+'</div>':'';
+ return '<div class="p1-horse-metric"><small>'+label+'</small><strong>'+esc1(value)+'</strong>'+detail+'</div>';
+}
 function formHtml(values){if(!Array.isArray(values)||!values.length)return '<span>–</span>';return values.map((value,index)=>{const segs=resultFormSegments(value);const result=segs.map(seg=>'<span class="p1-result '+(seg.kind==='win'?'p1-result-win':seg.kind==='gallop'?'p1-gallop':seg.kind==='disqualified'?'p1-result-dq':'')+'">'+esc1(seg.text)+'</span>').join('');return (index?'<span>-</span>':'')+result}).join('')}
 function formSequence(starts){return (starts||[]).slice(0,5).map(start=>displayStartResult(start)??'–')}
 async function toggleHorse(entryId,horseId,isDemo,leg){

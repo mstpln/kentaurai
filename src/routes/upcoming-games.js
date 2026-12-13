@@ -1,6 +1,7 @@
 import { normalizeGameType, getGameLegCount, gameLegCountSql, V75_RELAUNCH_DATE } from '../game-types.js';
 import { firstLegStartSql, v75RoundCutoffSql, requireV75RoundCutoff } from '../analysis-round-time.js';
 import { parsePaceSeconds } from '../statistics/horse-form-index.js';
+import { medianKnownRaceMoneySek, knownRaceMoneyCoverage } from '../statistics/horse-card-money-median.js';
 import { swedenDateKey } from '../statistics/core.js';
 import { raceScopeCondition } from '../race-scope.js';
 import { getCalendarYearDetailForm, getCalendarYearHorseFormsBatch } from '../entity-detail-calendar-statistics.js';
@@ -755,7 +756,8 @@ export async function getUpcomingGameLeg(env, roundId, legNumber) {
 
       // Stored previous races are only a *subset* of the horse's career unless
       // their count matches the verified official lifetime start total.
-      let storedResultStarts = 0, totalFirstPrize = 0, firstPrizeCount = 0;
+      let storedResultStarts = 0;
+      const firstPrizes = [], earnedPrizes = [];
       const verifiedYearStarts = new Map();
       let bestRecord = null;
       for (const item of prior) {
@@ -764,10 +766,10 @@ export async function getUpcomingGameLeg(env, roundId, legNumber) {
           storedResultStarts += 1;
           const resultYear = Number(String(item.race_date || '').slice(0,4));
           if (Number.isSafeInteger(resultYear)) verifiedYearStarts.set(resultYear, (verifiedYearStarts.get(resultYear) || 0) + 1);
-          if (item.first_prize_sek != null && Number.isFinite(Number(item.first_prize_sek)) && Number(item.first_prize_sek) >= 0) {
-            totalFirstPrize += Number(item.first_prize_sek);
-            firstPrizeCount += 1;
-          }
+          // Separate the race's first prize from this horse's actual payout.
+          // Only a known, verified per-race amount belongs in either median.
+          if (item.first_prize_sek != null) firstPrizes.push(item.first_prize_sek);
+          if (item.prize_sek != null) earnedPrizes.push(item.prize_sek);
         }
         if (isFinal(item) && Number(item.disqualified) !== 1 && item.km_time) {
           const itemMethod = canonicalStartMethod(item.start_method);
@@ -776,7 +778,16 @@ export async function getUpcomingGameLeg(env, roundId, legNumber) {
           if (leg.startMethod!=='unknown' && itemMethod === leg.startMethod && distanceGroupForMeters(effectiveDist).key === legDistanceGroup.key && legDistanceGroup.key !== 'unknown') {
             const sec = parsePaceSeconds(item.km_time);
             if (sec != null && (!bestRecord || sec < bestRecord.seconds)) {
-              bestRecord = { seconds:sec, value:item.km_time };
+              // A verified, as-of final race provides placement and track.
+              // Historical snapshot-only records cannot supply that context.
+              bestRecord = {
+                seconds:sec,value:item.km_time,raceEntryId:item.prior_entry_id,
+                // A source-backed 0 is an official unplaced finish, not missing data.
+                placing:Number.isSafeInteger(item.placing)&&item.placing>=0?item.placing:null,
+                trackName:typeof item.track_name==='string'&&item.track_name.trim()?item.track_name.trim():null,
+                year:typeof item.race_date==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(item.race_date)
+                  ?Number(item.race_date.slice(0,4)):null
+              };
             }
           }
         }
@@ -811,25 +822,15 @@ export async function getUpcomingGameLeg(env, roundId, legNumber) {
       const moneyRecord=declaration ?? moneyByHorse.get(row.horse_id) ?? null;
       const careerEarningsSek=moneyRecord?.moneySek??null;
       const careerMoneySourceConflict=moneyRecord?.conflict??false;
-      const paired=lifeStarts==null||careerEarningsSek==null?null:lifeCandidates.find(candidate=>
-        Number(candidate.starts)===lifeStarts&&candidate.verified_career_earnings_sek!=null
-        && Number(candidate.verified_career_earnings_sek)===careerEarningsSek);
-      const averageEarningsPerStartSek=paired?Math.floor(careerEarningsSek/lifeStarts):null;
-
-      // A disputed lifetime total may not be used as a first-prize
-      // denominator, even if a raw snapshot import was marked complete.
-      const completeFirstPrizeCoverage = lifeStarts != null
-        && storedResultStarts === lifeStarts && firstPrizeCount === lifeStarts;
-      // A partial history can still tell us the average first prize of the
-      // *known* races. Divide by verified known first-prize observations only;
-      // never pretend that the partial sample represents the whole career.
-      const averageFirstPrizeSek = firstPrizeCount > 0 && Number.isFinite(totalFirstPrize)
-        ? totalFirstPrize / firstPrizeCount : null;
-      const firstPrizeCoverage = {
-        knownStarts:firstPrizeCount,
-        careerStarts:lifeStarts,
-        complete:completeFirstPrizeCoverage
-      };
+      // Lifetime money / lifetime starts is a MEAN, not a median. Use only
+      // individually recorded final-race SEK amounts; preserve partial sample
+      // coverage instead of substituting an unverifiable career-wide value.
+      const firstPrizeSample=medianKnownRaceMoneySek(firstPrizes);
+      const earningsSample=medianKnownRaceMoneySek(earnedPrizes);
+      const medianFirstPrizeSek=firstPrizeSample.medianSek;
+      const medianEarningsPerStartSek=earningsSample.medianSek;
+      const firstPrizeCoverage=knownRaceMoneyCoverage(firstPrizeSample.knownStarts,storedResultStarts,lifeStarts);
+      const earningsCoverage=knownRaceMoneyCoverage(earningsSample.knownStarts,storedResultStarts,lifeStarts);
 
       const yearConflicts=annualConflictsByHorse.get(row.horse_id)||new Map();
       const buildYearSummary = (year, snap) => {
@@ -890,9 +891,10 @@ export async function getUpcomingGameLeg(env, roundId, legNumber) {
         careerWinRate,
         careerEarningsSek,
         careerMoneySourceConflict,
-        averageFirstPrizeSek,
+        medianFirstPrizeSek,
         firstPrizeCoverage,
-        averageEarningsPerStartSek,
+        medianEarningsPerStartSek,
+        earningsCoverage,
         yearStats:{
           prevYear:buildYearSummary(prevYear, prevSnap),
           currentYear:buildYearSummary(currentYear, currSnap)
@@ -904,7 +906,13 @@ export async function getUpcomingGameLeg(env, roundId, legNumber) {
         matchingRecord:{
           value:bestRecord?.value || null,
           distanceGroup:legDistanceGroup.key,
-          startMethod:leg.startMethod
+          startMethod:leg.startMethod,
+          // Attribute only a winning record time matched to an actual,
+          // verified historical race; equal snapshot times keep that proof.
+          raceEntryId:bestRecord?.raceEntryId||null,
+          placing:bestRecord?.placing??null,
+          trackName:bestRecord?.trackName||null,
+          year:bestRecord?.year??null
         },
         fastestFirst200:formatBest(rows, 'first_200_time', (item) => leg.startMethod!=='unknown'&&canonicalStartMethod(item.start_method) === leg.startMethod),
         fastestLast400:formatBest(rows, 'last_400_time')

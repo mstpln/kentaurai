@@ -3,7 +3,7 @@ import { readExtendedHorseCardEvidence, compareExtendedHorseCards } from './hors
 import { readCurrentGameHorseFacts } from './routes/upcoming-game-raw-facts.js';
 import { swedenDateKey } from './statistics/core.js';
 
-const fields=['money','winRate','earningsPerStart','age','currentYear','previousYear'];
+const fields=['money','winRate','age','currentYear','previousYear'];
 const failure=()=>new Error('horse_card_diagnostic_unavailable');
 
 // Independent same-source indexed proof for the pre-deployment runner.
@@ -114,7 +114,8 @@ export function compareHorseCardSample(cards,raw,year,knownAnnual=new Map()) {
     const wins=life?.wins,starts=life?.starts;
     compare(checks.money,amount,card.careerEarningsSek);
     compare(checks.winRate,starts>0&&wins!=null?wins/starts:null,card.careerWinRate);
-    compare(checks.earningsPerStart,amount!=null&&starts>0?Math.floor(amount/starts):null,card.averageEarningsPerStartSek);
+    // A lifetime total and a lifetime start count cannot independently
+    // verify the median payout of the horse's individual races.
     compare(checks.age,raw?.ages.get(id)??null,card.age);
     for (const [label,scope,actual,conflict] of [
       ['currentYear',year,card.yearStats?.currentYear,card.annualSourceConflicts?.currentYear],
@@ -129,20 +130,22 @@ export function compareHorseCardSample(cards,raw,year,knownAnnual=new Map()) {
       else checks[label].mismatched++;
     }
     if (card.careerWinRate!=null&&(card.careerWinRate<0||card.careerWinRate>1||!Number.isFinite(card.careerWinRate))) invariantFailures++;
-    if (card.averageEarningsPerStartSek!=null&&(!Number.isSafeInteger(card.averageEarningsPerStartSek)||card.averageEarningsPerStartSek<0)) invariantFailures++;
-    const knownPrizes=card.firstPrizeCoverage?.knownStarts;
-    const careerStarts=card.firstPrizeCoverage?.careerStarts;
-    if (knownPrizes!=null && (!Number.isSafeInteger(knownPrizes)||knownPrizes<0)) invariantFailures++;
-    if (careerStarts!=null && (!Number.isSafeInteger(careerStarts)||careerStarts<1
-      || (Number.isSafeInteger(knownPrizes)&&knownPrizes>careerStarts))) invariantFailures++;
-    // A verified partial sample is valid since PR #387: completeness is
-    // reported separately, never required for a mathematically sound mean.
-    if (card.averageFirstPrizeSek!=null && (!Number.isFinite(card.averageFirstPrizeSek)
-      ||card.averageFirstPrizeSek<0||!Number.isSafeInteger(knownPrizes)||knownPrizes<1)) invariantFailures++;
-    if (knownPrizes===0&&card.averageFirstPrizeSek!=null) invariantFailures++;
-    if (card.firstPrizeCoverage?.complete===true &&
-      !(Number.isSafeInteger(knownPrizes)&&Number.isSafeInteger(careerStarts)
-        &&knownPrizes===careerStarts)) invariantFailures++;
+    for (const [amount,coverage] of [
+      [card.medianFirstPrizeSek,card.firstPrizeCoverage],
+      [card.medianEarningsPerStartSek,card.earningsCoverage]
+    ]) {
+      const known=coverage?.knownStarts,career=coverage?.careerStarts;
+      if (known!=null&&(!Number.isSafeInteger(known)||known<0)) invariantFailures++;
+      if (career!=null&&(!Number.isSafeInteger(career)||career<1
+        ||Number.isSafeInteger(known)&&known>career)) invariantFailures++;
+      // Median over a partial verified sample is legitimate, but never when
+      // the sample is empty, the money is invalid or coverage is contradictory.
+      if (amount!=null&&(!Number.isFinite(amount)||amount<0
+        ||!Number.isSafeInteger(known)||known<1)) invariantFailures++;
+      if (known===0&&amount!=null) invariantFailures++;
+      if (coverage?.complete===true&&!(Number.isSafeInteger(known)&&Number.isSafeInteger(career)
+        &&known===career)) invariantFailures++;
+    }
     if ((card.recentStarts||[]).length>5) invariantFailures++;
   }
   return {cards:cards.length,sourceAvailable:raw!=null,checks,annualConflictReasons,invariantFailures};

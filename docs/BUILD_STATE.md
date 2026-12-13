@@ -1,3 +1,27 @@
+## 2026-12-13 horse-card verified medians, record context and separators (PR review candidate)
+
+- Replace first-prize mean with median of known finalized pre-cutoff race
+  first prizes, keeping known/lifetime race coverage. Independently calculate
+  the median of each horse's verified *own race payouts* for "Intjänat
+  median"; a career total divided by starts is a mean and cannot supply it.
+  Unknown race payouts remain null; real zero payouts count as observed.
+- The record-time fact gains a race placement, a canonical track name and the race year
+  only when its chosen as-of pace is evidenced in an eligible prior finalized
+  race. Unattributed official record-snapshot times retain null provenance.
+  Color placement 1 green, 2/3 neutral and official unplaced 0 or 4+ red
+  in the same palette as Formpoäng; do not color the track name. The
+  historical importer preserves explicit official place=0 as zero but
+  keeps missing/struck/disqualified results distinct. Existing historical
+  nulls cannot be reclassified without independent private source evidence.
+- Add a second use of the established horse-card separator after the
+  identity row, keeping the existing separator before the statistics row
+  and identical behavior in mobile and desktop layouts.
+- Expand synthetic regressions and independent read-only card verification.
+  No schema migrations, ad hoc production data repairs, private data or
+  historical backfills. Future official imports preserve source-backed
+  unplaced zero; existing unknown historical rows are never silently
+  rewritten. The branch is a review candidate, **not deployed**.
+
 ## 2026-12-08 resumable snapshot recovery correction (review candidate)
 
 - PR #349 was merged and deployed through release

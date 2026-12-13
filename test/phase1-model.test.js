@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   calculateSystem, summarizeSystems, resultNet, selectionResult,
-  resultFormSegments, formatSwedishNumber, formatSwedishMoney
+  resultFormSegments, displayStartResult, formatSwedishNumber, formatSwedishMoney
 } from '../src/phase1-model.js';
 import {
   PHASE1_STORAGE_KEY, emptyPhase1Store, readPhase1Store, writePhase1Store,
@@ -96,6 +96,10 @@ test('covered legs do not imply payout; unknown winners remain neutral', () => {
 
 test('form display preserves gallop versus disqualification and unknown codes', () => {
   assert.deepEqual(resultFormSegments('1'), [{ text: '1', kind: 'win' }]);
+  assert.deepEqual(resultFormSegments('0'), [{ text: '0', kind: 'neutral' }], 'unplaced is a result, not a missing value');
+  assert.equal(displayStartResult({placing:0,placing_text:null,disqualified:0,gallop:0}),'0');
+  assert.equal(displayStartResult({placing:null,placing_text:null,disqualified:0,gallop:0}),null);
+  assert.equal(displayStartResult({placing:null,placing_text:'GD',disqualified:1,gallop:1}),'GD');
   assert.deepEqual(resultFormSegments('3G'), [
     { text: '3', kind: 'neutral' }, { text: 'G', kind: 'gallop' }
   ]);

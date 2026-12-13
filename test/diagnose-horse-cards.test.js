@@ -6,7 +6,7 @@ import { classifyHorseCardIdentity, summarizeHorseCardReports } from '../src/hor
 test('production horse-card comparison exposes counts and detects mismatches without identities or money',()=>{
   const raw={money:[{horse_id:'private-synthetic',money_sek:240000}],ages:new Map([['private-synthetic',6]]),
     stats:[{horse_id:'private-synthetic',snapshot_scope:'life',starts:24,wins:6},{horse_id:'private-synthetic',snapshot_scope:'year:2099',starts:8,wins:2,seconds:1,thirds:1}]};
-  const cards=[{horseId:'private-synthetic',careerEarningsSek:240000,careerWinRate:.25,averageEarningsPerStartSek:10000,age:6,yearStats:{currentYear:{starts:8,wins:2,seconds:1,thirds:1}}}];
+  const cards=[{horseId:'private-synthetic',careerEarningsSek:240000,careerWinRate:.25,age:6,yearStats:{currentYear:{starts:8,wins:2,seconds:1,thirds:1}}}];
   let report=compareHorseCardSample(cards,raw,2099);
   assert.equal(report.checks.money.matched,1);assert.equal(report.checks.winRate.matched,1);
   assert.equal(report.checks.previousYear.unknown,1);assert.equal(report.invariantFailures,0);
@@ -73,12 +73,14 @@ test('annual source conflict is not accepted without an independent historical l
 test('extended verification detects wrong first-prize arithmetic, telemetry, form and display values independently',async()=>{
   const {compareExtendedHorseCards}=await import('../src/horse-card-extended-verification.js');
   const card={raceEntryId:'synthetic-entry',horseId:'synthetic-horse',actualStartDistanceM:2140,
-    firstPrizeCoverage:{knownStarts:2,careerStarts:2,complete:true},averageFirstPrizeSek:20000,
+    firstPrizeCoverage:{knownStarts:2,careerStarts:2,complete:true},medianFirstPrizeSek:20000,
+    earningsCoverage:{knownStarts:2,careerStarts:2,complete:true},medianEarningsPerStartSek:4000,
     fastestFirst200:{value:'1.12,0'},fastestLast400:{value:'1.10,0'},
-    matchingRecord:{value:'1.14,0',distanceGroup:'2140',startMethod:'auto'},betPercent:50,
+    matchingRecord:{value:'1.14,0',distanceGroup:'2140',startMethod:'auto',
+      raceEntryId:'previous-1',placing:1,trackName:'Synthetic Park',year:2099},betPercent:50,
     recentStarts:[{raceEntryId:'previous-1',race_date:'2099-01-02',placing:1},{raceEntryId:'previous-2',race_date:'2099-01-01',placing:2}]};
-  const prior=[{prior_entry_id:'previous-1',race_date:'2099-01-02',placing:1,first_prize_sek:10000,start_method:'auto',distance_m:2140,km_time:'1.14,0'},
-    {prior_entry_id:'previous-2',race_date:'2099-01-01',placing:2,first_prize_sek:30000,start_method:'auto',distance_m:2140,km_time:'1.15,0'}];
+  const prior=[{prior_entry_id:'previous-1',race_date:'2099-01-02',placing:1,first_prize_sek:10000,prize_sek:8000,track_name:'Synthetic Park',start_method:'auto',distance_m:2140,km_time:'1.14,0'},
+    {prior_entry_id:'previous-2',race_date:'2099-01-01',placing:2,first_prize_sek:30000,prize_sek:0,track_name:'Synthetic Park',start_method:'auto',distance_m:2140,km_time:'1.15,0'}];
   const evidence={prior:new Map([['synthetic-entry',prior]]),telemetry:new Map([['synthetic-entry',[
     {start_method:'auto',first_200_time:'1.12,0',last_400_time:'1.10,0'},
     {start_method:'volt',first_200_time:'1.07,0',last_400_time:'1.11,0'}]]]),
@@ -89,11 +91,25 @@ test('extended verification detects wrong first-prize arithmetic, telemetry, for
   assert.equal(Object.values(report).reduce((sum,x)=>sum+x.mismatched,0),0);
   assert.equal(report.formArithmetic.matched,1);
   assert.equal(report.firstPrize.matched,1);
+  assert.equal(report.earningsMedian.matched,1);
+  assert.equal(report.earningsCoverage.matched,1);
+  assert.equal(report.record.matched,1);
+  const unplacedEvidence={...evidence,prior:new Map([['synthetic-entry',
+    prior.map((row,i)=>i===0?{...row,placing:0}:row)]])};
+  const zeroRecord={...card,matchingRecord:{...card.matchingRecord,placing:0}};
+  const zeroReport=compareExtendedHorseCards([zeroRecord],raw,{distanceM:2140,startMethod:'auto'},unplacedEvidence);
+  assert.equal(zeroReport.record.matched,1,'independent QA accepts a source-backed unplaced record');
+  const unknownRecord={...card,matchingRecord:{...card.matchingRecord,placing:null}};
+  const unknownReport=compareExtendedHorseCards([unknownRecord],raw,{distanceM:2140,startMethod:'auto'},unplacedEvidence);
+  assert.equal(unknownReport.record.mismatched,1,'missing placement must not pass as official zero');
   assert.doesNotMatch(JSON.stringify(report),/synthetic-horse|previous-1|20000/);
-  card.averageFirstPrizeSek=30000;card.fastestFirst200.value='0.00,0';
+  card.medianFirstPrizeSek=30000;card.medianEarningsPerStartSek=10000;
+  card.matchingRecord.placing=4;card.fastestFirst200.value='0.00,0';
   evidence.forms.get('synthetic-entry').score=99;
   report=compareExtendedHorseCards([card],raw,{distanceM:2140,startMethod:'auto'},evidence);
   assert.equal(report.firstPrize.mismatched,1);
+  assert.equal(report.earningsMedian.mismatched,1);
+  assert.equal(report.record.mismatched,1);
   assert.equal(report.first200.mismatched,1);
   assert.equal(report.formArithmetic.mismatched,1);
 });
@@ -114,8 +130,10 @@ test('Bjerke-like unmapped starters remain separate visible declarations, never 
 });
 
 test('partial verified first-prize sample is valid but fabricated or contradictory coverage fails',()=>{
-  const baseline={horseId:'synthetic',careerEarningsSek:null,averageFirstPrizeSek:75000,
-    firstPrizeCoverage:{knownStarts:2,careerStarts:30,complete:false}};
+  const baseline={horseId:'synthetic',careerEarningsSek:null,medianFirstPrizeSek:75000,
+    firstPrizeCoverage:{knownStarts:2,careerStarts:30,complete:false},
+    medianEarningsPerStartSek:15000,
+    earningsCoverage:{knownStarts:1,careerStarts:30,complete:false}};
   const raw={money:[],ages:new Map(),stats:[]};
   const evaluate=card=>compareHorseCardSample([card],raw,2099).invariantFailures;
   assert.equal(evaluate(baseline),0,'two of thirty verified prizes are valid');
@@ -124,11 +142,14 @@ test('partial verified first-prize sample is valid but fabricated or contradicto
   assert.ok(evaluate({...baseline,firstPrizeCoverage:{knownStarts:0,careerStarts:30,complete:false}})>0);
   assert.ok(evaluate({...baseline,firstPrizeCoverage:{knownStarts:31,careerStarts:30,complete:false}})>0);
   assert.ok(evaluate({...baseline,firstPrizeCoverage:{knownStarts:2,careerStarts:30,complete:true}})>0);
-  assert.ok(evaluate({...baseline,averageFirstPrizeSek:Infinity})>0);
+  assert.ok(evaluate({...baseline,medianFirstPrizeSek:Infinity})>0);
+  assert.ok(evaluate({...baseline,medianEarningsPerStartSek:Infinity})>0);
+  assert.ok(evaluate({...baseline,earningsCoverage:{knownStarts:0,careerStarts:30,complete:false}})>0);
+  assert.ok(evaluate({...baseline,earningsCoverage:{knownStarts:31,careerStarts:30,complete:false}})>0);
 });
 
 test('unlinked-only legs remain visible without manufacturing source-statistic success',()=>{
-  const emptyChecks=Object.fromEntries(['money','winRate','earningsPerStart','age','currentYear','previousYear']
+  const emptyChecks=Object.fromEntries(['money','winRate','age','currentYear','previousYear']
     .map(key=>[key,{matched:0,mismatched:0,unknown:0,sourceConflicts:0}]));
   const identityOnly={sampleAvailable:true,cards:11,linkedEntries:0,unlinkedEntries:11,
     identityOnly:true,sourceAvailable:false,checks:emptyChecks,invariantFailures:0};

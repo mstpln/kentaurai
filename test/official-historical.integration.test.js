@@ -133,6 +133,47 @@ test('normalizes ordinary historical results, equipment and verified scratches i
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM race_entries').get().n, 2);
 });
 
+test('official zero placing is preserved as unplaced while missing, disqualified and scratched remain distinct', async () => {
+  const {env,db,objects}=createTestEnv();
+  const payload=racePayload();
+  const base=payload.starts[0];
+  const extraStart=(n,place)=>{
+    const start=structuredClone(base);
+    start.id=`${RACE_ID}_${n}`;
+    start.number=n;
+    start.postPosition=n;
+    start.horse={...start.horse,id:7000+n,name:'Synthetic Unplaced Check '+n};
+    start.result={...start.result,place,finishOrder:n,prizeMoney:0};
+    return start;
+  };
+  const unplaced=extraStart(2,0);
+  const unknown=extraStart(3,null);
+  delete unknown.result.place;
+  unknown.result.finishOrder=7; // Finish order must never be treated as a paid placing.
+  const disqualified=extraStart(4,0);
+  disqualified.result.disqualified=true;
+  payload.starts.push(unplaced,unknown,disqualified);
+  seedRaceSource(db,objects,'src_unplaced',payload);
+  assert.equal(officialRaceHasFinalResults(payload),true);
+  const result=await normalizeCapturedOfficialRace(env,'src_unplaced');
+  assert.equal(result.entryCount,5);
+  const rows=db.prepare(`SELECT re.start_number, rr.placing, rr.placing_text, rr.result_status
+    FROM race_entries re JOIN race_results rr ON rr.race_entry_id=re.id
+    WHERE re.start_number IN (2,3,4,8) ORDER BY re.start_number`).all();
+  assert.deepEqual(rows.map(x=>({...x})),[
+    {start_number:2,placing:0,placing_text:null,result_status:'official'},
+    {start_number:3,placing:null,placing_text:null,result_status:'official'},
+    {start_number:4,placing:null,placing_text:'disqualified',result_status:'official'},
+    {start_number:8,placing:null,placing_text:'scratched',result_status:'scratched'}
+  ]);
+  const observation=db.prepare(`SELECT json_extract(o.fields_json,'$.place') AS place
+    FROM normalized_observations o JOIN race_entries re ON re.id=o.entity_id
+    WHERE o.entity_type='race_result' AND re.start_number=2`).get();
+  assert.equal(observation.place,0,'source-backed zero must survive normalisation with provenance');
+  assert.equal((await normalizeCapturedOfficialRace(env,'src_unplaced')).reused,true);
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM race_results').get().n,5,'repeat does not duplicate race results');
+});
+
 test('incomplete ordinary race capture fails closed before historical facts are normalized', async () => {
   const { env, db, objects } = createTestEnv();
   const incomplete = racePayload();
