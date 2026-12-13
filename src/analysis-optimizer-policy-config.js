@@ -17,10 +17,10 @@ function positiveMoney(value, field) {
 
 export function configuredLinePriceSek(env, gameType) {
   const type = String(gameType || '').trim().toUpperCase();
-  if (type === 'V75') return getGameTypeConfig(type).linePriceSek;
+  if (type === 'V75' || type === 'GS75') return getGameTypeConfig(type).linePriceSek;
   if (type === 'V85') return positiveMoney(env?.V85_LINE_PRICE_SEK, 'V85_LINE_PRICE_SEK');
   if (type === 'V86') return positiveMoney(env?.V86_LINE_PRICE_SEK, 'V86_LINE_PRICE_SEK');
-  throw new Error('optimizer line-price config supports only V75/V85/V86');
+  throw new Error('optimizer line-price config supports only V75/V85/V86/GS75');
 }
 
 export function canonicalOptimizerPolicyForGameType(env, gameType) {
@@ -40,7 +40,7 @@ export async function canonicalOptimizerPolicyForRound(env, roundId) {
   const id = String(roundId || '').trim();
   if (!id) throw new Error('round_id is required');
   const row = await env.DB.prepare('SELECT game_type,round_date FROM game_rounds WHERE id=? LIMIT 1').bind(id).first();
-  if (!row) throw new Error('V75/V85/V86 round was not found');
+  if (!row) throw new Error('V75/V85/V86/GS75 round was not found');
   if (!isSupportedGameDate(row.game_type, row.round_date)) throw new Error('unsupported game rule date');
   return canonicalOptimizerPolicyForGameType(env, row.game_type);
 }

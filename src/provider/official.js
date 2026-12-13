@@ -1,5 +1,6 @@
 import { archiveRawPayload } from '../raw.js';
 import { discoverProviderShape } from '../import/atg.js';
+import { assertCapturedGameSport, assertCapturedRaceSport } from '../import/official-sport.js';
 import { finishImportRun, startImportRun } from '../import/common.js';
 import { sourceFetchError, sourceHttpError, sourceInvalidResponseError } from './source-error.js';
 import { isSupportedGameDate, isSupportedGameType, V75_RELAUNCH_DATE } from '../game-types.js';
@@ -223,7 +224,15 @@ export async function captureGame(env, gameId, options = {}) {
     identity: normalized,
     url: buildGameUrl(env, normalized),
     fetchImpl: options.fetchImpl,
-    metadata: options.metadata
+    metadata: {
+      ...(options.metadata || {}),
+      sportCheck: 'trot',
+      ...(options.verifiedCalendarRaceIds ? { verifiedCalendarRaceIds: options.verifiedCalendarRaceIds } : {})
+    },
+    validatePayload(payload) {
+      if (payload.id !== normalized) throw new Error('official game identity does not match the request');
+      assertCapturedGameSport(payload, options.verifiedCalendarRaceIds ?? null);
+    }
   });
 }
 
@@ -236,11 +245,13 @@ export async function captureRace(env, raceId, options = {}) {
     identity: normalized,
     url: buildRaceUrl(env, normalized),
     fetchImpl: options.fetchImpl,
+    metadata: { sportCheck: 'trot' },
     validatePayload(payload) {
       if (payload.id !== normalized || payload.date !== date ||
           Number(payload.track?.id) !== Number(trackId) || Number(payload.number) !== Number(raceNumber)) {
         throw new Error('official race payload does not match the requested race');
       }
+      assertCapturedRaceSport(payload, options.verifiedCalendarRaceId ?? null);
       if (!Array.isArray(payload.starts) && !allowMissingStarts) {
         throw new Error('official race payload starts must be an array');
       }

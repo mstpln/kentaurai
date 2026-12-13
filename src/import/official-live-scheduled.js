@@ -2,11 +2,14 @@ import { captureCalendar, captureGame, validateGameId, validateIsoDate } from '.
 import { normalizeCapturedOfficialGameSequential } from './official-live-sequential.js';
 import { markOfficialRaceSourceGap, officialGameSourceGap } from './official-source-gap.js';
 import { finishImportRun, startImportRun } from './common.js';
-import { ACTIVE_GAME_TYPES, SUPPORTED_GAME_TYPES, getGameLegCount } from '../game-types.js';
+import { getGameLegCount } from '../game-types.js';
+import { classifyCalendarGameSport } from './official-sport.js';
 
 const DEFAULT_DAYS_AHEAD = 6;
 const AUTO_NORMALIZE_SOURCE_TYPE = 'official_live_normalize_auto';
 const MAX_AUTO_NORMALIZE_FAILURES = 3;
+// GS75's ID has a 10-character prefix, V75/V86 a 9-character prefix.
+const SOURCE_GAME_DATE_SQL = `(CASE WHEN substr(sr.external_id,1,10)='game:GS75_' THEN substr(sr.external_id,11,10) ELSE substr(sr.external_id,10,10) END)`;
 const DEFAULT_NORMALIZE_STEPS_PER_RUN = 8;
 const MAX_NORMALIZE_STEPS_PER_RUN = 12;
 
@@ -32,7 +35,7 @@ export function scheduledLiveDates(scheduledTime, { includeToday = true, daysAhe
   return dates;
 }
 
-function gameIdsFromCalendar(payload, expectedDate, gameTypes) {
+function gameEntriesFromCalendar(payload, expectedDate, gameTypes, onSkip = () => {}) {
   const date = validateIsoDate(expectedDate);
   if (!payload || typeof payload !== 'object' || Array.isArray(payload) || payload.date !== date) {
     throw new Error('official calendar payload does not match the scheduled date');
@@ -61,23 +64,25 @@ function gameIdsFromCalendar(payload, expectedDate, gameTypes) {
       }
       if (!seen.has(id)) {
         seen.add(id);
-        ids.push(id);
+        const check = classifyCalendarGameSport(payload, game);
+        if (check.status === 'trot') ids.push({ id, raceIds: check.verifiedRaceIds });
+        else onSkip(check.status);
       }
     }
   }
   return ids;
 }
 
-// Live scheduled ingestion remains limited to V75/V86 until GS75 ingestion is enabled separately.
-const SCHEDULED_INGESTION_GAME_TYPES = Object.freeze(['V75', 'V86']);
-const SUPPORTED_INGESTION_GAME_TYPES = Object.freeze(['V75', 'V85', 'V86']);
+// A single existing calendar snapshot now supplies discipline proof for GS75 too.
+const SCHEDULED_INGESTION_GAME_TYPES = Object.freeze(['V75', 'V86', 'GS75']);
+const SUPPORTED_INGESTION_GAME_TYPES = Object.freeze(['V75', 'V85', 'V86', 'GS75']);
 
 export function activeGameIdsFromCalendar(payload, expectedDate) {
-  return gameIdsFromCalendar(payload, expectedDate, SCHEDULED_INGESTION_GAME_TYPES);
+  return gameEntriesFromCalendar(payload, expectedDate, SCHEDULED_INGESTION_GAME_TYPES).map(game => game.id);
 }
 
 export function supportedGameIdsFromCalendar(payload, expectedDate) {
-  return gameIdsFromCalendar(payload, expectedDate, SUPPORTED_INGESTION_GAME_TYPES);
+  return gameEntriesFromCalendar(payload, expectedDate, SUPPORTED_INGESTION_GAME_TYPES).map(game => game.id);
 }
 
 // Retained for callers verifying archived rounds. Automatic collection uses
@@ -115,6 +120,7 @@ export async function captureUpcomingOfficialGames(env, scheduledTime, options =
   });
   const counts = { inserted: 0, updated: 0, skipped: 0, errors: 0 };
   const capturedGameIds = [];
+  const sportSkips = { gallop: 0, unverified: 0 };
   const failures = [];
 
   for (const date of dates) {
@@ -123,10 +129,15 @@ export async function captureUpcomingOfficialGames(env, scheduledTime, options =
       counts.inserted += Number(!calendar.reused);
       counts.skipped += Number(calendar.reused);
       const payload = await loadJsonObject(env, calendar.rawObjectKey, 'official calendar');
-      const gameIds = activeGameIdsFromCalendar(payload, date);
-      for (const gameId of gameIds) {
+      const games = gameEntriesFromCalendar(payload, date, SCHEDULED_INGESTION_GAME_TYPES, reason => {
+        sportSkips[reason === 'gallop' ? 'gallop' : 'unverified'] += 1;
+        counts.skipped += 1;
+      });
+      for (const { id: gameId, raceIds } of games) {
         try {
-          const game = await captureGame(env, gameId, { fetchImpl: options.fetchImpl });
+          const game = await captureGame(env, gameId, {
+            fetchImpl: options.fetchImpl, verifiedCalendarRaceIds: raceIds
+          });
           counts.inserted += Number(!game.reused);
           counts.skipped += Number(game.reused);
           await initializeNormalizationStateForCapture(env, game, gameId);
@@ -150,6 +161,8 @@ export async function captureUpcomingOfficialGames(env, scheduledTime, options =
     mode: includeToday ? 'morning' : 'evening',
     dates,
     capturedGameIds,
+    skippedGallopRounds: sportSkips.gallop,
+    skippedUnverifiedSportRounds: sportSkips.unverified,
     failureCount: 0,
     failures: []
   };
@@ -267,7 +280,7 @@ export async function selectPendingOfficialGameSource(env) {
   if (!env.DB) throw new Error('DB is not configured');
   const pending = await env.DB.prepare(`
     SELECT sr.id, sr.external_id, sr.fetched_at
-    FROM source_records sr
+    FROM source_records sr INDEXED BY idx_source_records_live_game_pending
     LEFT JOIN official_live_normalization_state ns ON ns.source_record_id = sr.id
     WHERE sr.source_type = 'official_provider'
       AND sr.quality_status IN ('captured_unmapped','captured_source_gap')
@@ -278,8 +291,8 @@ export async function selectPendingOfficialGameSource(env) {
           AND json_extract(sr.metadata_json, '$.sourceGap.code') = 'missing_horse_identity'
         )
       )
-      AND substr(sr.external_id,1,9) IN ('game:V75_','game:V86_')
-      AND substr(sr.external_id,10,10) >= date('now','-3 day')
+      AND (substr(sr.external_id,1,9) IN ('game:V75_','game:V86_') OR substr(sr.external_id,1,10)='game:GS75_')
+      AND ${SOURCE_GAME_DATE_SQL} >= date('now','-3 day')
       AND COALESCE(json_extract(sr.metadata_json, '$.normalizationOwner'),'') NOT IN ('post_race_settlement_final','v75_backfill')
       AND (
         COALESCE(ns.next_cursor,0) > 0
@@ -315,7 +328,7 @@ export async function selectPendingOfficialGameSource(env) {
       -- day's changing ATG pool snapshot supersedes it. Otherwise a 7-leg
       -- round can remain permanently partial and invisible in Spel.
       CASE WHEN COALESCE(ns.next_cursor,0) > 0 THEN 0 ELSE 1 END,
-      CASE WHEN substr(sr.external_id, 10, 10) >= date('now') THEN 0 ELSE 1 END,
+      CASE WHEN ${SOURCE_GAME_DATE_SQL} >= date('now') THEN 0 ELSE 1 END,
       -- First create new rounds, then finish incomplete rounds, then refresh
       -- already complete rounds. Existing partial sources with a cursor take
       -- precedence over all three categories (including newer captures).
@@ -327,12 +340,12 @@ export async function selectPendingOfficialGameSource(env) {
           SELECT 1 FROM game_rounds gr
           WHERE gr.id = substr(sr.external_id, 6)
             AND (SELECT COUNT(*) FROM game_legs gl WHERE gl.game_round_id = gr.id)
-              = CASE gr.game_type WHEN 'V75' THEN 7 WHEN 'V86' THEN 8 ELSE 0 END
+              = CASE gr.game_type WHEN 'V75' THEN 7 WHEN 'V86' THEN 8 WHEN 'GS75' THEN 7 ELSE 0 END
         ) THEN 2
         ELSE 1
       END,
-      CASE WHEN substr(sr.external_id, 10, 10) >= date('now') THEN substr(sr.external_id, 10, 10) END ASC,
-      CASE WHEN substr(sr.external_id, 10, 10) < date('now') THEN substr(sr.external_id, 10, 10) END DESC,
+      CASE WHEN ${SOURCE_GAME_DATE_SQL} >= date('now') THEN ${SOURCE_GAME_DATE_SQL} END ASC,
+      CASE WHEN ${SOURCE_GAME_DATE_SQL} < date('now') THEN ${SOURCE_GAME_DATE_SQL} END DESC,
       CASE WHEN COALESCE(ns.next_cursor,0)>0 THEN sr.fetched_at END ASC,
       sr.fetched_at DESC,
       sr.id DESC

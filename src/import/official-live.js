@@ -1,4 +1,5 @@
 import { stableId } from '../ids.js';
+import { rejectNonTrotOfficialRace, assertNormalizationGameSport } from './official-sport.js';
 import { finishImportRun, startImportRun } from './common.js';
 import { markOfficialSourceNormalized, officialSourceCanNormalize } from './official-source-gap.js';
 import { getGameLegCount, normalizeGameType, isSupportedGameDate, V75_RELAUNCH_DATE } from '../game-types.js';
@@ -58,7 +59,7 @@ function personName(person) {
 }
 function gameTypeFromId(gameId) {
   const gameType = normalizeGameType(gameId.split('_', 1)[0]);
-  if (!gameType) throw new Error('official game id must be V75, V85 or V86');
+  if (!gameType) throw new Error('official game id has unsupported type');
   if (gameType === 'V75') validateGameId(gameId);
   return gameType;
 }
@@ -262,6 +263,7 @@ export function validateOfficialGamePayload(payload) {
   let roundDate = null;
   races.forEach((raceValue, raceIndex) => {
     const race = requireObject(raceValue, `races[${raceIndex}]`);
+    rejectNonTrotOfficialRace(race);
     const raceId = requireText(race.id, `races[${raceIndex}].id`);
     if (raceIds.has(raceId)) throw new Error(`duplicate race id: ${raceId}`);
     raceIds.add(raceId);
@@ -526,7 +528,7 @@ export async function normalizeOfficialGame(env, payload, { sourceRecordId } = {
   const counts = { inserted: 0, updated: 0, skipped: 0, errors: 0 };
   try {
     const source = await env.DB.prepare(`
-      SELECT source_type, external_id, fetched_at, quality_status FROM source_records WHERE id = ? LIMIT 1
+      SELECT source_type, external_id, fetched_at, quality_status, metadata_json FROM source_records WHERE id = ? LIMIT 1
     `).bind(sourceRecordId).first();
     if (!source) throw new Error('source record was not found');
     if (source.source_type !== SOURCE_TYPE || source.external_id !== `game:${validated.gameId}`) throw new Error('source record does not match the official game payload');
@@ -535,6 +537,7 @@ export async function normalizeOfficialGame(env, payload, { sourceRecordId } = {
       return { importRunId: run.id, sourceRecordId, gameRoundId: validated.gameId, qualityStatus: NORMALIZED_QUALITY, reused: true };
     }
     if (source.quality_status !== 'captured_unmapped') throw new Error(`source record has unsupported quality status: ${source.quality_status}`);
+    assertNormalizationGameSport(payload, source.metadata_json);
 
     const ctx = { sourceRecordId, observedAt: source.fetched_at, gameType: validated.gameType, counts };
     const scheduledStartAt = officialScheduledStartAt(validated.races[0]?.scheduledStartTime, validated.gameType);

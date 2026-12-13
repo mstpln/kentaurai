@@ -28,7 +28,7 @@ function addMs(iso, ms) {
 async function eligibleRounds(env, nowIso, roundId = null) {
   const today = swedenDateKey(new Date(nowIso));
   const recentFrom = new Date(Date.parse(today + 'T12:00:00Z') - 3 * 24 * 60 * 60_000).toISOString().slice(0,10);
-  const incompleteV75Payouts = getGameTypeConfig('V75').payoutTiers.map(level => `NOT (
+  const incompleteSevenLegPayouts = getGameTypeConfig('V75').payoutTiers.map(level => `NOT (
     COALESCE(json_type(gfr.payouts_json,'$.${level}.jackpot')='true',0)
     OR (COALESCE(json_type(gfr.payouts_json,'$.${level}.payoutSek') IN ('integer','real'),0)
         AND json_extract(gfr.payouts_json,'$.${level}.payoutSek')>=0)
@@ -43,12 +43,12 @@ async function eligibleRounds(env, nowIso, roundId = null) {
         gr.bet_stop_at
       ) AS last_known_start
     FROM game_rounds gr
-    WHERE gr.game_type IN ('V75','V85','V86')
+    WHERE gr.game_type IN ('V75','V85','V86','GS75')
       AND (gr.game_type<>'V75' OR gr.round_date>='${V75_RELAUNCH_DATE}')
       AND (? IS NULL OR gr.id=?)
       AND (
         gr.id=?
-        OR (gr.game_type IN ('V75','V86') AND gr.round_date>=?
+        OR (gr.game_type IN ('V75','V86','GS75') AND gr.round_date>=?
           AND EXISTS (
             SELECT 1 FROM source_records sr INDEXED BY idx_source_records_unique_external
             WHERE sr.source_type='official_provider' AND sr.external_id='game:' || gr.id
@@ -75,18 +75,18 @@ async function eligibleRounds(env, nowIso, roundId = null) {
                  FROM race_entries re
                  JOIN race_results rr ON rr.race_entry_id=re.id AND rr.placing=1
                  WHERE re.race_id=gl.race_id
-                   AND (gr.game_type<>'V75' OR (COALESCE(re.scratched,0)=0
+                   AND (gr.game_type NOT IN ('V75','GS75') OR (COALESCE(re.scratched,0)=0
                      AND ${verifiedOfficialRaceResultSql({resultAlias:'rr',raceIdSql:'gl.race_id',roundIdSql:'gr.id'})})))=1
             AND NOT EXISTS (SELECT 1 FROM race_entries active_entry
               WHERE active_entry.race_id=gl.race_id AND COALESCE(active_entry.scratched,0)=0
                 AND NOT EXISTS (SELECT 1 FROM race_results active_result
                   WHERE active_result.race_entry_id=active_entry.id
-                    AND (gr.game_type<>'V75' OR ${verifiedOfficialRaceResultSql({resultAlias:'active_result',raceIdSql:'gl.race_id',roundIdSql:'gr.id'})})))
+                    AND (gr.game_type NOT IN ('V75','GS75') OR ${verifiedOfficialRaceResultSql({resultAlias:'active_result',raceIdSql:'gl.race_id',roundIdSql:'gr.id'})})))
         )<${gameLegCountSql()}
         OR NOT EXISTS (SELECT 1 FROM game_round_final_results gfr WHERE gfr.game_round_id=gr.id)
-        OR (gr.game_type='V75' AND EXISTS (
+        OR (gr.game_type IN ('V75','GS75') AND EXISTS (
           SELECT 1 FROM game_round_final_results gfr WHERE gfr.game_round_id=gr.id
-            AND CASE WHEN json_valid(gfr.payouts_json) THEN (${incompleteV75Payouts}) ELSE 1 END
+            AND CASE WHEN json_valid(gfr.payouts_json) THEN (${incompleteSevenLegPayouts}) ELSE 1 END
         ))
       )
       AND (
@@ -143,13 +143,13 @@ async function roundState(env, roundId) {
        FROM race_entries re
        JOIN race_results rr ON rr.race_entry_id=re.id AND rr.placing=1
        WHERE re.race_id=gl.race_id
-         AND (gr.game_type<>'V75' OR (COALESCE(re.scratched,0)=0
+         AND (gr.game_type NOT IN ('V75','GS75') OR (COALESCE(re.scratched,0)=0
            AND ${verifiedOfficialRaceResultSql({resultAlias:'rr',raceIdSql:'gl.race_id',roundIdSql:'gr.id'})}))) AS winner_count,
       (SELECT COUNT(*) FROM race_entries active_entry
        WHERE active_entry.race_id=gl.race_id AND COALESCE(active_entry.scratched,0)=0
          AND NOT EXISTS (SELECT 1 FROM race_results active_result
            WHERE active_result.race_entry_id=active_entry.id
-             AND (gr.game_type<>'V75' OR ${verifiedOfficialRaceResultSql({resultAlias:'active_result',raceIdSql:'gl.race_id',roundIdSql:'gr.id'})}))) AS missing_result_count
+             AND (gr.game_type NOT IN ('V75','GS75') OR ${verifiedOfficialRaceResultSql({resultAlias:'active_result',raceIdSql:'gl.race_id',roundIdSql:'gr.id'})}))) AS missing_result_count
     FROM game_legs gl
     JOIN game_rounds gr ON gr.id=gl.game_round_id
     JOIN races r ON r.id=gl.race_id
@@ -258,11 +258,17 @@ async function readCapturedJson(env, rawObjectKey, label='post-race') {
 
 async function finalizeRoundGame(env, roundId, options = {}) {
   const existing = await getFinalGameResult(env, roundId);
-  if (existing && (existing.gameType !== 'V75' || hasCompleteFinalGamePayouts(existing))) {
+  if (existing && (!['V75','GS75'].includes(existing.gameType) || hasCompleteFinalGamePayouts(existing))) {
     return { ready:true, reused:true, finalResult:existing };
   }
+  // Existing normalized game legs are a cached calendar-verified sport proof.
+  // Reuse them rather than issuing another calendar API request at settlement.
+  const { results: verifiedLegs } = await env.DB.prepare(
+    'SELECT race_id FROM game_legs WHERE game_round_id=? ORDER BY leg_number'
+  ).bind(roundId).all();
   const captured = await captureGame(env, roundId, {
     fetchImpl:options.fetchImpl,
+    verifiedCalendarRaceIds: verifiedLegs.map(leg => leg.race_id),
     metadata:{ normalizationOwner:'post_race_settlement_final' }
   });
   const payload = await readCapturedJson(env, captured.rawObjectKey, 'final game');
@@ -349,7 +355,9 @@ export async function runNextPostRaceSettlement(env, options = {}) {
     }
 
     const target=state.find(leg=>!legComplete(leg));
-    const captured=await captureRace(env,target.raceId,{fetchImpl:options.fetchImpl});
+    const captured=await captureRace(env,target.raceId,{
+      fetchImpl:options.fetchImpl, verifiedCalendarRaceId:target.raceId
+    });
     const payload=await readCapturedJson(env,captured.rawObjectKey,'post-race');
     if (!officialRaceHasFinalResults(payload)) {
       await releaseWaiting(env,job,token,settled,nowIso,POST_RACE_NOT_FINAL_RETRY_MS,'official race results are not final');

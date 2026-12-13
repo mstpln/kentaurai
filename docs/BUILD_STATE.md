@@ -1,3 +1,18 @@
+## 2026-12-13 GS75 official ingestion and sport safety (review candidate)
+
+- PR #392 GS75 green UI support has been merged and promoted to production at
+  main `a01004823702e1007c37240c5336f87007fdf0fb`.
+- Proposed next change: guard every game by ATG calendar track `sport=trot`
+  for all legs before game capture, block declared non-trot in direct captures
+  and normalizers, include GS75 in the existing scheduled/normalization and
+  post-race workflows and in seven-leg API/analysis contracts.
+- Migration 0077 preserves existing constrained game payout, manual-system and
+  external-stat rows while adding GS75 and the variable-length game date index.
+- No extra official-provider polling/cron schedules; existing usage budgets
+  and bounded normalization limits remain authoritative. High-prize race scope
+  does not automatically include GS75. Unknown sport is skipped, never guessed.
+- This is a review candidate only: no production changes or backfill authorized.
+
 ## 2026-12-13 horse-card verified medians, record context and separators (PR review candidate)
 
 - Replace first-prize mean with median of known finalized pre-cutoff race

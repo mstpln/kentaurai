@@ -95,7 +95,7 @@ async function statisticsRows(env,gameType) {
       SELECT gr.id AS round_id,gr.game_type,gr.round_date,
         ${PRIMARY_SYSTEM_ID} AS system_id
       FROM game_rounds gr
-      WHERE gr.game_type IN ('V75','V85','V86')
+      WHERE gr.game_type IN ('V75','V85','V86','GS75')
         AND EXISTS (SELECT 1 FROM systems sx WHERE sx.game_round_id=gr.id)
         AND (SELECT COUNT(*) FROM game_legs shape WHERE shape.game_round_id=gr.id)=${gameLegCountSql()}
         AND (SELECT COUNT(*) FROM game_legs glx
@@ -171,7 +171,7 @@ async function payoutRows(env,gameType) {
        WHERE ss.system_id=${PRIMARY_SYSTEM_ID}) AS correct_legs
     FROM game_rounds gr
     JOIN game_round_final_results gfr ON gfr.game_round_id=gr.id
-    WHERE gr.game_type IN ('V75','V85','V86')
+    WHERE gr.game_type IN ('V75','V85','V86','GS75')
       AND ${PRIMARY_SYSTEM_ID} IS NOT NULL
       AND (SELECT COUNT(*) FROM game_legs shape WHERE shape.game_round_id=gr.id)=${gameLegCountSql()}
       AND (SELECT COUNT(*) FROM game_legs settled WHERE settled.game_round_id=gr.id
@@ -216,7 +216,7 @@ export async function getGameStatistics(env,options={}) {
   if (!env?.DB) throw new Error('DB is not configured');
   const requestedType=String(options.gameType||'').trim();
   const gameType=normalizeGameType(requestedType);
-  if (requestedType && !gameType) throw new Error('game type must be V75, V85 or V86');
+  if (requestedType && !gameType) throw new Error('game type must be V75, V85, V86 or GS75');
   const [rows,payouts]=await Promise.all([statisticsRows(env,gameType),payoutRows(env,gameType)]);
   const rankLabels=['1','2','3','4','5','6','7','8','9','10+'];
   const formLabels=['<40','40–49','50–59','60–69','70–79','80+'];

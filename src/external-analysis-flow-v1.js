@@ -147,9 +147,9 @@ export async function listExternalAnalysisRounds(env, scope = 'analysis') {
     " (SELECT COUNT(*) FROM game_legs gl WHERE gl.game_round_id=gr.id) AS leg_count," +
     " (SELECT COUNT(*) FROM analysis_external_runs aer WHERE aer.game_round_id=gr.id) AS system_count" +
     " FROM game_rounds gr" +
-    " WHERE gr.game_type IN ('V75','V85','V86')" +
+    " WHERE gr.game_type IN ('V75','V85','V86','GS75')" +
     ` AND (gr.game_type<>'V75' OR gr.round_date>='${V75_RELAUNCH_DATE}')` +
-    (mode === 'analysis' ? " AND gr.game_type IN ('V75','V86')" : "") +
+    (mode === 'analysis' ? " AND gr.game_type IN ('V75','V86','GS75')" : "") +
     ` AND (SELECT COUNT(*) FROM game_legs gl WHERE gl.game_round_id=gr.id)=${gameLegCountSql()} ` +
     upcomingClause +
     " ORDER BY " + order +
@@ -171,9 +171,9 @@ export async function loadRoundIdentity(env, roundId) {
   if (!env?.DB) throw new Error('DB is not configured');
   const id = requiredText(roundId, 'round_id', 200);
   const round = await env.DB.prepare(
-    "SELECT id,game_type,round_date,scheduled_start_at,bet_stop_at,status,(SELECT COUNT(*) FROM game_legs gl WHERE gl.game_round_id=game_rounds.id) AS leg_count FROM game_rounds WHERE id=? AND game_type IN ('V75','V85','V86') LIMIT 1"
+    "SELECT id,game_type,round_date,scheduled_start_at,bet_stop_at,status,(SELECT COUNT(*) FROM game_legs gl WHERE gl.game_round_id=game_rounds.id) AS leg_count FROM game_rounds WHERE id=? AND game_type IN ('V75','V85','V86','GS75') LIMIT 1"
   ).bind(id).first();
-  if (!round) throw new Error('V75/V85/V86 round was not found');
+  if (!round) throw new Error('V75/V85/V86/GS75 round was not found');
   const legCount = getGameLegCount(round.game_type);
   if (!isSupportedGameDate(round.game_type, round.round_date)) throw new Error('unsupported game rule date');
   if (Number(round.leg_count) !== legCount) throw new Error('round must contain exactly the required game legs');
@@ -320,7 +320,7 @@ export function getExternalAnalysisStep1Prompt(provider = 'openai') {
   return [
     "# KentaurAI – Steg 1: Marknadsblind sportslig analys",
     "",
-    'Du är ' + label + ' och ska analysera den uppladdade KentaurAI-filen för den valda V75/V86-omgången (historisk V85 behåller sina åtta avdelningar).',
+    'Du är ' + label + ' och ska analysera den uppladdade KentaurAI-filen för den valda V75/V86/GS75-omgången (historisk V85 behåller sina åtta avdelningar).',
     "",
     "Målet med Steg 1 är att göra en självständig, marknadsblind sportslig bedömning av varje aktiv hästs faktiska vinstchans i dagens lopp.",
     "",
@@ -968,13 +968,13 @@ export function getExternalAnalysisStep1Prompt(provider = 'openai') {
     "",
     "# OUTPUT I CHATTEN",
     "",
-    "Analysera samtliga avdelningar i den uppladdade omgången: V75 har 7, V85/V86 har 8.",
+    "Analysera samtliga avdelningar i den uppladdade omgången: V75/GS75 har 7, V85/V86 har 8.",
     "",
     "Håll outputen koncentrerad. Tabellen är huvudprodukten.",
     "",
     "För varje avdelning:",
     "",
-    "## V75/V85/V86-X",
+    "## V75/V85/V86/GS75-X",
     "",
     "### Bedömning",
     "",
@@ -1054,7 +1054,7 @@ export function getExternalAnalysisStep1Prompt(provider = 'openai') {
     "",
     "# OMGÅNGSSAMMANFATTNING",
     "",
-    "När alla avdelningar i den uppladdade omgången är färdiga (V75: 7; V85/V86: 8), avsluta kort med:",
+    "När alla avdelningar i den uppladdade omgången är färdiga (V75/GS75: 7; V85/V86: 8), avsluta kort med:",
     "- tydligaste sportsliga förstahästarna,",
     "- mest robusta vinnarkandidaterna,",
     "- mest scenario-beroende topphästarna,",
@@ -1115,7 +1115,7 @@ export function getRegistrationPrompt(provider = 'openai') {
   return [
     '# KentaurAI - skapa registreringsfil',
     '',
-    'Det färdiga V75/V85/V86-systemet och analysen finns redan i denna konversation. Gör inte om analysen och bygg inte om systemet.',
+    'Det färdiga V75/V85/V86/GS75-systemet och analysen finns redan i denna konversation. Gör inte om analysen och bygg inte om systemet.',
     'Läs den uppladdade filen med contract_version "' + REGISTRATION_CONTEXT_CONTRACT + '". Den är enda auktoritativa källan för round_id, race_id, race_entry_id, startnummer och hästnamn.',
     '',
     'Skapa en enda giltig JSON-fil med contract_version "' + RECORDED_SYSTEM_CONTRACT + '". Ingen markdown och ingen text utanför JSON.',
@@ -1145,12 +1145,12 @@ export function getRegistrationPrompt(provider = 'openai') {
     'REGLER:',
     '- Kopiera step1.pack_id, step1.facts_fingerprint, step1.as_of och step1.generated_at exakt från Steg 1-filens manifest.',
     '- Kopiera step2.market_fingerprint, step2.as_of, step2.cutoff och step2.generated_at exakt från Steg 2-filen. Hitta inte på dessa värden.',
-    '- legs ska innehålla exakt alla avdelningar i importkontexten (V75: 7; V85/V86: 8) och återge den senaste sportsliga bedömningen efter Steg 3. Om Steg 3 inte ändrade något är detta samma sannolikheter som Steg 1.',
+    '- legs ska innehålla exakt alla avdelningar i importkontexten (V75/GS75: 7; V85/V86: 8) och återge den senaste sportsliga bedömningen efter Steg 3. Om Steg 3 inte ändrade något är detta samma sannolikheter som Steg 1.',
     '- Marknaden i Steg 2 får aldrig i sig ändra win_probability. Endast ny sportslig fakta/statistik i Steg 3 får motivera en dagsjustering.',
     '- win_probability ska vara JSON-tal 0-1 och summera till 1 per avdelning.',
     '- raw_rank ska vara unik 1..N och ABCD ska vara A/B/C/D.',
     '- Matcha hästar med startnummer + namn mot importunderlaget och kopiera race_entry_id exakt. Ingen fuzzy gissning.',
-    '- systems måste innehålla minst ett main-system. Varje system ska täcka exakt alla avdelningar i importkontexten (V75: 7; V85/V86: 8) och ge exakt 3 singleton-avdelningar; KentaurAI räknar dessa som spikar.',
+    '- systems måste innehålla minst ett main-system. Varje system ska täcka exakt alla avdelningar i importkontexten (V75/GS75: 7; V85/V86: 8) och ge exakt 3 singleton-avdelningar; KentaurAI räknar dessa som spikar.',
     '- Endast vanliga fullinsatssystem stöds. V7 (endast 7 rätt), reducerad insats och Boost stöds inte och ska inte registreras som ett vanligt system.',
     '- Registrera det faktiskt färdiga/spelade systemet även om dess beräknade kostnad ligger utanför KentaurAI:s normala målbudget; bygg inte om systemet för att passa målbudgeten.',
     '- Lägg INTE in row_count, budget_sek, cost_sek, line_price_sek, own_probability eller market_percent i systems/selections. KentaurAI räknar/hämtar dessa deterministiskt.',
@@ -1287,7 +1287,7 @@ function normalizeSystems(payloadSystems, expectedLegs, predictionMap, policy) {
 
     if (byLeg.size !== expectedLegs.length) throw new Error('every system must select at least one horse in all ' + expectedLegs.length + ' required legs');
     const singletonLegs = [...byLeg.values()].filter((items) => items.length === 1).length;
-    if (singletonLegs !== 3) throw new Error('every V75/V85/V86 system must contain exactly three one-horse spike legs');
+    if (singletonLegs !== 3) throw new Error('every V75/V85/V86/GS75 system must contain exactly three one-horse spike legs');
     const rowCount = [...byLeg.values()].reduce((rows, items) => rows * items.length, 1);
     if (!Number.isSafeInteger(rowCount) || rowCount < 1) throw new Error('system row count is not a safe positive integer');
     const costSek = Math.round(rowCount * policy.line_price_sek * 100) / 100;

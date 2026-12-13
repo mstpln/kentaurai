@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 
 import { historicalGameTypesForRace } from '../src/import/official-historical-backfill.js';
 
-test('historical calendar membership recognizes V75/V85/V86 only from explicit race ids', () => {
+test('historical calendar membership recognizes V75/V85/V86/GS75 from explicit race ids', () => {
   const calendar = {
     games: {
       V75: [{ id: 'V75_2099-01-01_x', races: ['race-v75'] }],
@@ -16,7 +16,7 @@ test('historical calendar membership recognizes V75/V85/V86 only from explicit r
   assert.deepEqual(historicalGameTypesForRace(calendar, 'race-v75'), ['V75']);
   assert.deepEqual(historicalGameTypesForRace(calendar, 'race-v85'), ['V85']);
   assert.deepEqual(historicalGameTypesForRace(calendar, 'race-v86'), ['V86']);
-  assert.deepEqual(historicalGameTypesForRace(calendar, 'race-gs75'), []);
+  assert.deepEqual(historicalGameTypesForRace(calendar, 'race-gs75'), ['GS75']);
   assert.deepEqual(historicalGameTypesForRace(calendar, 'race-other'), []);
 });
 

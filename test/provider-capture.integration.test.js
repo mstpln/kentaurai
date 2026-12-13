@@ -56,7 +56,7 @@ test('official provider URL builders only accept expected inputs', () => {
 
 test('official ordinary-race capture uses the verified race endpoint and private archive', async () => {
   const { env, db, objects } = createTestEnv();
-  const payload = { id: '2026-09-07_7_5', date: '2026-09-07', number: 5, track: { id: 7, name: 'Synthetic' }, starts: [] };
+  const payload = { id: '2026-09-07_7_5', date: '2026-09-07', number: 5, sport: 'trot', track: { id: 7, name: 'Synthetic' }, starts: [] };
   const result = await captureRace(env, payload.id, {
     fetchImpl: async (url) => {
       assert.match(url, /\/races\/2026-09-07_7_5$/);

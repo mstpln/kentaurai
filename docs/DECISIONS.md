@@ -1,3 +1,22 @@
+## GS75 discipline guard and bounded live import (2026-12-13)
+
+1. V75, V86 and GS75 may contain trotting or monté, never gallop.
+   Classify every calendar game leg by its unique race ID and ATG
+   `tracks[].sport === 'trot'`; unknown, conflicting or any gallop skips the
+   entire game, with no attempt to fetch its detail game or create entities.
+2. Direct race/game captures reject declared non-trot before archiving R2
+   details; when nested game/race sport is absent they require exact prior
+   calendar or normalized-round evidence. Historic already captured V75/V85/V86
+   sources remain compatible but still reject any declared non-trot sport.
+3. Reuse existing morning collection and normalization budget guards and
+   post-race settlement. No new cron, extra sport-check HTTP request, or
+   unbounded backfill. Calendar raw snapshot is preserved exactly for provenance;
+   its lightweight gallop metadata is not normalized into racing entities.
+4. Extend GS75 storage contexts but do not infer GS75 is a higher-prize
+   V75/V86 race for class-scoped statistics without separate evidence.
+5. Release only after reviewed CI, migration continuity and live real-payload
+   verification; no automatic production backfill in a PR.
+
 ## Horse-card median prizes, record provenance and fact-row divider (2026-12-13)
 
 1. Display **Förstapris median** and **Intjänat median**, not means.

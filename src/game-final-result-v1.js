@@ -58,7 +58,7 @@ export function parseFinalGameResultPayload(payload) {
   if (!payload || typeof payload !== 'object' || Array.isArray(payload)) throw new Error('official final game payload must be an object');
   const gameRoundId = String(payload.id || '').trim();
   const gameType = gameTypeFromId(gameRoundId);
-  if (!gameRoundId || !gameType) throw new Error('official final game payload must identify a V75/V85/V86 game');
+  if (!gameRoundId || !gameType) throw new Error('official final game payload must identify a supported game');
   if (!isSupportedGameDate(gameType, gameRoundId.split('_')[1])) throw new Error('unsupported game rule date');
   const status = String(payload.status || '').trim().toLowerCase();
   if (status !== 'results') return { ready:false, gameRoundId, gameType, status:status || null };
@@ -66,11 +66,11 @@ export function parseFinalGameResultPayload(payload) {
   const pool = payload.pools?.[gameType];
   if (!pool || typeof pool !== 'object' || Array.isArray(pool)) throw new Error(`official final game payload is missing pools.${gameType}`);
   const payouts = payoutRows(pool);
-  if (!payouts.length && gameType !== 'V75') throw new Error('official final game payload is missing result payouts');
+  if (!payouts.length && !['V75','GS75'].includes(gameType)) throw new Error('official final game payload is missing result payouts');
   if (payouts.some((row) => !getGameTypeConfig(gameType).payoutTiers.includes(row.level))) {
     throw new Error('official final game payload has an unsupported payout tier');
   }
-  if (gameType === 'V75' && !hasCompleteFinalGamePayouts({ gameType, payouts })) {
+  if (['V75','GS75'].includes(gameType) && !hasCompleteFinalGamePayouts({ gameType, payouts })) {
     return { ready:false, gameRoundId, gameType, status, reason:'payouts_incomplete', payouts };
   }
 

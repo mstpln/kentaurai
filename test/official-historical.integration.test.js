@@ -22,6 +22,7 @@ function racePayload(date = DATE, raceNumber = 5) {
     number: raceNumber,
     distance: 2140,
     startMethod: 'auto',
+    sport: 'trot',
     startTime: `${date}T15:00:20`,
     scheduledStartTime: `${date}T15:00:00`,
     status: 'results',

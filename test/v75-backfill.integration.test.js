@@ -52,7 +52,7 @@ function fetcher(requested, { unavailableXlabs = false, failGames = false, notFi
     const json = body => new Response(JSON.stringify(body), { headers: { 'content-type': 'application/json' } });
     if (url.pathname.includes('/calendar/day/')) {
       const date = url.pathname.split('/').at(-1);
-      return json({ date, tracks: [], games: date === DATE ? {
+      return json({ date, tracks:date===DATE ? [{ id:7, sport:'trot', races:game().races.map(item=>({ id:item.id })) }] : [], games: date === DATE ? {
         V75: [{ id: GAME, races: game().races.map(item => item.id) }]
       } : {} });
     }

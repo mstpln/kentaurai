@@ -24,11 +24,11 @@ function syntheticGame(type = 'V75', date = DATE) {
   return {
     id, type, status: 'bettable',
     pools: { [type]: { id, betType: type, status: 'bettable', turnover: 500000, timestamp: `${date} 08:00:00` } },
-    races: Array.from({ length: type === 'V75' ? 7 : 8 }, (_, index) => {
+    races: Array.from({ length: ['V75','GS75'].includes(type) ? 7 : 8 }, (_, index) => {
       const number = index + 5;
       const raceId = `${date}_99_${number}`;
       return {
-        id: raceId, date, number, distance: 2140, startMethod: 'auto',
+        id: raceId, date, number, distance: 2140, startMethod: 'auto', sport: 'trot',
         scheduledStartTime: `${date}T15:${String(index * 5).padStart(2, '0')}:00`,
         track: { id: 99, name: 'Synthetic V75 Park', countryCode: 'SE' },
         starts: [1, 2].map(startNumber => ({
@@ -49,7 +49,9 @@ function syntheticGame(type = 'V75', date = DATE) {
 
 function calendarFor(games, date = DATE) {
   return {
-    date, tracks: [],
+    date,
+    tracks: [{ id:99, sport:'trot', races:games.flatMap(game=>game.races.map(race=>({id:race.id})))
+      .filter((race,index,all)=>all.findIndex(item=>item.id===race.id)===index) }],
     games: Object.fromEntries(games.map(game => [game.type, [{ id: game.id, status: game.status, races: game.races.map(race => race.id) }]]))
   };
 }

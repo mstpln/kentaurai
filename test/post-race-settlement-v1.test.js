@@ -49,7 +49,7 @@ function racePayload(raceNumber,{final=true,countryCode='NO'}={}) {
     date:DATE,
     number:raceNumber,
     distance:2140,
-    startMethod:'auto',
+    startMethod:'auto',sport:'trot',
     startTime:`${DATE}T1${raceNumber}:00:20Z`,
     scheduledStartTime:`${DATE}T1${raceNumber}:00:00Z`,
     status:final?'results':'ongoing',

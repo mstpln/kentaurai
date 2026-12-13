@@ -247,10 +247,10 @@ export async function auditStatisticsRound(env, roundId) {
                           LIMIT 1)
       ) WHERE value IS NOT NULL ORDER BY julianday(value) ASC LIMIT 1) END) AS pre_race_cutoff
     FROM game_rounds
-    WHERE id=? AND game_type IN ('V75','V85','V86')
+    WHERE id=? AND game_type IN ('V75','V85','V86','GS75')
     LIMIT 1
   `).bind(id).first();
-  if (!round) throw new Error('V75/V85/V86 round was not found');
+  if (!round) throw new Error('V75/V85/V86/GS75 round was not found');
 
   const legCount=await scalar(env,'SELECT COUNT(*) n FROM game_legs WHERE game_round_id=?',[id]);
   if (legCount!==getGameLegCount(round.game_type)) throw new Error('round does not have exactly the required game legs');
@@ -579,7 +579,7 @@ export async function ensureStatisticsDataBackfillQueue(env, value = Date.now())
     SELECT gr.id,'pending','pending','pending','pending','pending',
            'unavailable','unavailable','unavailable',?,'waiting',?
     FROM game_rounds gr
-    WHERE gr.game_type IN ('V75','V85','V86')
+    WHERE gr.game_type IN ('V75','V85','V86','GS75')
       AND EXISTS (SELECT 1 FROM systems s WHERE s.game_round_id=gr.id)
       AND (SELECT COUNT(*) FROM game_legs gl WHERE gl.game_round_id=gr.id)=${gameLegCountSql()}
       AND datetime(COALESCE(gr.bet_stop_at,gr.scheduled_start_at,gr.round_date || 'T23:59:59Z')) < datetime(?)
@@ -598,7 +598,7 @@ async function nextQueuedRound(env, at) {
         SELECT 1
         FROM game_rounds gr
         WHERE gr.id=statistics_data_backfill_rounds.game_round_id
-          AND gr.game_type IN ('V75','V85','V86')
+          AND gr.game_type IN ('V75','V85','V86','GS75')
           AND datetime(COALESCE(gr.bet_stop_at,gr.scheduled_start_at,gr.round_date || 'T23:59:59Z')) < datetime(?)
       )
     ORDER BY CASE work_state
@@ -806,7 +806,7 @@ export async function runNextStatisticsDataBackfill(env, options = {}) {
         FROM statistics_data_backfill_rounds s
         JOIN game_rounds gr ON gr.id=s.game_round_id
         WHERE s.game_round_id=?
-          AND gr.game_type IN ('V75','V85','V86')
+          AND gr.game_type IN ('V75','V85','V86','GS75')
           AND datetime(COALESCE(gr.bet_stop_at,gr.scheduled_start_at,gr.round_date || 'T23:59:59Z')) < datetime(?)
         LIMIT 1
       `).bind(requested,at).first()
