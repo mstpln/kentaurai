@@ -137,7 +137,8 @@ test('result mapping uses explicit flags and never guesses unknown provider code
   assert.equal(displayStartResult({ placing: 3, placing_text: '3', gallop: true }), '3G');
   assert.equal(displayStartResult({ placing: null, gallop: true, disqualified: true }), 'GD');
   assert.equal(displayStartResult({ placing_text: 'provider-code', gallop: null }), 'provider-code');
-  assert.equal(displayStartResult({ disqualified: true, gallop: false }), null);
+  assert.equal(displayStartResult({ disqualified: true, gallop: false }), 'D',
+    'an explicit disqualification flag is enough for the short Swedish code');
   assert.equal(displayStartResult({ placing: '3G' }), '3G');
   assert.equal(displayStartResult({ placing: 1, gallop: null }), '1');
   assert.equal(displayStartResult({}), null);
