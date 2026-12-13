@@ -64,7 +64,7 @@ async function candidateV3Round(env, roundId = null) {
            WHERE gl.game_round_id = gr.id
              AND (SELECT COUNT(*)
                   FROM race_entries re
-                  JOIN race_results rr ON rr.race_entry_id = re.id AND rr.placing = 1
+                  JOIN race_results rr ON rr.race_entry_id = re.id AND rr.placing = 1 AND rr.result_status='official'
                   WHERE re.race_id = gl.race_id) = 1) = 8
       AND (SELECT COUNT(*) FROM post_race_reviews_v2 pr WHERE pr.analysis_v3_id = av3.id) < 8
     ORDER BY gr.round_date ASC,gr.id ASC
@@ -109,7 +109,7 @@ async function loadRoundFacts(env, row) {
     SELECT gl.leg_number,gl.race_id,winner.id AS winner_entry_id
     FROM game_legs gl
     JOIN race_entries winner ON winner.race_id=gl.race_id
-    JOIN race_results rr ON rr.race_entry_id=winner.id AND rr.placing=1
+    JOIN race_results rr ON rr.race_entry_id=winner.id AND rr.placing=1 AND rr.result_status='official'
     WHERE gl.game_round_id=?
     ORDER BY gl.leg_number
   `).bind(row.id).all();
@@ -119,7 +119,7 @@ async function loadRoundFacts(env, row) {
     SELECT gl.leg_number,re.id AS race_entry_id,rr.placing,rr.gallop,rr.disqualified
     FROM game_legs gl
     JOIN race_entries re ON re.race_id=gl.race_id
-    LEFT JOIN race_results rr ON rr.race_entry_id=re.id
+    LEFT JOIN race_results rr ON rr.race_entry_id=re.id AND rr.result_status='official'
     WHERE gl.game_round_id=?
     ORDER BY gl.leg_number,re.id
   `).bind(row.id).all();

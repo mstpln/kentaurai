@@ -20,7 +20,7 @@ function seedRound(db) {
     db.prepare(`INSERT INTO game_legs (game_round_id, leg_number, race_id) VALUES ('round_1', ${leg}, '${raceId}')`).run();
     db.prepare(`INSERT INTO race_entries (id, race_id, horse_id, start_number) VALUES ('${winnerEntryId}', '${raceId}', 'horse_1', 1)`).run();
     db.prepare(`INSERT INTO race_entries (id, race_id, horse_id, start_number) VALUES ('${otherEntryId}', '${raceId}', 'horse_2', 2)`).run();
-    db.prepare(`INSERT INTO race_results (race_entry_id, placing, placing_text, km_time, official_odds) VALUES ('${winnerEntryId}', 1, '1', '1.12,0', 3.5)`).run();
+    db.prepare(`INSERT INTO race_results (race_entry_id, placing, placing_text, km_time, official_odds, result_status) VALUES ('${winnerEntryId}', 1, '1', '1.12,0', 3.5, 'official')`).run();
     db.prepare(`INSERT INTO ai_race_analyses (id,race_id,model_version_id,data_snapshot_at,market_blind,created_at) VALUES (?,?,?,?,1,?)`)
       .run(`analysis_${leg}`,raceId,'model_1','2099-01-02T08:00:00Z','2099-01-02T08:00:00Z');
     db.prepare(`INSERT INTO ai_horse_predictions (id,ai_race_analysis_id,race_entry_id,win_probability,raw_rank,abcd_group) VALUES (?,?,?,?,?,?)`)
@@ -58,7 +58,7 @@ function seedPartialRound(db) {
     db.prepare(`INSERT INTO races (id, track_id, race_date, race_number, distance_m, start_method) VALUES ('prace_${leg}', 'track_p', '2099-01-03', ${leg}, 2140, 'auto')`).run();
     db.prepare(`INSERT INTO game_legs (game_round_id, leg_number, race_id) VALUES ('round_p', ${leg}, 'prace_${leg}')`).run();
     db.prepare(`INSERT INTO race_entries (id, race_id, horse_id, start_number) VALUES ('pentry_${leg}', 'prace_${leg}', 'horse_p', 1)`).run();
-    if (leg <= 2) db.prepare(`INSERT INTO race_results (race_entry_id, placing, placing_text) VALUES ('pentry_${leg}', 1, '1')`).run();
+    if (leg <= 2) db.prepare(`INSERT INTO race_results (race_entry_id, placing, placing_text, result_status) VALUES ('pentry_${leg}', 1, '1', 'official')`).run();
   }
   db.prepare(`INSERT INTO systems (id, game_round_id, system_type, budget_sek, row_count, spike_count, created_at) VALUES ('system_partial','round_p','main',180,120,3,'2099-01-03T10:00:00Z')`).run();
   for (let leg = 1; leg <= 8; leg += 1) {
@@ -77,6 +77,49 @@ test('game history lists one row per saved system with result and spike metrics'
   assert.equal(data.items[0].correctLegs, 6);
   assert.equal(data.items[0].correctSpikes, 3);
   assert.equal(data.items[0].resultComplete, true);
+});
+
+test('saved game history never reports unverified winners, correct legs, spikes or trip evidence', async () => {
+  for(const status of ['reference','final','pending']){
+    const { env, db } = createTestEnv();
+    seedRound(db);
+    db.prepare('UPDATE race_results SET result_status=? WHERE race_entry_id=?').run(status,'winner_2');
+    const history=await listGameHistory(env,{gameType:'V86'});
+    assert.equal(history.items.length,1);
+    assert.equal(history.items[0].resultComplete,false,status);
+    assert.equal(history.items[0].correctLegs,5,status);
+    assert.equal(history.items[0].correctSpikes,2,status);
+    const detail=await getGameHistoryDetail(env,'round_1');
+    assert.equal(detail.systems[0].correctLegs,5,status);
+    assert.equal(detail.legs[1].winner,null,status);
+    assert.equal(detail.legs[0].winner?.horseName,'Alpha Horse');
+    db.prepare("UPDATE race_results SET result_status='official' WHERE race_entry_id='winner_2'").run();
+    const restored=await listGameHistory(env,{gameType:'V86'});
+    assert.equal(restored.items[0].correctLegs,6);
+    assert.equal(restored.items[0].correctSpikes,3);
+  }
+});
+
+test('ambiguous official winners never settle a leg, earn system credit or create fabricated trip evidence', async () => {
+  const { env, db } = createTestEnv();
+  seedRound(db);
+  db.prepare("INSERT INTO race_results (race_entry_id, placing, placing_text, result_status) VALUES ('other_1',1,'1','official')").run();
+  const history=await listGameHistory(env,{gameType:'V86'});
+  assert.equal(history.items[0].resultComplete,false);
+  assert.equal(history.items[0].settledLegs,7);
+  assert.equal(history.items[0].correctLegs,5);
+  assert.equal(history.items[0].correctSpikes,2);
+  const detail=await getGameHistoryDetail(env,'round_1');
+  assert.equal(detail.legs.length,8,'an ambiguous winner must not duplicate the leg');
+  assert.equal(detail.legs[0].winner,null);
+  assert.equal(detail.systems[0].settledLegs,7);
+  assert.equal(detail.systems[0].correctLegs,5);
+  assert.equal(detail.unknownWinnerTrips,7);
+  const overview=await getGameHistorySummary(env);
+  assert.deepEqual(overview.winnerTrips,[]);
+  assert.equal(overview.unknownWinnerTrips,7);
+  const stats=await getGameStatistics(env,{gameType:'V86'});
+  assert.equal(stats.spikes.total,0,'incomplete rounds cannot enter statistical spike performance');
 });
 
 test('game history preserves the all filter used by the app without accepting unknown products', async () => {

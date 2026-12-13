@@ -22,7 +22,7 @@ async function candidateRound(env, roundId = null) {
            WHERE gl.game_round_id = gr.id
              AND (SELECT COUNT(*)
                   FROM race_entries re
-                  JOIN race_results rr ON rr.race_entry_id = re.id AND rr.placing = 1
+                  JOIN race_results rr ON rr.race_entry_id = re.id AND rr.placing = 1 AND rr.result_status='official'
                   WHERE re.race_id = gl.race_id) = 1) = ${gameLegCountSql()}
       AND EXISTS (SELECT 1 FROM systems s WHERE s.game_round_id = gr.id)
       AND EXISTS (
@@ -61,7 +61,7 @@ async function legsForSystem(env, roundId, systemId) {
       ahp.value_ratio AS winner_value_ratio
     FROM game_legs gl
     JOIN race_entries winner ON winner.race_id = gl.race_id
-    JOIN race_results rr ON rr.race_entry_id = winner.id AND rr.placing = 1
+    JOIN race_results rr ON rr.race_entry_id = winner.id AND rr.placing = 1 AND rr.result_status='official'
     LEFT JOIN system_selections ss ON ss.system_id = ? AND ss.leg_number = gl.leg_number
     LEFT JOIN systems s ON s.id = ?
     LEFT JOIN ai_race_analyses ara ON ara.id = (

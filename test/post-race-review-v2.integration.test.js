@@ -309,6 +309,18 @@ test('F2 post-race review is idempotent and does not duplicate learning evidence
   assert.equal(db.prepare('SELECT COUNT(*) AS count FROM model_change_log').get().count, 0);
 });
 
+test('F2 declines to classify outcomes from unverified or provisional finish positions', async () => {
+  for (const status of ['reference','final','pending']) {
+    const { env, db } = createTestEnv();
+    const seeded=seedV3SettledRound(db);
+    db.prepare('UPDATE race_results SET result_status=? WHERE race_entry_id=?').run(status,'entry_f2_8_a');
+    const result=await runNextPostRaceReview(env,{roundId:seeded.roundId});
+    assert.equal(result.status,'idle',status);
+    assert.equal(db.prepare('SELECT COUNT(*) AS count FROM post_race_reviews_v2').get().count,0,status);
+    assert.equal(db.prepare('SELECT COUNT(*) AS count FROM learning_observations').get().count,0,status);
+  }
+});
+
 test('F2 fails closed on a dead heat or ambiguous winner', async () => {
   const { env, db } = createTestEnv();
   const seeded = seedV3SettledRound(db);
