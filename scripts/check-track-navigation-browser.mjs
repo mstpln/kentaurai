@@ -36,7 +36,9 @@ function mocks(){
         profile:{lapLengthM:1000,homeStretchM:200,surface:'sand',evidence:{}},profileFactsReady:false,
         coverageReady:false,coverage:{races:null,starts:null},distanceGroups:[]};
     }else if(path.endsWith('/profile-facts')){
-      response={profile:{lapLengthM:1000,homeStretchM:200,width1640M:20,evidence:{hasVerified:true}}};
+      response={profile:{lapLengthM:1000,homeStretchM:200,width1640M:20,startNotes:'Synthetic track start notes',
+        firstTurnDistances:[{raceDistanceM:2140,startMethod:'auto',distanceToFirstTurnM:360,evidenceType:'verified'}],
+        evidence:{hasVerified:true,latestVerifiedAt:'2026-09-10T09:00:00Z'}}};
     }else if(path.endsWith('/coverage')){
       response={coverage:{races:22,racesWithResults:20,starts:100,resultStarts:95,firstRaceDate:'2025-01-01',
         lastRaceDate:'2026-01-01',homeTrainers:null},distanceGroups:[{key:'2140',label:'2140 m',starts:100}]};
@@ -80,6 +82,13 @@ async function run(){
    const profileHead=document.querySelector('.track-fact-block h3');
    if(profileHead){const style=getComputedStyle(profileHead);if(style.backgroundColor!=='rgb(238, 242, 250)'||style.color!=='rgb(10, 0, 71)')throw Error('track_header_contrast');}
    result.checks.push('light_track_headers');
+   const note=document.querySelector('.track-description');
+   const evidenceLabel=document.querySelector('.track-source-line b');
+   const verifiedBadge=document.querySelector('.track-status-mini');
+   if(!note||getComputedStyle(note).color!=='rgb(52, 57, 85)')throw Error('track_note_contrast');
+   if(!evidenceLabel||getComputedStyle(evidenceLabel).color!=='rgb(52, 57, 85)')throw Error('track_evidence_contrast');
+   if(!verifiedBadge||getComputedStyle(verifiedBadge).backgroundColor!=='rgb(238, 242, 250)')throw Error('track_badge_dark_mode');
+   result.checks.push('track_subtle_text_contrast');
    if(document.querySelector('[data-track-tab="home"]'))throw Error('obsolete_home_tab');
    const analysis=document.querySelector('[data-track-tab="analysis"]');analysis.click();
    await until('static_profile',()=>document.querySelector('#trackTabBody')?.textContent.includes('Spelteknisk bananalys'));
