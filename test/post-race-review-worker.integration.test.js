@@ -12,7 +12,7 @@ function seedSettledRound(db) {
     db.prepare(`INSERT INTO races (id, track_id, race_date, race_number) VALUES ('review_worker_race_${leg}','track_review_worker','2099-02-02',${leg})`).run();
     db.prepare(`INSERT INTO game_legs (game_round_id, leg_number, race_id) VALUES ('round_review_worker',${leg},'review_worker_race_${leg}')`).run();
     db.prepare(`INSERT INTO race_entries (id, race_id, horse_id, start_number) VALUES ('review_worker_win_${leg}','review_worker_race_${leg}','horse_review_worker',1)`).run();
-    db.prepare(`INSERT INTO race_results (race_entry_id, placing, placing_text) VALUES ('review_worker_win_${leg}',1,'1')`).run();
+    db.prepare(`INSERT INTO race_results (race_entry_id, placing, placing_text, result_status) VALUES ('review_worker_win_${leg}',1,'1','official')`).run();
     db.prepare(`INSERT INTO system_selections (system_id, leg_number, race_entry_id, is_spike) VALUES ('system_review_worker',${leg},'review_worker_win_${leg}',${leg <= 3 ? 1 : 0})`).run();
   }
 }
