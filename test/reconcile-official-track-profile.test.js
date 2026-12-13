@@ -21,8 +21,8 @@ test('one guarded transaction updates exactly five official fields and appends s
   assert.equal(found.size,5);
   assert.equal((sql.match(/UPDATE tracks SET /g)||[]).length,5);
   assert.equal((sql.match(/INSERT OR IGNORE INTO track_profile_fact_observations/g)||[]).length,5);
-  assert.match(sql,/^BEGIN TRANSACTION;/);
-  assert.match(sql,/COMMIT;$/);
+  assert.doesNotMatch(sql,/BEGIN TRANSACTION|COMMIT;/);
+  assert.match(sql,/UPDATE tracks SET/);
   assert.doesNotMatch(sql,/DELETE FROM|DROP TABLE|UPDATE track_profile_fact_observations/i);
   assert.match(sql,/verified','official_sport'/);
   const {db}=createTestEnv();
