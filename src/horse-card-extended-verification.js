@@ -1,7 +1,7 @@
 import { getUpcomingLegHorseForms, roundMarketCutoff } from './routes/upcoming-games.js';
 import { officialSourceEventDateSql } from './import/official-horse-money.js';
 
-const keys=['firstPrize','firstPrizeCoverage','first200','last400','record','formSequence','formArithmetic','equipment','market'];
+const keys=['firstPrize','firstPrizeCoverage','earningsMedian','earningsCoverage','first200','last400','record','formSequence','formArithmetic','equipment','market'];
 const weights=[.30,.30,.20,.20],recency=[.35,.25,.18,.13,.09];
 const components=['result','difficulty','work','speed'];
 function number(value){return typeof value==='number'&&Number.isFinite(value)?value:null;}
@@ -26,6 +26,14 @@ function recordGroupMatches(raw,expected){
     ||raw==='medium'&&expected==='2140'||raw==='long'&&['2640','3140'].includes(expected));
 }
 function minimum(values){const known=values.filter(x=>x!=null);return known.length?Math.min(...known):null;}
+// Deliberately independent of the card calculator: compare the output against
+// a second median computed from final, cutoff-eligible database result rows.
+function median(values){
+  const known=values.filter(x=>Number.isSafeInteger(x)&&x>=0).sort((a,b)=>a-b);
+  if(!known.length)return null;
+  const mid=Math.floor(known.length/2);
+  return known.length%2?known[mid]:known[mid-1]+(known[mid]-known[mid-1])/2;
+}
 function same(a,b){return (a??null)===(b??null);}
 function check(counter,expected,actual){
   if(expected==null&&actual==null)counter.unknown++;
@@ -56,12 +64,13 @@ export async function readExtendedHorseCardEvidence(env,round,leg,cutoff,now) {
       WITH candidates AS (
         SELECT cur.id current_entry_id,hre.id prior_entry_id,hr.id prior_race_id,hr.race_date,hr.race_number,
           hr.scheduled_start_at,hr.start_method,hr.distance_m,hre.actual_start_distance_m,hre.handicap_m,
-          hr.first_prize_sek,rr.placing,rr.placing_text,rr.gallop,rr.disqualified,rr.km_time,
+          hr.first_prize_sek,rr.prize_sek,ht.canonical_name track_name,rr.placing,rr.placing_text,rr.gallop,rr.disqualified,rr.km_time,
           ROW_NUMBER() OVER (PARTITION BY cur.id,hr.id ORDER BY hre.id DESC) AS duplicate_rank
         FROM race_entries cur INDEXED BY idx_entries_race
         CROSS JOIN race_entries hre INDEXED BY idx_entries_horse_race ON hre.horse_id=cur.horse_id AND hre.id<>cur.id AND COALESCE(hre.scratched,0)=0
         CROSS JOIN races hr ON hr.id=hre.race_id
         CROSS JOIN race_results rr ON rr.race_entry_id=hre.id
+        LEFT JOIN tracks ht ON ht.id=hr.track_id
         LEFT JOIN source_records sr ON sr.id=rr.source_record_id
         WHERE cur.race_id=? AND rr.result_status IN ('official','final') AND `+priorCondition+`
           AND (rr.source_record_id IS NULL OR julianday(sr.fetched_at)<=julianday(?))
@@ -135,9 +144,12 @@ export function compareExtendedHorseCards(cards,raw,leg,evidence){
   const rawRecords=groupBy(raw?.records,'horse_id');
   for(const card of cards){
     const id=card.raceEntryId,prior=evidence.prior.get(id)||[],telemetry=evidence.telemetry.get(id)||[];
-    const validPrizes=prior.map(x=>number(x.first_prize_sek)).filter(x=>x!=null&&x>=0);
-    // Compare coverage independently. When the selected lifetime denominator
-    // is absent, do not claim a complete mean from the local subset.
+    const validPrizes=prior.map(x=>number(x.first_prize_sek))
+      .filter(x=>Number.isSafeInteger(x)&&x>=0);
+    const validEarned=prior.map(x=>number(x.prize_sek))
+      .filter(x=>Number.isSafeInteger(x)&&x>=0);
+    // A verified partial sample is valid for both medians; completeness is
+    // metadata only and never a minimum sample requirement.
     const life=card.firstPrizeCoverage?.careerStarts;
     const officialLife=(raw?.stats||[]).find(x=>x.horse_id===card.horseId&&x.snapshot_scope==='life');
     const podium=[1,2,3].map(place=>prior.filter(x=>x.placing===place).length);
@@ -146,10 +158,17 @@ export function compareExtendedHorseCards(cards,raw,leg,evidence){
     const eligibleOfficialLife=Number.isSafeInteger(officialLife?.starts)&&officialLife.starts>0&&officialLife.starts>=prior.length
       &&counts.every((value,i)=>value==null||Number.isSafeInteger(value)&&value>=podium[i]&&value<=officialLife.starts)
       &&classified-podium.reduce((sum,n)=>sum+n,0)+counts.reduce((sum,value,i)=>sum+(value??podium[i]),0)<=officialLife.starts;
-    const complete=Number.isSafeInteger(life)&&life>0&&life===prior.length&&life===validPrizes.length;
-    check(checks.firstPrizeCoverage,true,card.firstPrizeCoverage?.knownStarts===validPrizes.length&&card.firstPrizeCoverage?.complete===complete
+    const complete=Number.isSafeInteger(life)&&life>0&&life===prior.length;
+    check(checks.firstPrizeCoverage,true,card.firstPrizeCoverage?.knownStarts===validPrizes.length
+      &&card.firstPrizeCoverage?.complete===(complete&&life===validPrizes.length)
       &&(!eligibleOfficialLife||life===officialLife.starts));
-    check(checks.firstPrize,complete?validPrizes.reduce((a,b)=>a+b,0)/life:null,card.averageFirstPrizeSek);
+    check(checks.firstPrize,median(validPrizes),card.medianFirstPrizeSek);
+    const earningsLife=card.earningsCoverage?.careerStarts;
+    check(checks.earningsCoverage,true,card.earningsCoverage?.knownStarts===validEarned.length
+      &&card.earningsCoverage?.complete===(Number.isSafeInteger(earningsLife)&&earningsLife>0
+        &&earningsLife===prior.length&&earningsLife===validEarned.length)
+      &&earningsLife===life);
+    check(checks.earningsMedian,median(validEarned),card.medianEarningsPerStartSek);
     const startMethod=method(leg.startMethod);
     const first200=minimum(telemetry.filter(x=>startMethod!=='unknown'&&method(x.start_method)===startMethod).map(x=>pace(x.first_200_time)));
     const last400=minimum(telemetry.map(x=>pace(x.last_400_time)));
@@ -159,12 +178,22 @@ export function compareExtendedHorseCards(cards,raw,leg,evidence){
       else check(checks[key],expected,actual);
     }
     const distanceGroup=group(card.actualStartDistanceM??(leg.distanceM==null?null:leg.distanceM+(card.handicapM||0)));
-    const fromResults=prior.filter(x=>x.disqualified!==1&&startMethod!=='unknown'&&method(x.start_method)===startMethod&&distanceGroup!=='unknown'
-      &&group(x.actual_start_distance_m??(x.distance_m==null?null:x.distance_m+(x.handicap_m||0)))===distanceGroup).map(x=>pace(x.km_time));
+    const qualifyingResults=prior.filter(x=>x.disqualified!==1&&startMethod!=='unknown'&&method(x.start_method)===startMethod&&distanceGroup!=='unknown'
+      &&group(x.actual_start_distance_m??(x.distance_m==null?null:x.distance_m+(x.handicap_m||0)))===distanceGroup);
+    const fromResults=qualifyingResults.map(x=>pace(x.km_time));
     const fromRecords=[...(evidence.records.get(card.horseId)||[]),...(rawRecords.get(card.horseId)||[])]
       .filter(x=>startMethod!=='unknown'&&method(x.start_method)===startMethod&&recordGroupMatches(String(x.distance_group??'').toLowerCase(),distanceGroup)).map(paceRecord);
     const expectedRecord=minimum([...fromResults,...fromRecords]),recordValue=card.matchingRecord?.value,actualRecord=pace(recordValue);
-    if(card.matchingRecord?.distanceGroup!==distanceGroup||card.matchingRecord?.startMethod!==startMethod||recordValue!=null&&actualRecord==null)checks.record.mismatched++;
+    // Attribution is allowed only when the selected record pace is found in
+    // an eligible final result; a faster snapshot record has unknown origin.
+    const origin=expectedRecord==null?null:qualifyingResults.find(x=>pace(x.km_time)===expectedRecord);
+    const originPlace=Number.isSafeInteger(origin?.placing)&&origin.placing>0?origin.placing:null;
+    const originTrack=typeof origin?.track_name==='string'&&origin.track_name.trim()?origin.track_name.trim():null;
+    if(card.matchingRecord?.distanceGroup!==distanceGroup||card.matchingRecord?.startMethod!==startMethod
+      ||recordValue!=null&&actualRecord==null
+      ||(card.matchingRecord?.raceEntryId??null)!==(origin?.prior_entry_id??null)
+      ||(card.matchingRecord?.placing??null)!==originPlace
+      ||(card.matchingRecord?.trackName??null)!==originTrack)checks.record.mismatched++;
     else check(checks.record,expectedRecord,actualRecord);
     const expected=prior.slice(0,5),actual=card.recentStarts||[];
     check(checks.formSequence,true,actual.length===expected.length&&expected.every((x,i)=>
