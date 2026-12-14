@@ -493,10 +493,10 @@ export async function getUpcomingGameLeg(env, roundId, legNumber) {
   const prevYear = currentYear - 1;
   const currentYearScope = `year:${currentYear}`;
   const prevYearScope = `year:${prevYear}`;
+  const recordWindowStart = rollingYearStart(round.roundDate);
 
   // Batched official stat snapshots, including completed observations of unchanged facts.
-  // Include current/previous years and lifetime records.
-  const [{ results:statSnapshots }, { results:recordSnapshots }, { results:priorResults }, { results:moneyObservations }] = await Promise.all([
+  const [{ results:statSnapshots }, { results:priorResults }, { results:moneyObservations }] = await Promise.all([
     env.DB.prepare(`
       WITH current_horses AS MATERIALIZED (
         SELECT DISTINCT horse_id FROM race_entries INDEXED BY idx_entries_race WHERE race_id=?
@@ -548,31 +548,6 @@ export async function getUpcomingGameLeg(env, roundId, legNumber) {
         julianday(hss.effective_observed_at) DESC,hss.effective_source_record_id DESC,hss.id DESC
     `).bind(leg.raceId, prevYearScope, currentYearScope, targetStart,
       targetStart,targetStart,round.roundDate,gameSourceId).all(),
-    env.DB.prepare(`
-      WITH current_horses AS MATERIALIZED (SELECT DISTINCT horse_id FROM race_entries INDEXED BY idx_entries_race WHERE race_id=?),
-      scoped_records AS MATERIALIZED (
-        SELECT hrs.* FROM current_horses ch CROSS JOIN horse_record_snapshots hrs INDEXED BY idx_horse_record_snapshots_asof ON hrs.horse_id=ch.horse_id
-        WHERE hrs.record_scope IN ('life','current') AND hrs.quality_status='verified_official_snapshot'
-      ), record_events AS (
-        SELECT scoped_records.*,observed_at effective_observed_at,source_record_id effective_source_record_id FROM scoped_records
-        UNION ALL
-        SELECT scoped_records.*,oso.observed_at,oso.source_record_id FROM scoped_records
-        CROSS JOIN official_snapshot_observations oso INDEXED BY idx_official_snapshot_observations_snapshot_lookup
-          ON oso.snapshot_family='horse_record' AND oso.snapshot_id=scoped_records.id
-          AND oso.entity_key=scoped_records.horse_id
-          AND oso.scope_key=scoped_records.record_scope||':'||scoped_records.record_ordinal
-          AND julianday(scoped_records.observed_at)<=julianday(oso.observed_at)
-        WHERE NOT (oso.source_record_id=scoped_records.source_record_id AND oso.observed_at=scoped_records.observed_at)
-      )
-      SELECT DISTINCT hrs.horse_id,hrs.start_method,hrs.distance_group,hrs.time_minutes,hrs.time_seconds,hrs.time_tenths
-      FROM record_events hrs
-      CROSS JOIN official_snapshot_source_sync os ON os.source_record_id=hrs.effective_source_record_id AND os.status='complete'
-      CROSS JOIN source_records sr ON sr.id=hrs.effective_source_record_id AND sr.source_type='official_provider'
-        AND sr.quality_status='normalized_verified_subset'
-      WHERE julianday(hrs.effective_observed_at)<=julianday(?)
-        AND julianday(sr.fetched_at)<=julianday(?)
-        AND ${sourceDate('sr','hrs.effective_observed_at')}<=date(?)
-    `).bind(leg.raceId,targetStart,targetStart,round.roundDate).all(),
     env.DB.prepare(`
       SELECT cur.id current_entry_id,cur.horse_id,hr.id prior_race_id,hre.id prior_entry_id,
         hr.race_date,hr.race_number,hr.distance_m,hr.start_method,hr.scheduled_start_at,
@@ -728,12 +703,6 @@ export async function getUpcomingGameLeg(env, roundId, legNumber) {
     return selected;
   }
 
-  const recordsByHorse = new Map();
-  for (const rec of [...(rawFacts?.records||[]),...(recordSnapshots||[])]) {
-    if (!recordsByHorse.has(rec.horse_id)) recordsByHorse.set(rec.horse_id, []);
-    recordsByHorse.get(rec.horse_id).push(rec);
-  }
-
   return {
     round:{ id:round.id, gameType:round.gameType, roundDate:round.roundDate, betStopAt:round.betStopAt },
     leg,
@@ -760,6 +729,7 @@ export async function getUpcomingGameLeg(env, roundId, legNumber) {
       const firstPrizes = [], earnedPrizes = [];
       const verifiedYearStarts = new Map();
       let bestRecord = null;
+      let bestWinRecord = null;
       for (const item of prior) {
         // A placeholder result is not proof of a completed career start.
         if (item.result_status === 'official' || item.result_status === 'final') {
@@ -771,35 +741,33 @@ export async function getUpcomingGameLeg(env, roundId, legNumber) {
           if (item.first_prize_sek != null) firstPrizes.push(item.first_prize_sek);
           if (item.prize_sek != null) earnedPrizes.push(item.prize_sek);
         }
-        if (isFinal(item) && Number(item.disqualified) !== 1 && item.km_time) {
+        // Both Rekord alla and Rekord vinst are scoped to verified finalized
+        // races within the rolling last 12 months before the round date.
+        if (isFinal(item) && Number(item.disqualified) !== 1 && item.km_time
+          && typeof item.race_date === 'string' && item.race_date >= recordWindowStart) {
           const itemMethod = canonicalStartMethod(item.start_method);
           const effectiveDist = item.actual_start_distance_m??
             (item.distance_m==null?null:Number(item.distance_m)+Number(item.handicap_m||0));
           if (leg.startMethod!=='unknown' && itemMethod === leg.startMethod && distanceGroupForMeters(effectiveDist).key === legDistanceGroup.key && legDistanceGroup.key !== 'unknown') {
             const sec = parsePaceSeconds(item.km_time);
+            const placing = Number.isSafeInteger(item.placing)&&item.placing>=0?item.placing:null;
+            const trackName = typeof item.track_name==='string'&&item.track_name.trim()?item.track_name.trim():null;
+            const year = /^\d{4}-\d{2}-\d{2}$/.test(item.race_date)
+              ?Number(item.race_date.slice(0,4)):null;
             if (sec != null && (!bestRecord || sec < bestRecord.seconds)) {
-              // A verified, as-of final race provides placement and track.
-              // Historical snapshot-only records cannot supply that context.
               bestRecord = {
                 seconds:sec,value:item.km_time,raceEntryId:item.prior_entry_id,
                 // A source-backed 0 is an official unplaced finish, not missing data.
-                placing:Number.isSafeInteger(item.placing)&&item.placing>=0?item.placing:null,
-                trackName:typeof item.track_name==='string'&&item.track_name.trim()?item.track_name.trim():null,
-                year:typeof item.race_date==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(item.race_date)
-                  ?Number(item.race_date.slice(0,4)):null
+                placing,trackName,year
+              };
+            }
+            if (sec != null && placing === 1 && (!bestWinRecord || sec < bestWinRecord.seconds)) {
+              bestWinRecord = {
+                seconds:sec,value:item.km_time,raceEntryId:item.prior_entry_id,
+                placing:1,trackName,year
               };
             }
           }
-        }
-      }
-
-      for (const rec of declaration?.records ?? recordsByHorse.get(row.horse_id) ?? []) {
-        if (leg.startMethod==='unknown'||canonicalStartMethod(rec.start_method) !== leg.startMethod) continue;
-        if (!recordSnapshotMatchesDistanceGroup(rec.distance_group, legDistanceGroup.key)) continue;
-        const formatted = formatRecordSnapshotTime(rec.time_minutes, rec.time_seconds, rec.time_tenths);
-        const sec = formatted ? parsePaceSeconds(formatted) : null;
-        if (sec != null && (!bestRecord || sec < bestRecord.seconds)) {
-          bestRecord = { seconds:sec, value:formatted };
         }
       }
 
@@ -913,6 +881,15 @@ export async function getUpcomingGameLeg(env, roundId, legNumber) {
           placing:bestRecord?.placing??null,
           trackName:bestRecord?.trackName||null,
           year:bestRecord?.year??null
+        },
+        matchingWinRecord:{
+          value:bestWinRecord?.value || null,
+          distanceGroup:legDistanceGroup.key,
+          startMethod:leg.startMethod,
+          raceEntryId:bestWinRecord?.raceEntryId||null,
+          placing:bestWinRecord?.placing??null,
+          trackName:bestWinRecord?.trackName||null,
+          year:bestWinRecord?.year??null
         },
         fastestFirst200:formatBest(rows, 'first_200_time', (item) => leg.startMethod!=='unknown'&&canonicalStartMethod(item.start_method) === leg.startMethod),
         fastestLast400:formatBest(rows, 'last_400_time')

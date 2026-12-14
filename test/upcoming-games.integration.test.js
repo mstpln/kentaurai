@@ -125,20 +125,60 @@ test('record context is attached only to a qualifying verified race and never gu
 
   db.prepare("INSERT INTO horse_record_snapshots(id,horse_id,observed_at,record_scope,start_method,distance_group,time_minutes,time_seconds,time_tenths,source_record_id) VALUES('standalone_record','horse_1','2099-09-19T09:05:00Z','life','auto','medium',1,10,1,'src_current')").run();
   record=(await getUpcomingGameLeg(env,'round_up',1)).entries[0].matchingRecord;
-  assert.equal(record.value,'1.10,1','a faster verified snapshot determines the record');
-  assert.equal(record.raceEntryId,null,'a record snapshot without a known race has no invented provenance');
-  assert.equal(record.placing,null);
-  assert.equal(record.trackName,null);
-  assert.equal(record.year,null,'standalone snapshot cannot invent the year of an unknown record race');
-  db.prepare("UPDATE horse_record_snapshots SET time_seconds=11,time_tenths=4 WHERE id='standalone_record'").run();
+  assert.equal(record.value,'1.11,4','undated lifetime snapshot record is excluded from the 12-month record');
+  assert.equal(record.raceEntryId,'hist_auto_weekday_entry');
+  assert.equal(record.placing,0);
+  assert.equal(record.year,2099);
+
+  // Races older than 12 months before the round date (2099-09-20) are excluded
+  db.prepare("UPDATE races SET race_date='2098-09-19',scheduled_start_at='2098-09-19T12:00:00Z' WHERE id='hist_auto_weekday'").run();
   record=(await getUpcomingGameLeg(env,'round_up',1)).entries[0].matchingRecord;
-  assert.equal(record.raceEntryId,'hist_auto_weekday_entry','an equally fast official snapshot keeps the actual race context');
-  assert.equal(record.placing,0,'a tied record retains the official unplaced finish');
-  assert.equal(record.year,2099,'a tied historical record retains the race date');
-  db.prepare("UPDATE race_results SET result_status='pending' WHERE race_entry_id='hist_auto_weekday_entry'").run();
+  assert.equal(record.value,'1.12,5','a race older than 12 months does not supply matchingRecord');
+  assert.equal(record.raceEntryId,'hist_auto_high_entry');
+
+  db.prepare("UPDATE race_results SET result_status='pending' WHERE race_entry_id='hist_auto_high_entry'").run();
   record=(await getUpcomingGameLeg(env,'round_up',1)).entries[0].matchingRecord;
-  assert.equal(record.raceEntryId,null,'pending or subsequently imported results may not supply record placement');
-  assert.equal(record.year,null,'pending race years must not be used to attribute an official record');
+  assert.equal(record.value,null,'pending results may not supply the 12-month record');
+  assert.equal(record.raceEntryId,null);
+  assert.equal(record.year,null);
+});
+
+test('matchingWinRecord selects only the fastest win within the last 12 months on matching start method and distance group',async()=>{
+  const {env,db}=createTestEnv();seedUpcoming(db);
+  // hist_auto_high_entry is a 1st-place auto 2140 win; hist_auto_weekday_entry is 2nd; hist_volt_fast_entry is volt
+  db.prepare("UPDATE race_results SET km_time='1.12,5',placing=1 WHERE race_entry_id='hist_auto_high_entry'").run();
+  db.prepare("UPDATE race_results SET km_time='1.11,2',placing=2 WHERE race_entry_id='hist_auto_weekday_entry'").run();
+  db.prepare("UPDATE race_results SET km_time='1.10,0',placing=1 WHERE race_entry_id='hist_volt_fast_entry'").run();
+  let card=(await getUpcomingGameLeg(env,'round_up',1)).entries[0];
+  assert.equal(card.matchingRecord.value,'1.11,2','overall 12-month record includes non-winning auto time');
+  assert.equal(card.matchingWinRecord.value,'1.12,5','12-month win record ignores faster non-win and faster volt win');
+  assert.equal(card.matchingWinRecord.raceEntryId,'hist_auto_high_entry');
+  assert.equal(card.matchingWinRecord.placing,1);
+  assert.equal(card.matchingWinRecord.trackName,'Synthetic Park');
+  assert.equal(card.matchingWinRecord.year,2099);
+
+  // Undated lifetime snapshot with place=1 must not override 12-month win record
+  db.prepare("INSERT INTO horse_record_snapshots(id,horse_id,observed_at,record_scope,start_method,distance_group,time_minutes,time_seconds,time_tenths,place,source_record_id) VALUES('rec_win','horse_1','2099-09-19T09:05:00Z','life','auto','medium',1,10,5,1,'src_current')").run();
+  card=(await getUpcomingGameLeg(env,'round_up',1)).entries[0];
+  assert.equal(card.matchingWinRecord.value,'1.12,5','undated lifetime snapshot record is excluded from 12-month win record');
+
+  // Win older than 12 months (round is 2099-09-20 -> window starts 2098-09-20) is excluded
+  db.prepare("UPDATE races SET race_date='2098-09-19',scheduled_start_at='2098-09-19T12:00:00Z' WHERE id='hist_auto_high'").run();
+  card=(await getUpcomingGameLeg(env,'round_up',1)).entries[0];
+  assert.equal(card.matchingWinRecord.value,null,'win older than 12 months is excluded');
+  assert.equal(card.matchingWinRecord.raceEntryId,null);
+
+  // Win exactly on the 12-month boundary (2098-09-20) is included
+  db.prepare("UPDATE races SET race_date='2098-09-20',scheduled_start_at='2098-09-20T12:00:00Z' WHERE id='hist_auto_high'").run();
+  card=(await getUpcomingGameLeg(env,'round_up',1)).entries[0];
+  assert.equal(card.matchingWinRecord.value,'1.12,5','win on the exact 12-month boundary is included');
+  assert.equal(card.matchingWinRecord.year,2098);
+
+  // Horse with no matching wins in last 12 months returns null value
+  db.prepare("UPDATE race_results SET placing=3 WHERE race_entry_id='hist_auto_high_entry'").run();
+  card=(await getUpcomingGameLeg(env,'round_up',1)).entries[0];
+  assert.equal(card.matchingWinRecord.value,null);
+  assert.equal(card.matchingWinRecord.raceEntryId,null);
 });
 
 test('canonical distance grouping keeps nearby standard distances together', () => {
@@ -689,16 +729,13 @@ test('missing podium fields recover only from compatible aggregates with the sam
   assert.deepEqual(horse.yearStats.currentYear,{year:2099,starts:9,wins:3,seconds:null,thirds:null});
 });
 
-test('post-cutoff X-Labs captures and failed official records do not supply card records',async()=>{
+test('post-cutoff X-Labs captures and undated lifetime official records do not supply 12-month card records',async()=>{
   const {env,db}=createTestEnv();seedUpcoming(db);
   db.prepare("INSERT INTO source_records(id,source_type,external_id,fetched_at,quality_status) VALUES ('future_xlabs','xlabs_race_json','hist_auto_high','2099-09-21T01:00:00Z','normalized')").run();
   db.prepare("INSERT INTO xlabs_data(id,race_entry_id,first_200_time,last_400_time,quality_status,source_record_id) VALUES ('future_measurement','hist_auto_high_entry','1.00,0','1.00,0','xlabs-telemetry-v1','future_xlabs')").run();
   db.prepare("INSERT INTO horse_record_snapshots(id,horse_id,observed_at,record_scope,start_method,distance_group,time_minutes,time_seconds,time_tenths,source_record_id) VALUES ('official_record','horse_1','2099-09-19T09:05:00Z','life','auto','medium',1,10,1,'src_current')").run();
-  let horse=(await getUpcomingGameLeg(env,'round_up',1)).entries[0];
+  const horse=(await getUpcomingGameLeg(env,'round_up',1)).entries[0];
   assert.equal(horse.fastestFirst200.value,'1.12,8');
-  assert.equal(horse.matchingRecord.value,'1.10,1');
-  db.prepare("UPDATE official_snapshot_source_sync SET status='failed' WHERE source_record_id='src_current'").run();
-  horse=(await getUpcomingGameLeg(env,'round_up',1)).entries[0];
   assert.notEqual(horse.matchingRecord.value,'1.10,1');
 });
 
@@ -732,7 +769,7 @@ for (const gameType of ['V75','V86']) test(gameType+' card independently restore
   assert.equal(card.careerWinRate,6/30);
   assert.deepEqual(card.yearStats.currentYear,{year:2099,starts:10,wins:2,seconds:1,thirds:1});
   assert.deepEqual(card.yearStats.prevYear,{year:2098,starts:12,wins:3,seconds:2,thirds:1});
-  assert.equal(card.matchingRecord.value,'1.12,3');
+  assert.equal(card.matchingRecord.value,null,'undated lifetime record is not used for 12-month Rekord alla');
   assert.equal(card.age,5);
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM horse_stat_snapshots').get().n,0,'card fallback never writes snapshots');
   const diagnosticDate=new Date('2099-12-18T12:00:00Z');
@@ -753,7 +790,7 @@ for (const gameType of ['V75','V86']) test(gameType+' card independently restore
     const complete=await diagnoseHorseCards(env,diagnosticDate,{product:gameType,legNumber,includeExtended:true});
     const report=complete[gameType];
     assert.equal(summarizeHorseCardReports(complete).passed,true,JSON.stringify(report));
-    assert.equal(report.checks.record.matched,1);
+    assert.equal(report.checks.record.unknown,1);
     assert.equal(report.checks.formSequence.matched,1);
     assert.equal(report.checks.firstPrizeCoverage.matched,1);
     assert.equal(report.checks.market.matched,1);
@@ -823,12 +860,10 @@ test('horse-card historical lookups stay on current-leg indexes and exact same-s
   }}};
   const result=await getUpcomingGameLeg(wrapped,'round_up',1);
   assert.equal(result.entries.length,1);
-  assert.equal(plans.length,2);
+  assert.equal(plans.length,1);
   assert.match(plans[0],/idx_horse_stat_snapshots_asof/);
   assert.match(plans[0],/idx_official_snapshot_observations_snapshot_lookup/);
   assert.match(plans[0],/SEARCH no USING INDEX .*entity_type=\? AND entity_id=\? AND source_record_id=\?/);
-  assert.match(plans[1],/idx_horse_record_snapshots_asof/);
-  assert.match(plans[1],/idx_official_snapshot_observations_snapshot_lookup/);
 });
 
 

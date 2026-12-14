@@ -135,13 +135,18 @@ export async function readExtendedHorseCardEvidence(env,round,leg,cutoff,now) {
   ]);
   const forms=await getUpcomingLegHorseForms(env,round.id,leg.legNumber,{asOfInstant:now.toISOString(),includeEvidence:true});
   if(!forms||!Array.isArray(forms.forms))throw Error('horse_card_form_unavailable');
-  return {prior:groupBy(prior,'current_entry_id'),telemetry:groupBy(telemetry,'current_entry_id'),
+  return {roundDate:round.roundDate,prior:groupBy(prior,'current_entry_id'),telemetry:groupBy(telemetry,'current_entry_id'),
     records:groupBy(records,'horse_id'),market:new Map((market||[]).map(x=>[x.race_entry_id,x.bet_percent])),
     forms:new Map(forms.forms.map(x=>[x.raceEntryId,x]))};
 }
+function rollingYearStart(dateText){
+  const [year,month,day]=String(dateText).slice(0,10).split('-').map(Number);
+  const lastDay=new Date(Date.UTC(year-1,month,0)).getUTCDate();
+  return new Date(Date.UTC(year-1,month-1,Math.min(day,lastDay))).toISOString().slice(0,10);
+}
 export function compareExtendedHorseCards(cards,raw,leg,evidence){
   const checks=Object.fromEntries(keys.map(key=>[key,{matched:0,mismatched:0,unknown:0,sourceConflicts:0}]));
-  const rawRecords=groupBy(raw?.records,'horse_id');
+  const recordWindowStart=evidence.roundDate?rollingYearStart(evidence.roundDate):null;
   for(const card of cards){
     const id=card.raceEntryId,prior=evidence.prior.get(id)||[],telemetry=evidence.telemetry.get(id)||[];
     const validPrizes=prior.map(x=>number(x.first_prize_sek))
@@ -179,13 +184,10 @@ export function compareExtendedHorseCards(cards,raw,leg,evidence){
     }
     const distanceGroup=group(card.actualStartDistanceM??(leg.distanceM==null?null:leg.distanceM+(card.handicapM||0)));
     const qualifyingResults=prior.filter(x=>x.disqualified!==1&&startMethod!=='unknown'&&method(x.start_method)===startMethod&&distanceGroup!=='unknown'
-      &&group(x.actual_start_distance_m??(x.distance_m==null?null:x.distance_m+(x.handicap_m||0)))===distanceGroup);
+      &&group(x.actual_start_distance_m??(x.distance_m==null?null:x.distance_m+(x.handicap_m||0)))===distanceGroup
+      &&(!recordWindowStart||(typeof x.race_date==='string'&&x.race_date>=recordWindowStart)));
     const fromResults=qualifyingResults.map(x=>pace(x.km_time));
-    const fromRecords=[...(evidence.records.get(card.horseId)||[]),...(rawRecords.get(card.horseId)||[])]
-      .filter(x=>startMethod!=='unknown'&&method(x.start_method)===startMethod&&recordGroupMatches(String(x.distance_group??'').toLowerCase(),distanceGroup)).map(paceRecord);
-    const expectedRecord=minimum([...fromResults,...fromRecords]),recordValue=card.matchingRecord?.value,actualRecord=pace(recordValue);
-    // Attribution is allowed only when the selected record pace is found in
-    // an eligible final result; a faster snapshot record has unknown origin.
+    const expectedRecord=minimum(fromResults),recordValue=card.matchingRecord?.value,actualRecord=pace(recordValue);
     const origin=expectedRecord==null?null:qualifyingResults.find(x=>pace(x.km_time)===expectedRecord);
     const originPlace=Number.isSafeInteger(origin?.placing)&&origin.placing>=0?origin.placing:null;
     const originTrack=typeof origin?.track_name==='string'&&origin.track_name.trim()?origin.track_name.trim():null;
