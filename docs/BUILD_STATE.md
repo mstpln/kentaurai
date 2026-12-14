@@ -1,3 +1,21 @@
+## 2026-12-14 V75 early-pool normalization fix (review candidate)
+
+- Read-only private D1 diagnostics of the 14 December morning cron:
+  live_capture_morning succeeded; live_normalize_morning failed twice at
+  cursor 0 on one V75 source five days before the advertised round.
+  Exact recorded exception: official game.pools.V75 must be an object.
+  Cloudflare usagePressure was normal. This was not a usage stop or GS75 error.
+- Proposed patch treats an absent game-level betting pool as null and
+  normalizes verified starter identities, races, legs and horse facts anyway.
+  Later market snapshots enrich the same normalized entries idempotently.
+  Malformed non-null pool objects still fail strict validation.
+- If the provider has not published a leg's starts, the source becomes a
+  typed startlist_unavailable gap until a new snapshot arrives. This avoids
+  infinite retries and makes zero extra API polling calls.
+- Synthetic regression tests cover poolless 7-leg V75 import and later market
+  enrichment, missing starters, malformed pools and gallop.
+- This remains a PR candidate until reviewed; no production changes made.
+
 ## 2026-12-13 GS75 official ingestion and sport safety (review candidate)
 
 - PR #392 GS75 green UI support has been merged and promoted to production at
