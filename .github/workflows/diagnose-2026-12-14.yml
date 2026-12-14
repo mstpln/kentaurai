@@ -49,12 +49,26 @@ jobs:
                 AND started_at < '2026-12-14T06:10:00Z'
                 AND status = 'failed'
               ORDER BY started_at DESC LIMIT 15;
+              SELECT
+                CASE WHEN json_extract(metadata_json,'$.externalId') LIKE 'game:GS75_%' THEN 'GS75'
+                     WHEN json_extract(metadata_json,'$.externalId') LIKE 'game:V75_%' THEN 'V75'
+                     WHEN json_extract(metadata_json,'$.externalId') LIKE 'game:V86_%' THEN 'V86'
+                     WHEN json_extract(metadata_json,'$.externalId') LIKE 'game:V85_%' THEN 'V85'
+                     ELSE 'unknown' END AS game_type,
+                CAST(json_extract(metadata_json,'$.cursor') AS INTEGER) AS cursor,
+                status, length(error_json) AS error_length
+              FROM import_runs
+              WHERE source_type='official_live_normalize_auto'
+                AND started_at >= '2026-12-14T05:10:00Z'
+                AND started_at < '2026-12-14T06:10:00Z'
+                AND status = 'failed'
+              ORDER BY started_at DESC LIMIT 15;
             " > "$report"
           REPORT="$report" node --input-type=module <<'NODE'
           import { readFileSync, appendFileSync } from 'node:fs';
           import { createHash } from 'node:crypto';
           const rows=JSON.parse(readFileSync(process.env.REPORT,'utf8'));
-          if(!Array.isArray(rows) || rows.length!==3 || rows.some(r=>r.success!==true))
+          if(!Array.isArray(rows) || rows.length!==4 || rows.some(r=>r.success!==true))
             throw Error('diagnostic read unavailable');
           const start=rows[0].results?.[0];
           if (!start || start.id!=='cron_20261214') throw Error('missing morning checkpoint');
@@ -95,6 +109,52 @@ jobs:
             .map(k=>[k,(typeof r[k]==='boolean'||Number.isSafeInteger(r[k])||
                (typeof r[k]==='string'&&/^[a-z_]{1,40}$/.test(r[k])))?r[k]:'unknown']));
           const parts=JSON.parse(start.parts||'[]');
+          // Preserve only generic compiler/SQL/import vocabulary in public logs.
+          // All names, identifiers, numbers and unrecognized words are redacted.
+          const vocabulary=new Set(
+            ('error errors err typeerror referenceerror rangeerror syntaxerror '+
+             'd1 sqlite sqlite_error d1_error sql query database worker worker_error '+
+             'statement statement_id transaction failed failure duplicate unique '+
+             'constraint mismatch conflicts conflicting validation invalid '+
+             'column table index indexes foreign primary key not null string '+
+             'number bigint object undefined unknown format support unsupported '+
+             'allowed required missing absent unsupported missing cannot can '+
+             'read reading write writing properties property too many few much large '+
+             'function is was are value values expected actual found no such '+
+             'type exists already existing select insert update delete pragma '+
+             'check key attempted target bind binding binders parameters parameter '+
+             'args argument arguments rows row limit max maximum minimum exceeded '+
+             'quota rate blocked banned restricted timed out timeout interrupted '+
+             'time spent duration memory exceeded network fetch request response '+
+             'status unauthorized forbidden forbidden_json access denied '+
+             'calendar game games sport trot gallop race races entry entries '+
+             'person horse horses driver track source sources source_record '+
+             'capture captured normalize normalization cursor sequential chunk '+
+             'pending completeness complete completing finalized finished '+
+             'metadata snapshot store stored id identity lookup provenance '+
+             'disallowed verification verify verified unverified raw payload '+
+             'initial final attempt retries failed reused succeeded '+
+             'locked gap delay money invalid_json json parse parser '+
+             'empty false true and or where in as by order group '+
+             'join left right else then case when sort offset '+
+             'limit readwrite cost budget loops stop stopped '+
+             'text char length count range unsafe insufficient '+
+             'this that has have got at from of to for with without '+
+             'on between the a an due only before after each one all '+
+             'inside outside while during too small equal nonnegative '+
+             'between newer older stale observation parent missing_sport '+
+             'not_enough_page_size overlap position observed mandatory '+
+             'http code malformed expected_integrity missing_required_field '+
+             'deployment branch line sourceid externalid numberoflegs '+
+             'too_many_sql_variables database_connection invalid_state').split(' ')
+          );
+          function skeleton(value){
+            if (value==null)return '-';
+            const s=typeof value==='string'?value:JSON.stringify(value);
+            return s.split(/[^A-Za-z_]+/).filter(Boolean).slice(0,90)
+              .map(word=>vocabulary.has(word.toLowerCase())?word.toLowerCase():'[redacted]')
+              .join(' ').slice(0,420);
+          }
           const text=[
             '## 2026-12-14 read-only morning failure diagnosis',
             'Sanitized stage names, status, counts and error categories only. No raw responses, race identities or private data.',
@@ -112,6 +172,10 @@ jobs:
               String(p.skipped===true)+' | '+safeReason(p.reason)+' | '+
               signature(p.error)+' | '+JSON.stringify(safeResult(p.result))+' |');
           }
+          text.push('','### Sanitized error vocabulary');
+          for(const p of parts.filter(p=>p.ok===false)){
+            text.push(safeReason(p.name)+': '+skeleton(p.error));
+          }
           text.push('','### Import-run status counts');
           for(const x of rows[1].results||[]) {
             if(!Number.isSafeInteger(x.n) || x.n<0)throw Error('invalid aggregate');
@@ -120,7 +184,13 @@ jobs:
           text.push('','### Failed import attempts (categories only)');
           for(const x of rows[2].results||[]) {
             text.push(safeType(x.source_type)+' / '+safeReason(x.status)+
-              ': '+signature(x.error_json));
+              ': '+signature(x.error_json)+ ' / '+skeleton(x.error_json));
+          }
+          text.push('','### Failed normalizer product and cursor only');
+          for (const x of rows[3].results||[]) {
+            const gameType=['V75','V85','V86','GS75'].includes(x.game_type)?x.game_type:'unknown';
+            text.push(gameType+' cursor='+String(Number.isSafeInteger(x.cursor)?x.cursor:'?')+
+              ' error_length='+String(Number.isSafeInteger(x.error_length)?x.error_length:'?'));
           }
           const summary=text.join('\n')+'\n';
           process.stdout.write(summary);
