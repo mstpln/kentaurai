@@ -427,7 +427,7 @@ test('upcoming horse cards group Streck and Seger in header, show Pengar, yearly
   assert.match(rendered, /<small>Streck<\/small><strong>12\.5%<\/strong>/);
   assert.match(rendered, /<small>Seger<\/small><strong>25 %<\/strong>/);
   assert.match(plain(rendered), /Pengar: 425000 kr/);
-  assert.match(rendered, /Pengar:<\/span> <span class="p1-info-value">425000 kr<\/span><\/span><\/div><div class="p1-horse-info"><span class="p1-info-unit"><span class="p1-info-label">Förstapris median:<\/span> <span class="p1-info-value">60000 kr \(32 av 32 lopp\)<\/span><\/span><\/div><div class="p1-horse-info"><span class="p1-info-unit"><span class="p1-info-label">Intjänat median:<\/span> <span class="p1-info-value">8500 kr \(12 av 32 lopp\)/);
+  assert.match(rendered, /Pengar:<\/span> <span class="p1-info-value">425000 kr<\/span><\/span><\/div><div class="p1-horse-info"><span class="p1-info-unit"><span class="p1-info-label">Förstapris median:<\/span> <span class="p1-info-value">60000 kr<\/span><span class="p1-info-label"> \(32 av 32 lopp\)<\/span><\/span><\/div><div class="p1-horse-info"><span class="p1-info-unit"><span class="p1-info-label">Intjänat median:<\/span> <span class="p1-info-value">8500 kr<\/span><span class="p1-info-label"> \(12 av 32 lopp\)<\/span>/);
   const incomplete = context.card({
     raceEntryId:'entry-2', horseId:'horse-2', startNumber:2, horseName:'Testhäst',
     careerEarningsSek:235199, medianEarningsPerStartSek:7839,
