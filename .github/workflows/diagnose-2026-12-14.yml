@@ -63,12 +63,20 @@ jobs:
                 AND started_at < '2026-12-14T06:10:00Z'
                 AND status = 'failed'
               ORDER BY started_at DESC LIMIT 15;
+              SELECT COUNT(*) AS exact_missing_v75_pool,
+                COUNT(DISTINCT json_extract(metadata_json,'$.sourceRecordId')) AS source_count,
+                MAX(CAST(julianday(substr(json_extract(metadata_json,'$.externalId'),10,10))-julianday('2026-12-14') AS INTEGER)) AS round_days_ahead
+              FROM import_runs
+              WHERE source_type='official_live_normalize_auto'
+                AND started_at >= '2026-12-14T05:10:00Z'
+                AND started_at < '2026-12-14T06:10:00Z'
+                AND json_extract(error_json,'$.message')='official game.pools.V75 must be an object';
             " > "$report"
           REPORT="$report" node --input-type=module <<'NODE'
           import { readFileSync, appendFileSync } from 'node:fs';
           import { createHash } from 'node:crypto';
           const rows=JSON.parse(readFileSync(process.env.REPORT,'utf8'));
-          if(!Array.isArray(rows) || rows.length!==4 || rows.some(r=>r.success!==true))
+          if(!Array.isArray(rows) || rows.length!==5 || rows.some(r=>r.success!==true))
             throw Error('diagnostic read unavailable');
           const start=rows[0].results?.[0];
           if (!start || start.id!=='cron_20261214') throw Error('missing morning checkpoint');
@@ -192,6 +200,11 @@ jobs:
             text.push(gameType+' cursor='+String(Number.isSafeInteger(x.cursor)?x.cursor:'?')+
               ' error_length='+String(Number.isSafeInteger(x.error_length)?x.error_length:'?'));
           }
+          const confirmation=rows[4].results?.[0]||{};
+          text.push('','### Exact known-validator message match (aggregate only)',
+            'matching_failures='+String(Number(confirmation.exact_missing_v75_pool)||0)+
+            ' distinct_sources='+String(Number(confirmation.source_count)||0)+
+            ' round_days_ahead='+String(Number.isSafeInteger(confirmation.round_days_ahead)?confirmation.round_days_ahead:'unknown'));
           const summary=text.join('\n')+'\n';
           process.stdout.write(summary);
           appendFileSync(process.env.GITHUB_STEP_SUMMARY,summary);
