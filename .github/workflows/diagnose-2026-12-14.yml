@@ -1,0 +1,128 @@
+name: Diagnose Dec 14 morning import (read-only, sanitized)
+
+on:
+  push:
+    branches:
+      - diagnostics/cron-20261214
+    paths:
+      - '.github/workflows/diagnose-2026-12-14.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  diagnose:
+    runs-on: ubuntu-latest
+    timeout-minutes: 9
+    steps:
+      - name: Checkout reviewed source
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - name: Inspect Dec 14 orchestrator and stage errors (read-only)
+        shell: bash
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          test -n "$CLOUDFLARE_API_TOKEN"
+          test -n "$CLOUDFLARE_ACCOUNT_ID"
+          report="$RUNNER_TEMP/private-cron-diagnostic.json"
+          trap 'rm -f "$report"' EXIT
+          npx --yes wrangler@4.114.0 d1 execute kentaurai --remote --json \
+            --command "
+              SELECT id,status,error_count,started_at,finished_at,
+                json_extract(metadata_json,'$.activeStage') AS active_stage,
+                json_extract(metadata_json,'$.usagePressure') AS usage_pressure,
+                json_extract(metadata_json,'$.parts') AS parts,
+                error_json
+              FROM import_runs
+              WHERE id='cron_20261214' AND source_type='scheduled_orchestrator'
+              LIMIT 1;
+              SELECT source_type,status,COUNT(*) AS n
+              FROM import_runs
+              WHERE started_at >= '2026-12-14T05:10:00Z'
+                AND started_at < '2026-12-14T06:10:00Z'
+              GROUP BY source_type,status ORDER BY source_type,status;
+              SELECT source_type,status,error_json,metadata_json
+              FROM import_runs
+              WHERE started_at >= '2026-12-14T05:10:00Z'
+                AND started_at < '2026-12-14T06:10:00Z'
+                AND status = 'failed'
+              ORDER BY started_at DESC LIMIT 15;
+            " > "$report"
+          REPORT="$report" node --input-type=module <<'NODE'
+          import { readFileSync, appendFileSync } from 'node:fs';
+          import { createHash } from 'node:crypto';
+          const rows=JSON.parse(readFileSync(process.env.REPORT,'utf8'));
+          if(!Array.isArray(rows) || rows.length!==3 || rows.some(r=>r.success!==true))
+            throw Error('diagnostic read unavailable');
+          const start=rows[0].results?.[0];
+          if (!start || start.id!=='cron_20261214') throw Error('missing morning checkpoint');
+          const hash=s=>createHash('sha256').update(String(s)).digest('hex').slice(0,12);
+          const safeType=s=>/^(official_|xlabs_|scheduled_|manual_|post_race_|statistics_)/.test(s||'') ? s : 'other';
+          const signature=error=>{
+            if(error==null || error==='')return 'none';
+            const s=typeof error==='string'?error:JSON.stringify(error);
+            const allowed=[
+              [/no such column:\s*[A-Za-z0-9_]+/i,'d1_no_such_column'],
+              [/no such table:\s*[A-Za-z0-9_]+/i,'d1_no_such_table'],
+              [/no such index:\s*[A-Za-z0-9_]+/i,'d1_no_such_index'],
+              [/UNIQUE constraint failed/i,'d1_unique_violation'],
+              [/FOREIGN KEY constraint failed/i,'d1_foreign_key'],
+              [/CHECK constraint failed/i,'d1_check_violation'],
+              [/SQLITE_BUSY|database is locked/i,'d1_busy'],
+              [/D1_ERROR|SQLITE_ERROR/i,'d1_sql_error'],
+              [/HTTP\s*429|rate limit/i,'api_rate_limited'],
+              [/HTTP\s*401|HTTP\s*403/i,'api_auth_error'],
+              [/HTTP\s*5\d\d/i,'api_provider_5xx'],
+              [/timeout|timed out|time limit/i,'timeout'],
+              [/budget|workload|usage limit|safety stop/i,'budget_limit'],
+              [/sport|gallop|trotting/i,'sport_disqualification'],
+              [/calendar/i,'calendar_shape_or_fetch'],
+              [/race.*(differ|mismatch)|mismatch.*race/i,'race_id_mismatch'],
+              [/invalid.response|source.invalid|not valid json/i,'invalid_response'],
+              [/source.gap|source missing/i,'source_gap'],
+              [/normaliz|cursor/i,'normalization_issue'],
+              [/quota exceeded/i,'quota_limit']
+            ];
+            const kind=allowed.find(([re])=>re.test(s))?.[1]||'other_error';
+            return kind+' #'+hash(s);
+          };
+          const safeReason=s=>
+            /^[a-z][a-z0-9_]{1,65}$/.test(s||'') ? s : s ? 'opaque_reason_'+hash(s) : '-';
+          const wanted=['status','finalStatus','runCount','maxRuns','completedSources','sourceGaps','pausedByBudget','skippedGallopRounds','skippedUnverifiedSportRounds','failureCount','failedCount','attemptCount','done'];
+          const safeResult=r=>Object.fromEntries(wanted.filter(k=>r&&Object.hasOwn(r,k))
+            .map(k=>[k,(typeof r[k]==='boolean'||Number.isSafeInteger(r[k])||
+               (typeof r[k]==='string'&&/^[a-z_]{1,40}$/.test(r[k])))?r[k]:'unknown']));
+          const parts=JSON.parse(start.parts||'[]');
+          const text=[
+            '## 2026-12-14 read-only morning failure diagnosis',
+            'Sanitized stage names, status, counts and error categories only. No raw responses, race identities or private data.',
+            '',
+            'orchestrator_status='+start.status+
+            ' errors='+start.error_count+
+            ' last_active_stage='+safeReason(start.active_stage)+
+            ' usage_pressure='+safeReason(JSON.parse(start.usage_pressure||'null')?.level),
+            '',
+            '| Stage | OK | Skipped | Reason | Error category | Result summary |',
+            '|---|---|---|---|---|---|'
+          ];
+          for(const p of parts) {
+            text.push('| '+safeReason(p.name)+' | '+String(p.ok===true)+' | '+
+              String(p.skipped===true)+' | '+safeReason(p.reason)+' | '+
+              signature(p.error)+' | '+JSON.stringify(safeResult(p.result))+' |');
+          }
+          text.push('','### Import-run status counts');
+          for(const x of rows[1].results||[]) {
+            if(!Number.isSafeInteger(x.n) || x.n<0)throw Error('invalid aggregate');
+            text.push(safeType(x.source_type)+' / '+safeReason(x.status)+': '+x.n);
+          }
+          text.push('','### Failed import attempts (categories only)');
+          for(const x of rows[2].results||[]) {
+            text.push(safeType(x.source_type)+' / '+safeReason(x.status)+
+              ': '+signature(x.error_json));
+          }
+          const summary=text.join('\n')+'\n';
+          process.stdout.write(summary);
+          appendFileSync(process.env.GITHUB_STEP_SUMMARY,summary);
+          NODE
