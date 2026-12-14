@@ -283,7 +283,7 @@ test('starter cards render verified scratch, handicap and equipment states rathe
   };
   vm.runInNewContext(code + ';globalThis.card=horseCard;globalThis.gear=equipmentLine;', context);
   const example = { raceEntryId:'entry-1', horseId:'horse-1', startNumber:3, horseName:'Luna Lane', sex:'sto', age:6, trainerName:'Test Trainer', driverName:'Test Driver', lane:3 };
-  const normal = context.card(example, {}, {}, false);
+  const normal = context.card(example, {}, { startMethod: 'volt' }, false);
   assert.match(normal, /Luna Lane/);
   assert.match(normal, /s6 \(Test Trainer\)/);
   assert.match(normal, /p1-horse-metric-sub" data-p1-form-sequence="horse-1"/);
@@ -297,10 +297,13 @@ test('starter cards render verified scratch, handicap and equipment states rathe
     'the remaining divider sits below the facts rows');
   assert.ok(normal.lastIndexOf('p1-horse-separator')<normal.indexOf('p1-horse-stats'),
     'the existing divider remains before the bottom statistics row');
-  assert.match(normalText, /Spår: 3/);
+  assert.match(normal, /Vagn:<\/span> <span class="p1-info-value">–<\/span><\/span><span class="p1-info-unit"><span class="p1-info-label">Spår:<\/span> <span class="p1-info-value">3<\/span><\/span><\/div>/);
   assert.match(normalText, /Skor: –/);
   assert.match(normalText, /Vagn: –/);
   assert.doesNotMatch(normal, /STRUKEN|p1-handicap-badge|p1-equipment-changed/);
+
+  const autoCard = context.card(example, {}, { startMethod: 'auto' }, false);
+  assert.doesNotMatch(autoCard, /Spår:/, 'autostart cards omit Spår because start number equals lane');
 
   const scratch = context.card({ ...example, scratched:true, handicapM:20 }, {}, {}, false);
   assert.match(scratch, /p1-scratched-label">STRUKEN/);
@@ -532,13 +535,15 @@ test('upcoming horse cards group Streck and Seger in header, show Pengar, yearly
 
 test('delayed round request cannot overwrite the selected round or render a stale error',async()=>{
   const html=enhancePhase1Html('<html><head></head><body></body></html>',{asOfDate:'2099-12-12'});
+  const trackNames=html.match(/function roundTrackNames\([\s\S]*?(?=async function openRound\()/)?.[0];
   const code=html.match(/async function openRound[\s\S]*?(?=function roundDraft\()/)?.[0];
+  assert.ok(trackNames&&code);
   const pending=new Map(),rendered=[];
   const context={phase1Api:{upcomingRound:id=>new Promise((resolve,reject)=>pending.set(id,{resolve,reject}))},
     renderRound:()=>rendered.push(context.readActive().id),
     document:{getElementById:()=>{throw Error('stale request must not render an error')}},
     demoEnabled:false,demoRounds:[],expandedHorses:new Set()};
-  vm.runInNewContext('let activeRound=null,activeLeg=1,roundToken=0;'+code+';globalThis.open=openRound;globalThis.readActive=()=>activeRound;',context);
+  vm.runInNewContext('let activeRound=null,activeLeg=1,roundToken=0;'+trackNames+code+';globalThis.open=openRound;globalThis.readActive=()=>activeRound;',context);
   const old=context.open('old'),next=context.open('new');
   pending.get('new').resolve({id:'new',gameType:'V75',legs:[]});await next;
   pending.get('old').resolve({id:'old',gameType:'V86',legs:[]});await old;
@@ -547,6 +552,25 @@ test('delayed round request cannot overwrite the selected round or render a stal
   pending.get('last').resolve({id:'last',gameType:'V75',legs:[]});await last;
   pending.get('rejected').reject(Error('synthetic'));await rejected;
   assert.equal(context.readActive().id,'last');
+});
+
+test('V86 round detail title combines unique leg tracks; single-track games keep one track',()=>{
+  const html=enhancePhase1Html('<html><head></head><body></body></html>');
+  const code=html.match(/function roundTrackNames\([\s\S]*?(?=async function openRound\()/)?.[0];
+  assert.ok(code);
+  const context={};
+  vm.runInNewContext(code+';globalThis.roundTrackNames=roundTrackNames;',context);
+  assert.equal(context.roundTrackNames({gameType:'V86',legs:[
+    {trackName:'Solvalla'},{trackName:'Bjerke'},{trackName:'Bjerke'},{trackName:'Solvalla'}
+  ]}),'Bjerke · Solvalla');
+  assert.equal(context.roundTrackNames({gameType:'V75',legs:[
+    {trackName:'Solvalla'},{trackName:'Solvalla'}
+  ]}),'Solvalla');
+  assert.equal(context.roundTrackNames({gameType:'GS75',legs:[
+    {track_name:'Boden'},{track_name:'Boden'}
+  ]}),'Boden');
+  assert.equal(context.roundTrackNames({gameType:'V86',trackNames:'Bjerke · Solvalla',legs:[]}),
+    'Bjerke · Solvalla','the explicit round track list takes precedence');
 });
 
 test('explicit pending profile history never counts as a completed start',()=>{
