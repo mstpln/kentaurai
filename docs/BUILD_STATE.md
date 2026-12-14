@@ -8,7 +8,8 @@
 - Proposed patch treats an absent game-level betting pool as null and
   normalizes verified starter identities, races, legs and horse facts anyway.
   Later market snapshots enrich the same normalized entries idempotently.
-  Malformed non-null pool objects still fail strict validation.
+  Malformed non-null pool objects still fail strict validation; their archived
+  sources become typed game_pool_unverified gaps rather than repeated failures.
 - If the provider has not published a leg's starts, the source becomes a
   typed startlist_unavailable gap until a new snapshot arrives. This avoids
   infinite retries and makes zero extra API polling calls.

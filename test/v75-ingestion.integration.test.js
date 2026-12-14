@@ -570,3 +570,31 @@ test('missing pools are not fabricated, and malformed published pool data or gal
   race.races[0].sport='gallop';
   assert.throws(()=>validateOfficialGamePayload(race),/requires trotting races/);
 });
+
+
+test('unexpected non-object ATG pools are preserved as a typed source gap, not retried until the failure cap',async()=>{
+  for(const badPool of [[],{V75:[]}]){
+    const {env,db}=createTestEnv();
+    const game=syntheticGame('V75');
+    game.status='upcoming';
+    game.pools=badPool;
+    const captured=await captureUpcomingOfficialGames(env,PREVIOUS_DAY+'T05:15:00Z',{
+      includeToday:false,daysAhead:1,
+      fetchImpl:async url=>{
+        if(url.endsWith('/calendar/day/'+DATE))return response(calendarFor([game]));
+        if(url.endsWith('/games/'+game.id))return response(game);
+        throw new Error('unexpected synthetic provider request');
+      }
+    });
+    assert.equal(captured.failureCount,0);
+    const skipped=await normalizeNextPendingOfficialGame(env);
+    assert.equal(skipped.status,'source_gap');
+    assert.equal(skipped.sourceGap.gap.code,'game_pool_unverified');
+    const source=db.prepare('SELECT quality_status,metadata_json FROM source_records WHERE external_id=?').get('game:'+game.id);
+    assert.equal(source.quality_status,'captured_source_gap');
+    assert.equal(JSON.parse(source.metadata_json).sourceGap.code,'game_pool_unverified');
+    assert.equal(db.prepare('SELECT COUNT(*) AS n FROM game_rounds').get().n,0);
+    assert.equal((await normalizeNextPendingOfficialGame(env)).status,'idle');
+    assert.equal(db.prepare("SELECT COUNT(*) AS n FROM import_runs WHERE source_type='official_live_normalize_auto' AND status='failed'").get().n,0);
+  }
+});
