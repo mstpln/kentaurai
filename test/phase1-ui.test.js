@@ -256,11 +256,11 @@ test('upcoming horse cards present scratch and handicap states without hiding th
   assert.match(html, /STRUKEN/);
   assert.match(html, /p1-handicap-badge/);
   assert.match(html, /m tillägg/);
-  assert.match(html, /Spår: /);
+  assert.match(html, /Spår:/);
   assert.match(html, /p1-horse-metric-sub/);
-  assert.match(html, /Kusk: /);
-  assert.match(html, /Skor: /);
-  assert.match(html, /Vagn: /);
+  assert.match(html, /Kusk:/);
+  assert.match(html, /Skor:/);
+  assert.match(html, /Vagn:/);
   assert.match(html, /p1-horse-separator/);
   assert.match(html, /align-items:baseline/);
   assert.match(html, /p1-horse-stats/);
@@ -287,17 +287,19 @@ test('starter cards render verified scratch, handicap and equipment states rathe
   assert.match(normal, /Luna Lane/);
   assert.match(normal, /s6 \(Test Trainer\)/);
   assert.match(normal, /p1-horse-metric-sub" data-p1-form-sequence="horse-1"/);
+  const stripTags = (s) => s.replace(/<[^>]+>/g, '');
+  const normalText = stripTags(normal);
   const dividers=normal.match(/<div class="p1-horse-separator" aria-hidden="true"><\/div>/g)||[];
   assert.equal(dividers.length,1,'the colored horse header replaces the upper divider, leaving one divider before the statistics row');
-  assert.match(normal, /p1-horse-top[\s\S]*?Luna Lane[\s\S]*?Test Trainer[\s\S]*?p1-horse-body[\s\S]*?Kusk: Test Driver/,
+  assert.match(normal, /p1-horse-top[\s\S]*?Luna Lane[\s\S]*?Test Trainer[\s\S]*?p1-horse-body[\s\S]*?Kusk:[\s\S]*?Test Driver/,
     'the facts body immediately follows the colored horse header without an upper divider');
-  assert.ok(normal.indexOf('Kusk: Test Driver')<normal.indexOf('p1-horse-separator'),
+  assert.ok(normal.indexOf('Test Driver')<normal.indexOf('p1-horse-separator'),
     'the remaining divider sits below the facts rows');
   assert.ok(normal.lastIndexOf('p1-horse-separator')<normal.indexOf('p1-horse-stats'),
     'the existing divider remains before the bottom statistics row');
-  assert.match(normal, /Spår: 3/);
-  assert.match(normal, /Skor: –/);
-  assert.match(normal, /Vagn: –/);
+  assert.match(normalText, /Spår: 3/);
+  assert.match(normalText, /Skor: –/);
+  assert.match(normalText, /Vagn: –/);
   assert.doesNotMatch(normal, /STRUKEN|p1-handicap-badge|p1-equipment-changed/);
 
   const scratch = context.card({ ...example, scratched:true, handicapM:20 }, {}, {}, false);
@@ -309,7 +311,7 @@ test('starter cards render verified scratch, handicap and equipment states rathe
     barefootFront:true, barefootRear:false, sulkyType:'american',
     change:{ shoesFrontChanged:true, shoesRearChanged:false, sulkyTypeChanged:true }
   } }, {}, {}, false);
-  assert.match(verified, /Vagn: <span class="p1-equipment-changed">Am\./);
+  assert.match(verified, /Vagn:<\/span> <span class="p1-info-value p1-equipment-changed">Am\./);
   assert.match(verified, /aria-label="Barfota"/);
   assert.match(verified, /aria-label="Skor på"/);
   assert.match(verified, /p1-equipment-changed/);
@@ -420,11 +422,12 @@ test('upcoming horse cards group Streck and Seger in header, show Pengar, yearly
     matchingWinRecord: { value: '1.13,1', distanceGroup: '2140', startMethod: 'auto', raceEntryId: 'win-entry-1', placing: 1, trackName: 'Solvalla', year: 2026 }
   }, { id: 'round-1', gameType: 'V75', roundDate: '2026-12-12' }, { startMethod: 'auto' }, false);
 
+  const plain = (s) => s.replace(/<[^>]+>/g, '');
   assert.match(rendered, /data-p1-horse-select="4"/);
   assert.match(rendered, /<small>Streck<\/small><strong>12\.5%<\/strong>/);
   assert.match(rendered, /<small>Seger<\/small><strong>25 %<\/strong>/);
-  assert.match(rendered, /Pengar: 425000 kr/);
-  assert.match(rendered, /Pengar: 425000 kr<\/span><span class="p1-info-unit">Förstapris median: 60000 kr \(32 av 32 lopp\)<\/span><span class="p1-info-unit">Intjänat median: 8500 kr \(12 av 32 lopp\)/);
+  assert.match(plain(rendered), /Pengar: 425000 kr/);
+  assert.match(rendered, /Pengar:<\/span> <span class="p1-info-value">425000 kr<\/span><\/span><\/div><div class="p1-horse-info"><span class="p1-info-unit"><span class="p1-info-label">Förstapris median:<\/span> <span class="p1-info-value">60000 kr \(32 av 32 lopp\)<\/span><\/span><\/div><div class="p1-horse-info"><span class="p1-info-unit"><span class="p1-info-label">Intjänat median:<\/span> <span class="p1-info-value">8500 kr \(12 av 32 lopp\)/);
   const incomplete = context.card({
     raceEntryId:'entry-2', horseId:'horse-2', startNumber:2, horseName:'Testhäst',
     careerEarningsSek:235199, medianEarningsPerStartSek:7839,
@@ -432,9 +435,9 @@ test('upcoming horse cards group Streck and Seger in header, show Pengar, yearly
     firstPrizeCoverage:{knownStarts:3,careerStarts:30,complete:false},earningsCoverage:{knownStarts:3,careerStarts:30,complete:false},
     yearStats:{prevYear:null,currentYear:null}
   }, {id:'round-1',gameType:'V75',roundDate:'2026-12-12'}, {startMethod:'volt'}, false);
-  assert.match(incomplete, /Förstapris median: 60000 kr \(3 av 30 lopp\)/,
+  assert.match(plain(incomplete), /Förstapris median: 60000 kr \(3 av 30 lopp\)/,
     'one verified known-race sample is displayed together with its actual coverage');
-  assert.match(incomplete, /Intjänat median: 7839 kr \(3 av 30 lopp\)/);
+  assert.match(plain(incomplete), /Intjänat median: 7839 kr \(3 av 30 lopp\)/);
   for (const [known,expected] of [
     [1,'100000 kr (1 av 32 lopp)'],
     [30,'100000 kr (30 av 32 lopp)'],
@@ -444,19 +447,19 @@ test('upcoming horse cards group Streck and Seger in header, show Pengar, yearly
       startNumber:known,horseName:'Synthetic Sample',medianFirstPrizeSek:100000,
       firstPrizeCoverage:{knownStarts:known,careerStarts:32,complete:known===32}},
       {id:'round-1',gameType:'V75',roundDate:'2026-12-12'}, {startMethod:'auto'}, false);
-    assert.ok(sampled.includes('Förstapris median: '+expected),
+    assert.ok(plain(sampled).includes('Förstapris median: '+expected),
       'always report the mean and observed sample, even for one known prize');
   }
-  assert.match(incomplete, /2025: –/);
-  assert.match(incomplete, /2026: –/);
+  assert.match(plain(incomplete), /2025: –/);
+  assert.match(plain(incomplete), /2026: –/);
   const sourceConflictCard = context.card({
     raceEntryId:'entry-conflict', horseId:'horse-conflict', startNumber:5, horseName:'Synthetic Horse B',
     careerEarningsSek:256123, careerWinRate:null, medianEarningsPerStartSek:null,
     medianFirstPrizeSek:null, firstPrizeCoverage:{knownStarts:6,careerStarts:null,complete:false},
     yearStats:{prevYear:null,currentYear:null}
   }, {id:'round-1',gameType:'V75',roundDate:'2026-12-12'}, {startMethod:'auto'}, false);
-  assert.match(sourceConflictCard, /Förstapris median: – \(6 lopp med uppgift\)<\/span>/);
-  assert.match(sourceConflictCard, /Intjänat median: –<\/span>/);
+  assert.match(plain(sourceConflictCard), /Förstapris median: – \(6 lopp med uppgift\)/);
+  assert.match(plain(sourceConflictCard), /Intjänat median: –/);
   assert.match(sourceConflictCard, /<small>Seger<\/small><strong>–<\/strong>/);
   assert.doesNotMatch(sourceConflictCard, /6 av 2 lopp|6 av null lopp/);
 
@@ -466,10 +469,10 @@ test('upcoming horse cards group Streck and Seger in header, show Pengar, yearly
     firstPrizeCoverage:{knownStarts:0,careerStarts:20,complete:false},
     medianFirstPrizeSek:null
   }, {id:'round-1',gameType:'V75',roundDate:'2026-12-12'}, {startMethod:'auto'}, false);
-  assert.match(missingPlacings, /2026: 8 \(0-–-–\)/,
+  assert.match(plain(missingPlacings), /2026: 8 \(0-–-–\)/,
     'a source that knows year starts but not individual placings must not fabricate zero placements');
-  assert.match(rendered, /2025: 14 \(5-2-0\)/);
-  assert.match(rendered, /2026: 7 \(1-3-0\)/);
+  assert.match(plain(rendered), /2025: 14 \(5-2-0\)/);
+  assert.match(plain(rendered), /2026: 7 \(1-3-0\)/);
   const restored = context.card({
     raceEntryId:'entry-restored',horseId:'horse-restored',startNumber:6,horseName:'Synthetic Horse Restored',
     careerEarningsSek:328900,careerMoneySourceConflict:true,careerWinRate:null,
@@ -477,17 +480,17 @@ test('upcoming horse cards group Streck and Seger in header, show Pengar, yearly
     firstPrizeCoverage:{knownStarts:3,careerStarts:null,complete:false},
     yearStats:{prevYear:null,currentYear:{year:2026,starts:4,wins:1,seconds:1,thirds:0,partial:true}}
   }, {id:'round-1',gameType:'V75',roundDate:'2026-12-12'}, {startMethod:'volt'}, false);
-  assert.match(restored, /Pengar: 328900 kr/);
+  assert.match(plain(restored), /Pengar: 328900 kr/);
   assert.match(restored, /Motstridiga officiella belopp/);
-  assert.match(restored, /2026: minst 4 \(1-1-0\)/);
+  assert.match(plain(restored), /2026: minst 4 \(1-1-0\)/);
   const disputed=context.card({raceEntryId:'entry-disputed',horseId:'horse-disputed',startNumber:7,
     yearStats:{prevYear:{year:2025,starts:4,wins:4,seconds:0,thirds:0,partial:true}},
     annualSourceConflicts:{prevYear:{official:{year:2025,starts:12,wins:3,seconds:2,thirds:1},knownMinimum:{year:2025,starts:4,wins:4,seconds:0,thirds:0},reason:'podium_below_known'}}},
     {id:'round-1',gameType:'V75',roundDate:'2026-12-12'},{startMethod:'auto'},false);
-  assert.match(disputed,/2025: minst 4 \(4-0-0\)/);
+  assert.match(plain(disputed),/2025: minst 4 \(4-0-0\)/);
   assert.match(disputed,/Motstridig årsstatistik/);
   assert.match(disputed,/ATG 2025: 12 \(3-2-1\)/);
-  assert.match(restored, /Intjänat median: –/);
+  assert.match(plain(restored), /Intjänat median: –/);
   assert.doesNotMatch(restored, /3 av null lopp/);
 
   assert.match(rendered, /<small>Rekord alla<\/small><strong>1\.12,4<\/strong>/);
@@ -574,4 +577,40 @@ test('expanded horse cards use the round-scoped history and guard collapse/reope
   pending[0]({id:'stale'});await old;
   assert.deepEqual(rendered,[['previous','fresh']]);
   assert.equal(attributes['aria-expanded'],'true');
+});
+
+test('leg selector tabs display track name only for V86 rounds and omit it for V75 and GS75', () => {
+  const html = enhancePhase1Html('<html><head></head><body></body></html>');
+  const helpers = html.match(/const esc1=[\s\S]*?(?=const storedRead=)/)?.[0];
+  const fn = html.match(/function renderLegTabsMarkup[\s\S]*?(?=function couponBarMarkup\()/)?.[0];
+  assert.ok(helpers && fn);
+  const context = {
+    activeLeg: 1,
+    roundDraft: (r) => ({ legs: Array.from({ length: r.gameType === 'V86' ? 8 : 7 }, () => []) }),
+    legCount1: (type) => (type === 'V86' ? 8 : 7),
+    method1: (m) => (m === 'auto' ? 'Auto' : 'Volt')
+  };
+  vm.runInNewContext(helpers + fn + ';globalThis.renderTabs=renderLegTabsMarkup;', context);
+
+  const v86Html = context.renderTabs({
+    gameType: 'V86',
+    legs: [
+      { number: 1, distanceM: 1640, startMethod: 'auto', trackName: 'Solvalla' },
+      { number: 2, distanceM: 2140, startMethod: 'volt', trackName: 'Åby' }
+    ]
+  });
+  assert.match(v86Html, /<strong>V86-1<\/strong><span class="p1-leg-track">Solvalla<\/span><span>1640 m · Auto<\/span>/);
+  assert.match(v86Html, /<strong>V86-2<\/strong><span class="p1-leg-track">Åby<\/span><span>2140 m · Volt<\/span>/);
+
+  const v75Html = context.renderTabs({
+    gameType: 'V75',
+    legs: [{ number: 1, distanceM: 2140, startMethod: 'auto', trackName: 'Solvalla' }]
+  });
+  assert.doesNotMatch(v75Html, /p1-leg-track|Solvalla/);
+
+  const gs75Html = context.renderTabs({
+    gameType: 'GS75',
+    legs: [{ number: 1, distanceM: 2140, startMethod: 'volt', trackName: 'Boden' }]
+  });
+  assert.doesNotMatch(gs75Html, /p1-leg-track|Boden/);
 });
