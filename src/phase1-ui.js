@@ -341,18 +341,18 @@ function horseCard(e,round,leg,isDemo){
     if(Number.isSafeInteger(career)&&career>0)return ' ('+known+' av '+career+' lopp)';
     return known>0?' ('+known+' lopp med uppgift)':'';
   };
-  const displayMedian=(value,coverage)=>(value==null?'–'
-    :(typeof moneyWhole1==='function'?moneyWhole1(value):Math.round(Number(value))+' kr'))
-    +medianCoverageText(coverage);
-  const firstPrizeMedian=displayMedian(e.medianFirstPrizeSek,e.firstPrizeCoverage);
-  const earningsMedian=displayMedian(e.medianEarningsPerStartSek,e.earningsCoverage);
+  const renderMedianHtml=(value,coverage)=>{
+    const amount=value==null?'–':(typeof moneyWhole1==='function'?moneyWhole1(value):Math.round(Number(value))+' kr');
+    const cov=medianCoverageText(coverage);
+    return '<span class="p1-info-value">'+esc1(amount)+'</span>'+(cov?'<span class="p1-info-label">'+esc1(cov)+'</span>':'');
+  };
  const infoPair=(lbl,valHtml)=>'<span class="p1-info-unit"><span class="p1-info-label">'+lbl+'</span> <span class="p1-info-value">'+valHtml+'</span></span>';
  const line2='<div class="p1-horse-info">'+infoPair('Kusk:',esc1(e.driverName||e.driver_name||e.driver?.name||'Okänd kusk'))+equipmentLine(e)+'</div>';
   const sourceConflict=e.careerMoneySourceConflict
     ?'<span class="p1-money-conflict" role="note" title="Officiella källor har motstridiga karriärbelopp; den mest relevanta källan visas." aria-label="Motstridiga officiella belopp"> ⚠</span>':'';
   const line3='<div class="p1-horse-info">'+infoPair('Spår:',lane)+infoPair('Pengar:',esc1(pengarVal)+sourceConflict)+(hasHandicap?'<span class="p1-handicap-badge">+'+esc1(handicap)+' m tillägg</span>':'')+'</div>';
-  const line3FirstPrize='<div class="p1-horse-info">'+infoPair('Förstapris median:',esc1(firstPrizeMedian))+'</div>';
-  const line3Earnings='<div class="p1-horse-info">'+infoPair('Intjänat median:',esc1(earningsMedian))+'</div>';
+  const line3FirstPrize='<div class="p1-horse-info"><span class="p1-info-unit"><span class="p1-info-label">Förstapris median:</span> '+renderMedianHtml(e.medianFirstPrizeSek,e.firstPrizeCoverage)+'</span></div>';
+  const line3Earnings='<div class="p1-horse-info"><span class="p1-info-unit"><span class="p1-info-label">Intjänat median:</span> '+renderMedianHtml(e.medianEarningsPerStartSek,e.earningsCoverage)+'</span></div>';
  const roundYear=Number(String(round?.roundDate||'').slice(0,4))||new Date().getFullYear();
  const fmtYr=(stat,yr)=>typeof yearStatText==='function'?yearStatText(stat,yr):(stat&&stat.starts!=null?yr+': '+(stat.partial?'minst ':'')+stat.starts+' ('+(stat.wins==null?'–':stat.wins)+'-'+(stat.seconds==null?'–':stat.seconds)+'-'+(stat.thirds==null?'–':stat.thirds)+')':yr+': –');
  const renderYear=(stat,year,conflict)=>{
