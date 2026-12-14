@@ -63,7 +63,9 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
   background-color:#FFFFFF!important;border-color:#DCE2F0!important;color:#0A0047!important
 }
 .search::placeholder{color:#6E7491!important}
-.p1-horse .p1-expand-btn{background:transparent!important;border:0!important;box-shadow:none!important;border-radius:0;padding:0;display:grid;place-items:center;font-size:14px;line-height:1}
+.p1-horse .p1-expand-btn{background:transparent!important;border:0!important;box-shadow:none!important;border-radius:0;padding:1px 0 0;display:flex;align-items:flex-start;justify-content:center;font-size:14px;line-height:1}
+.p1-horse .p1-expand-btn .p1-expand-chevron{display:block;width:11px;height:7px;transition:transform .15s ease}
+.p1-horse .p1-expand-btn[aria-expanded="true"] .p1-expand-chevron{transform:rotate(180deg)}
 .search:focus,.p1-button:focus,.p1-input:focus,.p1-select:focus,.p1-textarea:focus{border-color:#1A8CFF!important}
 .search-prefix,.search-clear,.logout,.back,.settings-button{color:#545A75!important}
 .search-divider{background:#DCE2F0!important}
@@ -192,6 +194,18 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
 [data-p1-game-theme="GS75"] .p1-coupon-bar.has-picks{border-color:#037958!important}
 [data-p1-game-theme="GS75"] .p1-coupon-bar .p1-chip.demo{background:#EDF8F4!important;border-color:#037958!important;color:#15614E!important}
 [data-p1-game-theme="GS75"] .p1-horse-selected{background:linear-gradient(180deg,#F2FBF7 0%,#E2F4EC 100%)!important;border-color:#037958!important;box-shadow:0 0 0 1px rgba(3,121,88,.18)!important}
+.p1-horse-top,[data-p1-game-theme="V75"] .p1-horse-top{background:linear-gradient(180deg,#026CC5 0%,#0E4899 100%)!important;color:#FFFFFF!important}
+[data-p1-game-theme="V86"] .p1-horse-top{background:linear-gradient(180deg,#933A8F 0%,#7A2B7D 100%)!important;color:#FFFFFF!important}
+[data-p1-game-theme="GS75"] .p1-horse-top{background:linear-gradient(180deg,#037958 0%,#15614E 100%)!important;color:#FFFFFF!important}
+.p1-horse-top .p1-horse-num,.p1-horse-top .p1-horse-name,.p1-horse-top .p1-note-dot,
+.p1-horse-top .p1-horse-headline-metric strong,.p1-horse .p1-horse-top .p1-horse-headline-metric.streck strong,
+.p1-horse .p1-horse-top .p1-expand-btn{color:#FFFFFF!important}
+.p1-horse-top .p1-horse-meta,.p1-horse-top .p1-horse-headline-metric small{color:rgba(255,255,255,.84)!important}
+.p1-horse-selected .p1-horse-top .p1-horse-num,[data-p1-game-theme="V75"] .p1-horse-selected .p1-horse-top .p1-horse-num{background:#FFFFFF!important;color:#0E4899!important}
+[data-p1-game-theme="V86"] .p1-horse-selected .p1-horse-top .p1-horse-num{background:#FFFFFF!important;color:#7A2B7D!important}
+[data-p1-game-theme="GS75"] .p1-horse-selected .p1-horse-top .p1-horse-num{background:#FFFFFF!important;color:#15614E!important}
+.p1-horse-scratched .p1-horse-top .p1-horse-name{color:rgba(255,255,255,.72)!important;text-decoration:line-through}
+.p1-horse-stats .p1-horse-metric{border-left-color:#DCE2F0!important}
 .p1-notice,.notice{background:#EEF2FA!important;border-color:#CBD4E8!important;color:#2E3454!important}
 .p1-error,.error,.settings-result.error{background:#FFF1F1!important;border-color:#D92D20!important;color:#A30A12!important}
 .settings-result.success,.p1-settings-state{background:#EDF7F0!important;border-color:#B8D8C2!important;color:#28784B!important}

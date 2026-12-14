@@ -49,20 +49,23 @@ export const phase1Css = `
 }
 
 /* Upcoming starter cards: keep factual identifiers together above a separated KPI row. */
-.p1-horse-grid{display:block;padding:10px 12px}
-.p1-horse-top{display:flex;align-items:flex-start;justify-content:space-between;gap:8px;min-width:0}
-.p1-horse-select{display:flex;align-items:baseline;gap:6px;min-width:0;flex:1;flex-wrap:wrap;background:transparent;border:0;padding:0;margin:0;color:inherit;font:inherit;text-align:left;cursor:pointer}
+.p1-horse-grid{display:block;padding:0}
+.p1-horse-top{display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0;padding:10px 12px}
+.p1-horse-body{padding:10px 12px}
+.p1-horse-select{display:flex;align-items:flex-start;gap:7px;min-width:0;flex:1;flex-wrap:nowrap;background:transparent;border:0;padding:0;margin:0;color:inherit;font:inherit;text-align:left;cursor:pointer}
 .p1-horse-select:disabled{cursor:default}
+.p1-horse-title-stack{display:flex;flex-direction:column;gap:2px;min-width:0;flex:1}
+.p1-horse-name-row{display:flex;align-items:baseline;gap:6px;flex-wrap:wrap;min-width:0}
 .p1-horse-main{display:flex;align-items:baseline;gap:6px;min-width:0;flex:1;flex-wrap:wrap}
 .p1-horse-main .p1-horse-num,.p1-horse-select .p1-horse-num{display:inline-flex;align-items:center;justify-content:center;min-width:22px;height:22px;padding:0 5px;border-radius:6px;font-size:13px;line-height:1;flex:none;transition:background .12s,color .12s}
 .p1-horse-main .p1-horse-name,.p1-horse-select .p1-horse-name{font-size:14px;line-height:18px;overflow-wrap:anywhere;min-width:0;max-width:100%}
-.p1-horse-meta{font-size:10px;line-height:normal;color:var(--muted);white-space:nowrap;min-width:0;overflow:hidden;text-overflow:ellipsis;align-self:baseline}
-.p1-horse-top-right{display:flex;align-items:center;gap:10px;flex:none}
+.p1-horse-meta{display:block;font-size:10px;line-height:1.25;color:var(--muted);white-space:nowrap;min-width:0;max-width:100%;overflow:hidden;text-overflow:ellipsis}
+.p1-horse-top-right{display:flex;align-items:flex-start;gap:10px;flex:none}
 .p1-horse-headline-metrics{display:flex;align-items:center;gap:12px;flex:none}
 .p1-horse-headline-metric{text-align:right;min-width:44px}
 .p1-horse-headline-metric small{display:block;font-size:8px;line-height:1.1;letter-spacing:.03em;text-transform:uppercase;color:var(--muted);white-space:nowrap}
 .p1-horse-headline-metric strong{display:block;font-size:13px;line-height:1.25;margin-top:1px;font-weight:700;font-variant-numeric:tabular-nums;white-space:nowrap}
-.p1-horse-top .p1-expand-btn{flex:none;width:27px;height:27px;min-height:27px;align-self:center}
+.p1-horse-top .p1-expand-btn{flex:none;width:27px;height:27px;min-height:27px;align-self:flex-start}
 .p1-horse-info{display:flex;align-items:center;flex-wrap:wrap;gap:3px 10px;margin-top:3px;font-size:10px;line-height:15px;color:#bdb6ac}
 .p1-horse-years{font-variant-numeric:tabular-nums}
 .p1-info-unit{white-space:normal;min-width:0;max-width:100%;overflow-wrap:anywhere}
@@ -80,8 +83,9 @@ export const phase1Css = `
 .p1-horse-scratched .p1-horse-name{text-decoration:line-through;color:#b5a3a2}
 .p1-horse-scratched .p1-horse-info,.p1-horse-scratched .p1-horse-stats,.p1-horse-scratched .p1-horse-headline-metrics{opacity:.52}
 .p1-horse-separator{height:1px;background:var(--line);margin:10px 0}
-.p1-horse-stats{display:grid;grid-template-columns:minmax(0,1.25fr) repeat(3,minmax(0,1fr));gap:8px;align-items:start}
-.p1-horse-stats .p1-horse-metric{grid-row:auto;text-align:left;min-width:0}
+.p1-horse-stats{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:0;align-items:stretch}
+.p1-horse-stats .p1-horse-metric{grid-row:auto;text-align:center;min-width:0;padding:0 8px;border-left:1px solid var(--line)}
+.p1-horse-stats .p1-horse-metric:first-child{border-left:0}
 .p1-horse-stats .p1-horse-metric small{font-size:8px;letter-spacing:.02em;white-space:nowrap}
 .p1-horse-stats .p1-horse-metric strong{font-size:12px;margin-top:3px}
 .p1-horse-metric-sub{margin-top:2px;font-size:10px;line-height:1.25;white-space:normal;overflow-wrap:anywhere}
@@ -100,8 +104,9 @@ export const phase1Css = `
 .p1-coupon-msg{margin-top:8px;font-size:11px;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 @media(max-width:767px){
  .p1-legs[data-leg-count="7"]{grid-template-columns:repeat(4,minmax(0,1fr))}
- .p1-horse-grid{display:block;padding:10px 11px}
- .p1-horse-top{display:flex;gap:6px}
+ .p1-horse-grid{display:block;padding:0}
+ .p1-horse-top{display:flex;gap:6px;padding:9px 11px}
+ .p1-horse-body{padding:10px 11px}
  .p1-horse-main,.p1-horse-select{padding:0;grid-column:auto;grid-row:auto}
  .p1-horse-main .p1-horse-name,.p1-horse-select .p1-horse-name{font-size:13px}
  .p1-horse-main .p1-horse-num,.p1-horse-select .p1-horse-num{font-size:12px;min-width:20px;height:20px}
@@ -112,8 +117,9 @@ export const phase1Css = `
  .p1-horse-meta{font-size:10px}
  .p1-horse-info{font-size:10px}
  .p1-horse-top .p1-expand-btn{width:27px;height:27px;min-height:27px}
- .p1-horse-stats{display:grid;grid-template-columns:minmax(0,1.3fr) repeat(3,minmax(0,1fr));gap:5px;align-items:start}
- .p1-horse-stats .p1-horse-metric small{font-size:8px;white-space:normal}
+ .p1-horse-stats{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:0;align-items:stretch}
+ .p1-horse-stats .p1-horse-metric{padding:0 4px}
+ .p1-horse-stats .p1-horse-metric small{font-size:7.5px;white-space:normal}
  .p1-horse-stats .p1-horse-metric strong{font-size:11px}
  .p1-horse-metric-sub{font-size:9px}
  .p1-coupon-actions{display:grid;grid-template-columns:1fr 1fr}
@@ -121,11 +127,14 @@ export const phase1Css = `
  .p1-coupon-actions .p1-button{width:100%}
 }
 @media(max-width:360px){
- .p1-horse-grid{padding:9px 8px}
+ .p1-horse-grid{padding:0}
+ .p1-horse-top{padding:8px 8px}
+ .p1-horse-body{padding:9px 8px}
  .p1-horse-headline-metrics{gap:6px}
  .p1-horse-headline-metric strong{font-size:11px}
  .p1-horse-info{font-size:9px;gap:3px 6px}
- .p1-horse-stats .p1-horse-metric small{font-size:7px}
+ .p1-horse-stats .p1-horse-metric{padding:0 2px}
+ .p1-horse-stats .p1-horse-metric small{font-size:6.5px}
  .p1-horse-stats .p1-horse-metric strong{font-size:10px}
 }
 </style>`;

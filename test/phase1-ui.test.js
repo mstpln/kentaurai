@@ -288,11 +288,11 @@ test('starter cards render verified scratch, handicap and equipment states rathe
   assert.match(normal, /s6 \(Test Trainer\)/);
   assert.match(normal, /p1-horse-metric-sub" data-p1-form-sequence="horse-1"/);
   const dividers=normal.match(/<div class="p1-horse-separator" aria-hidden="true"><\/div>/g)||[];
-  assert.equal(dividers.length,2,'horse identity and statistics use the same divider component');
-  assert.match(normal, /p1-horse-top[\s\S]*?Luna Lane[\s\S]*?Test Trainer[\s\S]*?p1-horse-separator[\s\S]*?Kusk: Test Driver/,
-    'the first divider immediately follows the horse identity, age and trainer row');
-  assert.ok(normal.indexOf('p1-horse-separator')<normal.indexOf('Kusk: Test Driver'),
-    'the new divider is above the first facts row');
+  assert.equal(dividers.length,1,'the colored horse header replaces the upper divider, leaving one divider before the statistics row');
+  assert.match(normal, /p1-horse-top[\s\S]*?Luna Lane[\s\S]*?Test Trainer[\s\S]*?p1-horse-body[\s\S]*?Kusk: Test Driver/,
+    'the facts body immediately follows the colored horse header without an upper divider');
+  assert.ok(normal.indexOf('Kusk: Test Driver')<normal.indexOf('p1-horse-separator'),
+    'the remaining divider sits below the facts rows');
   assert.ok(normal.lastIndexOf('p1-horse-separator')<normal.indexOf('p1-horse-stats'),
     'the existing divider remains before the bottom statistics row');
   assert.match(normal, /Spår: 3/);
@@ -416,7 +416,8 @@ test('upcoming horse cards group Streck and Seger in header, show Pengar, yearly
       prevYear: { year: 2025, starts: 14, wins: 5, seconds: 2, thirds: 0 },
       currentYear: { year: 2026, starts: 7, wins: 1, seconds: 3, thirds: 0 }
     },
-    matchingRecord: { value: '1.12,4', distanceGroup: '2140', startMethod: 'auto' }
+    matchingRecord: { value: '1.12,4', distanceGroup: '2140', startMethod: 'auto' },
+    matchingWinRecord: { value: '1.13,1', distanceGroup: '2140', startMethod: 'auto', raceEntryId: 'win-entry-1', placing: 1, trackName: 'Solvalla', year: 2026 }
   }, { id: 'round-1', gameType: 'V75', roundDate: '2026-12-12' }, { startMethod: 'auto' }, false);
 
   assert.match(rendered, /data-p1-horse-select="4"/);
@@ -489,8 +490,16 @@ test('upcoming horse cards group Streck and Seger in header, show Pengar, yearly
   assert.match(restored, /Intjänat median: –/);
   assert.doesNotMatch(restored, /3 av null lopp/);
 
-  assert.match(rendered, /<small>Rekord<\/small><strong>1\.12,4<\/strong>/);
-  assert.doesNotMatch(rendered,/p1-record-context/,'unattributed snapshot record has no invented place or track');
+  assert.match(rendered, /<small>Rekord alla<\/small><strong>1\.12,4<\/strong>/);
+  assert.match(rendered, /<small>Rekord vinst<\/small><strong>1\.13,1<\/strong>/);
+  assert.ok(rendered.includes('<span class="p1-record-place p1-result-win">1</span> - Solvalla 2026'),
+    'verified win record displays its winning race context');
+  const unattributed = context.card({
+    raceEntryId: 'entry-unattr', horseId: 'horse-unattr', startNumber: 8, horseName: 'Unattributed',
+    matchingRecord: { value: '1.12,4', distanceGroup: '2140', startMethod: 'auto' }
+  }, { id: 'round-1', gameType: 'V75', roundDate: '2026-12-12' }, { startMethod: 'auto' }, false);
+  assert.doesNotMatch(unattributed,/p1-record-context/,'unattributed snapshot record has no invented place or track');
+  assert.match(unattributed, /<small>Rekord vinst<\/small><strong>–<\/strong>/, 'missing win record renders as unknown dash');
   for (const [placing,cssClass] of [[0,'p1-result-dq'],[1,'p1-result-win'],[2,''],[3,''],[4,'p1-result-dq'],[7,'p1-result-dq']]) {
     const highlighted=context.card({
       raceEntryId:'synthetic-'+placing,horseId:'horse-'+placing,startNumber:placing,horseName:'Synthetic Horse',
@@ -508,7 +517,9 @@ test('upcoming horse cards group Streck and Seger in header, show Pengar, yearly
     matchingRecord:{value:'1.10,2',raceEntryId:'known',placing:1,trackName:'Jägersro',year:null}},
     {id:'round-1',gameType:'V75',roundDate:'2026-12-12'},{startMethod:'auto'},false);
   assert.doesNotMatch(missingYear,/p1-record-context/,'no record year is guessed from the current round');
-  assert.match(missingYear,/<small>Rekord<\/small><strong>1\.10,2<\/strong>/,'the original time stays visible');
+  assert.match(missingYear,/<small>Rekord alla<\/small><strong>1\.10,2<\/strong>/,'the original time stays visible');
+  assert.match(html, /\.p1-horse-stats\{display:grid;grid-template-columns:repeat\(5,minmax\(0,1fr\)\);gap:0;align-items:stretch\}/);
+  assert.match(html, /\.p1-horse-stats \.p1-horse-metric\{grid-row:auto;text-align:center;min-width:0;padding:0 8px;border-left:1px solid var\(--line\)\}/);
 
   assert.match(html, /Bygg .*?-system/);
   assert.match(html, /'save-round-draft'/);

@@ -111,7 +111,7 @@ export async function readCurrentGameHorseFacts(env, round, leg, cutoff, entries
           const rec=parseOfficialRecord(value);
           if (rec) (declaration?.records ?? records).push({horse_id:row?.horse_id??null,start_method:rec.startMethod,
             distance_group:rec.distanceGroup,time_minutes:rec.timeMinutes,
-            time_seconds:rec.timeSeconds,time_tenths:rec.timeTenths});
+            time_seconds:rec.timeSeconds,time_tenths:rec.timeTenths,place:rec.place});
         } catch { /* Preserve the remaining verified fields. */ }
       }
     }

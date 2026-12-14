@@ -45,6 +45,8 @@ const previewTables = [
   ['editorial_signals', 'id'],
   ['editorial_items', 'id'],
   ['external_horse_stat_snapshots', 'id'],
+  ['horse_stat_snapshots', 'id'],
+  ['official_snapshot_source_sync', 'source_record_id'],
   ['horse_start_points', 'id'],
   ['track_profile_fact_observations', 'id'],
   ['track_first_turn_distances', 'id'],
@@ -306,12 +308,12 @@ if (!RESET_ONLY) {
         const finishRemainder = (finishSeconds % 60).toFixed(1).padStart(4, '0');
         insert('race_results', {
           race_entry_id:entry.id, placing, placing_text:String(placing),
-          finish_time:`${finishMin}:${finishRemainder}`, km_time:`${mm}:${ss}`,
+          finish_time:`${finishMin}:${finishRemainder}`, km_time:paceString(kmSeconds),
           prize_sek:placing === 1 ? 50000 : placing <= 3 ? 12000 : 0,
           gallop:placing === fieldSize && entry.score % 7 === 0 ? 1 : 0,
           disqualified:0, distance_behind_winner_m:placing === 1 ? 0 : (placing - 1) * (1.2 + (race.index % 4) / 10),
           official_odds:Number((1.6 + (entry.score % 50) / 5).toFixed(2)),
-          result_status:'synthetic_preview', source_record_id:sourceId
+          result_status:'official', source_record_id:sourceId
         });
       }
 
@@ -445,6 +447,91 @@ if (!RESET_ONLY) {
     }
   }
 
+  const officialPreviewSourceId = 'demo_preview_official_source';
+  const officialObservedAt = stamp(today, 0);
+  insert('source_records', {
+    id:officialPreviewSourceId, source_type:'official_provider',
+    external_id:'demo:preview:official',
+    source_url:'synthetic://kentaurai/preview/official-snapshots',
+    fetched_at:officialObservedAt, effective_at:officialObservedAt,
+    content_hash:'synthetic-preview-official-snapshots',
+    quality_status:'normalized_verified_subset', rights_status:'synthetic_preview',
+    metadata_json:JSON.stringify({ synthetic:true, label:'Local synthetic preview fixture.' })
+  });
+  insert('official_snapshot_source_sync', {
+    source_record_id:officialPreviewSourceId,
+    status:'complete'
+  });
+
+  const horseRaceStats = new Map();
+  for (const race of races) {
+    if (race.upcoming) continue;
+    const field = raceEntries.get(race.id) || [];
+    const ordered = [...field].sort((a, b) => a.score - b.score || a.id.localeCompare(b.id));
+    for (const entry of field) {
+      const scratched = !race.round && race.index % 13 === 0 && entry.lane === field.length - 1;
+      const historicUnverified = !race.round && race.index % 17 === 0 && entry.lane === 0;
+      if (scratched || historicUnverified) continue;
+      const placing = ordered.findIndex((item) => item.id === entry.id) + 1;
+      const cur = horseRaceStats.get(entry.horse.id) || { starts:0, wins:0, seconds:0, thirds:0 };
+      cur.starts += 1;
+      if (placing === 1) cur.wins += 1;
+      else if (placing === 2) cur.seconds += 1;
+      else if (placing === 3) cur.thirds += 1;
+      horseRaceStats.set(entry.horse.id, cur);
+    }
+  }
+
+  for (const [horseIndex, horse] of horses.entries()) {
+    const known = horseRaceStats.get(horse.id) || { starts:0, wins:0, seconds:0, thirds:0 };
+    const extraStarts = 8 + (horseIndex % 15);
+    const extraWins = horseIndex % 4;
+    const extraSeconds = (horseIndex + 1) % 3;
+    const extraThirds = (horseIndex + 2) % 3;
+    const lifeStarts = known.starts + extraStarts;
+    const lifeWins = known.wins + extraWins;
+    const lifeSeconds = known.seconds + extraSeconds;
+    const lifeThirds = known.thirds + extraThirds;
+    insert('horse_stat_snapshots', {
+      id:`demo_horse_stat_life_${horse.id}`,
+      horse_id:horse.id, observed_at:officialObservedAt,
+      snapshot_scope:'life', stat_year:null,
+      starts:lifeStarts, wins:lifeWins, seconds:lifeSeconds, thirds:lifeThirds,
+      source_record_id:officialPreviewSourceId,
+      quality_status:'verified_official_snapshot'
+    });
+    insert('normalized_observations', {
+      id:`demo_horse_money_${horse.id}`,
+      entity_type:'horse', entity_id:horse.id,
+      source_record_id:officialPreviewSourceId,
+      observed_at:officialObservedAt,
+      fields_json:JSON.stringify({ careerEarningsSek:85000 + horseIndex * 42500 }),
+      quality_status:'normalized_verified_subset'
+    });
+  }
+
+  for (const race of races) {
+    if (!race.upcoming) continue;
+    const field = raceEntries.get(race.id) || [];
+    for (const entry of field) {
+      insert('equipment', {
+        id:`demo_equipment_${entry.id}`, race_entry_id:entry.id,
+        shoes_front:entry.lane % 4 === 0 ? 'barefoot' : 'shod',
+        shoes_rear:entry.lane % 5 === 0 ? 'barefoot' : 'shod',
+        barefoot_front:entry.lane % 4 === 0 ? 1 : 0,
+        barefoot_rear:entry.lane % 5 === 0 ? 1 : 0,
+        sulky_type:entry.lane % 3 === 0 ? 'american' : 'vanlig',
+        exact_sulky:null, headgear:null, earplugs:null, other_equipment:null,
+        change_from_previous_json:JSON.stringify({
+          shoesFrontChanged:entry.lane % 4 === 0,
+          shoesRearChanged:false,
+          sulkyTypeChanged:entry.lane % 3 === 0
+        }),
+        verification_status:'reported', source_record_id:officialPreviewSourceId
+      });
+    }
+  }
+
   for (const [horseIndex, horse] of horses.entries()) {
     const sourceId = `demo_start_points_source_${horse.id}`;
     const observedAt = `${today}T12:00:00.000Z`;
@@ -557,7 +644,7 @@ if (!RESET_ONLY) {
           game_round_id:round.id, leg_number:leg, race_entry_id:entry.id,
           captured_at:stamp(round.date, 14 + (isUpcoming ? 0 : 1)),
           bet_percent:Number((percent * 100 / totalPercent).toFixed(3)),
-          market_rank:rank + 1, source_record_id:isUpcoming ? null : sourceId
+          market_rank:rank + 1, source_record_id:isUpcoming ? officialPreviewSourceId : sourceId
         });
         const formScore = 40 + ((entry.horseIndex * 11 + race.index) % 56);
         insert('analysis_entry_form_snapshots', {
