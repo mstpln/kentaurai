@@ -223,12 +223,13 @@ function roundDraft(round){
  return roundDrafts.get(key);
 }
 function renderLegTabsMarkup(r){
- const draft=roundDraft(r),count=legCount1(r.gameType);
+ const draft=roundDraft(r),count=legCount1(r.gameType),showTrack=String(r.gameType||'').trim().toUpperCase()==='V86';
  return '<div class="p1-legs" data-leg-count="'+count+'">'+Array.from({length:count},(_,i)=>{
   const l=(r.legs||[]).find(x=>Number(x.number||x.legNumber)===i+1)||{};
+  const track=showTrack&&l.trackName?'<span class="p1-leg-track">'+esc1(l.trackName)+'</span>':'';
   const picks=draft.legs[i]||[];
   const pickText=picks.length===1?'1 · SPIK':picks.length>1?picks.length+' valda':'';
-  return '<button type="button" class="p1-leg-tab '+(activeLeg===i+1?'active':'')+'" data-p1-leg="'+(i+1)+'"><strong>'+esc1(r.gameType)+'-'+(i+1)+'</strong><span>'+esc1((l.distanceM||l.distance_m||'–')+' m · '+method1(l.startMethod))+'</span>'+(pickText?'<span class="p1-leg-pick">'+esc1(pickText)+'</span>':'')+'</button>';
+  return '<button type="button" class="p1-leg-tab '+(activeLeg===i+1?'active':'')+'" data-p1-leg="'+(i+1)+'"><strong>'+esc1(r.gameType)+'-'+(i+1)+'</strong>'+track+'<span>'+esc1((l.distanceM||l.distance_m||'–')+' m · '+method1(l.startMethod))+'</span>'+(pickText?'<span class="p1-leg-pick">'+esc1(pickText)+'</span>':'')+'</button>';
  }).join('')+'</div>';
 }
 function couponBarMarkup(r){
@@ -298,12 +299,12 @@ function shoeMark(barefoot,shoes,changed){
 }
 function equipmentLine(e){
  const q=e.equipment||null;
- if(!q)return '<span class="p1-info-unit">Skor: –</span><span class="p1-info-unit">Vagn: –</span>';
+ if(!q)return '<span class="p1-info-unit"><span class="p1-info-label">Skor:</span> <span class="p1-info-value">–</span></span><span class="p1-info-unit"><span class="p1-info-label">Vagn:</span> <span class="p1-info-value">–</span></span>';
  const flags=q.change||{};
  const shoes=shoeMark(q.barefootFront,q.shoesFront,flags.shoesFrontChanged===true)+' '+shoeMark(q.barefootRear,q.shoesRear,flags.shoesRearChanged===true);
  const type=String(q.sulkyType||'').trim().toLowerCase();
  const sulky=type?(type.includes('american')||type.includes('amerik')?'Am.':type.includes('vanlig')||type.includes('regular')||type.includes('standard')?'Va.':esc1(q.sulkyType)):'–';
- return '<span class="p1-info-unit p1-equipment">Skor: <span class="p1-shoes">'+shoes+'</span></span><span class="p1-info-unit">Vagn: <span class="'+(flags.sulkyTypeChanged===true?'p1-equipment-changed':'')+'">'+sulky+'</span></span>';
+ return '<span class="p1-info-unit p1-equipment"><span class="p1-info-label">Skor:</span> <span class="p1-info-value p1-shoes">'+shoes+'</span></span><span class="p1-info-unit"><span class="p1-info-label">Vagn:</span> <span class="p1-info-value'+(flags.sulkyTypeChanged===true?' p1-equipment-changed':'')+'">'+sulky+'</span></span>';
 }
 function horseCard(e,round,leg,isDemo){
  const entryId=e.raceEntryId||e.race_entry_id||e.horseId||e.horse_id;
@@ -345,14 +346,20 @@ function horseCard(e,round,leg,isDemo){
     +medianCoverageText(coverage);
   const firstPrizeMedian=displayMedian(e.medianFirstPrizeSek,e.firstPrizeCoverage);
   const earningsMedian=displayMedian(e.medianEarningsPerStartSek,e.earningsCoverage);
- const line2='<div class="p1-horse-info"><span class="p1-info-unit">Kusk: '+esc1(e.driverName||e.driver_name||e.driver?.name||'Okänd kusk')+'</span>'+equipmentLine(e)+'</div>';
+ const infoPair=(lbl,valHtml)=>'<span class="p1-info-unit"><span class="p1-info-label">'+lbl+'</span> <span class="p1-info-value">'+valHtml+'</span></span>';
+ const line2='<div class="p1-horse-info">'+infoPair('Kusk:',esc1(e.driverName||e.driver_name||e.driver?.name||'Okänd kusk'))+equipmentLine(e)+'</div>';
   const sourceConflict=e.careerMoneySourceConflict
     ?'<span class="p1-money-conflict" role="note" title="Officiella källor har motstridiga karriärbelopp; den mest relevanta källan visas." aria-label="Motstridiga officiella belopp"> ⚠</span>':'';
-  const line3='<div class="p1-horse-info"><span class="p1-info-unit">Spår: '+lane+'</span><span class="p1-info-unit">Pengar: '+esc1(pengarVal)+sourceConflict+'</span><span class="p1-info-unit">Förstapris median: '+esc1(firstPrizeMedian)+'</span><span class="p1-info-unit">Intjänat median: '+esc1(earningsMedian)+'</span>'+(hasHandicap?'<span class="p1-handicap-badge">+'+esc1(handicap)+' m tillägg</span>':'')+'</div>';
+  const line3='<div class="p1-horse-info">'+infoPair('Spår:',lane)+infoPair('Pengar:',esc1(pengarVal)+sourceConflict)+(hasHandicap?'<span class="p1-handicap-badge">+'+esc1(handicap)+' m tillägg</span>':'')+'</div>';
+  const line3FirstPrize='<div class="p1-horse-info">'+infoPair('Förstapris median:',esc1(firstPrizeMedian))+'</div>';
+  const line3Earnings='<div class="p1-horse-info">'+infoPair('Intjänat median:',esc1(earningsMedian))+'</div>';
  const roundYear=Number(String(round?.roundDate||'').slice(0,4))||new Date().getFullYear();
  const fmtYr=(stat,yr)=>typeof yearStatText==='function'?yearStatText(stat,yr):(stat&&stat.starts!=null?yr+': '+(stat.partial?'minst ':'')+stat.starts+' ('+(stat.wins==null?'–':stat.wins)+'-'+(stat.seconds==null?'–':stat.seconds)+'-'+(stat.thirds==null?'–':stat.thirds)+')':yr+': –');
  const renderYear=(stat,year,conflict)=>{
-   const main=esc1(fmtYr(stat,year));
+   const full=fmtYr(stat,year);
+   const prefix=year+': ';
+   const valText=full.startsWith(prefix)?full.slice(prefix.length):full;
+   const main='<span class="p1-info-label">'+esc1(year)+':</span> <span class="p1-info-value">'+esc1(valText)+'</span>';
    if(!conflict)return main;
    return main+' <span class="p1-money-conflict" role="note" title="ATG:s årsstatistik och lagrade slutresultat motsäger varandra. Den lagrade historiken visas som ett minimum." aria-label="Motstridig årsstatistik"> ⚠ '+esc1('ATG '+fmtYr(conflict.official,year))+'</span>';
  };
@@ -367,7 +374,7 @@ function horseCard(e,round,leg,isDemo){
  const record=e.matchingRecord;
  const winRecord=e.matchingWinRecord;
  const stats=!horseId?'<div class="p1-small">Häst-ID saknas. Historik och form kan inte kopplas till starten.</div>':'<div class="p1-horse-stats">'+formMetric+metric('Första 200',pace1(e.first200??e.fastestFirst200?.value))+metric('Sista 400',pace1(e.last400??e.fastestLast400?.value))+metric('Rekord alla',pace1(record?.value??record),recordContextFor(record))+metric('Rekord vinst',pace1(winRecord?.value??winRecord),recordContextFor(winRecord))+'</div>';
- return '<article class="p1-horse'+(scratched?' p1-horse-scratched':'')+(selected?' p1-horse-selected':'')+'"><div class="p1-horse-grid"><div class="p1-horse-top">'+label+topRight+'</div><div class="p1-horse-body">'+line2+line3+line4+'<div class="p1-horse-separator" aria-hidden="true"></div>'+stats+'</div></div><div class="p1-expanded-host" data-p1-expanded="'+esc1(entryId)+'" '+(opened?'':'hidden')+'>'+(opened?'<div class="p1-loading-line"></div>':'')+'</div></article>';
+ return '<article class="p1-horse'+(scratched?' p1-horse-scratched':'')+(selected?' p1-horse-selected':'')+'"><div class="p1-horse-grid"><div class="p1-horse-top">'+label+topRight+'</div><div class="p1-horse-body">'+line2+line3+line3FirstPrize+line3Earnings+line4+'<div class="p1-horse-separator" aria-hidden="true"></div>'+stats+'</div></div><div class="p1-expanded-host" data-p1-expanded="'+esc1(entryId)+'" '+(opened?'':'hidden')+'>'+(opened?'<div class="p1-loading-line"></div>':'')+'</div></article>';
 }
 function metric(label,value,recordContext){
  const place=recordContext?.placing,track=recordContext?.trackName,year=recordContext?.year;

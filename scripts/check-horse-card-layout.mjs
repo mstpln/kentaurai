@@ -36,12 +36,12 @@ const card=context.render(horse,{id:'synthetic',gameType:'V75',roundDate:'2099-1
 const declared=context.render({...horse,horseId:null,horseName:'Declared <mare>',driverName:'Declared Driver'},
   {id:'synthetic',gameType:'V86',roundDate:'2099-12-19'},{startMethod:'auto'},false);
 assert.match(declared,/Declared &lt;mare&gt;/);
-assert.match(declared,/Kusk: Declared Driver/);
+assert.match(declared.replace(/<[^>]+>/g,''),/Kusk: Declared Driver/);
 assert.match(declared,/Häst-ID saknas/);
 assert.doesNotMatch(declared,/data-p1-horse-open|data-p1-note-indicator|data-p1-form-sequence/);
 assert.match(card,/data-p1-horse-open/);
-assert.match(card,/Förstapris median: [^<]+\(12 av 45 lopp\)/);
-assert.match(card,/Intjänat median: [^<]+\(10 av 45 lopp\)/);
+assert.match(card.replace(/<[^>]+>/g,''),/Förstapris median: [^\n]+\(12 av 45 lopp\)/);
+assert.match(card.replace(/<[^>]+>/g,''),/Intjänat median: [^\n]+\(10 av 45 lopp\)/);
 assert.doesNotMatch(card,/Förstapris snitt|Intjänat snitt/);
 assert.match(card,/p1-record-place p1-result-dq">0<\/span> - Synthetic Park 2099/);
 assert.match(card,/p1-record-place p1-result-win">1<\/span> - Synthetic Park 2099/);

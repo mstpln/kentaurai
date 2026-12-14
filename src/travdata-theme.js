@@ -142,7 +142,9 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
 .p1-leg-tab.active,.p1-number.selected,.stat-pill.active,.entity-detail-scope.active{
   background:linear-gradient(135deg,#2C9BFF 0%,#1480F5 100%)!important;border-color:#1A8CFF!important;color:#FFFFFF!important
 }
+.p1-leg-tab .p1-leg-track{color:#3F4562}
 .p1-leg-tab.active strong,.p1-leg-tab.active span{color:#FFFFFF!important}
+.p1-leg-tab.active .p1-leg-track{color:rgba(255,255,255,.95)!important}
 .p1-leg-tab.active .p1-leg-pick{color:#F3F561!important}
 .p1-leg-pick{color:#0070F3!important}
 .p1-horse-selected{background:linear-gradient(180deg,#F4F9FF 0%,#E7F2FF 100%)!important;border-color:#1A8CFF!important;box-shadow:0 0 0 1px rgba(26,140,255,.20)!important}
@@ -167,7 +169,10 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
 .avatar{background:#EEF2FA!important;border-color:#DCE2F0!important;color:#0070F3!important}
 .p1-chip,.trip-chip,.learning-chip{background:#EEF2FA!important;border-color:#DCE2F0!important;color:#545A75!important}
 .trend-metric-pill{background:#FFFFFF!important;border-color:#DCE2F0!important;color:#0A0047!important}
-.p1-form,.p1-horse-info,.p1-shoe-symbol:not(.p1-equipment-changed){color:#545A75}
+.p1-form,.p1-horse-info{color:#545A75}
+.p1-horse-info .p1-info-label{color:#6E7491;font-weight:400}
+.p1-horse-info .p1-info-value,.p1-horse-info .p1-shoe-symbol:not(.p1-equipment-changed){color:#0A0047;font-weight:500}
+.p1-horse-info .p1-info-unit + .p1-info-unit::before{color:#A8B0C8}
 .p1-horse .p1-money-conflict{color:#905100}
 .p1-horse .p1-equipment-changed{color:#B32635}
 .p1-horse .p1-horse-headline-metric.streck strong{color:#0067C7!important}
