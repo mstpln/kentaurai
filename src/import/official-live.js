@@ -252,8 +252,15 @@ export function validateOfficialGamePayload(payload) {
   const gameId = requireText(game.id, 'official game.id');
   const gameType = gameTypeFromId(gameId);
   const status = requireText(game.status, 'official game.status');
-  const pool = requireObject(game.pools?.[gameType], `official game.pools.${gameType}`);
-  if (pool.betType != null && String(pool.betType).toUpperCase() !== gameType) throw new Error(`official game pool betType must be ${gameType}`);
+  // ATG may publish verified early startlists before the game-specific
+  // betting pool exists. Preserve missing pool facts as null; never fabricate
+  // turnover, market percentages or payouts to make a source look complete.
+  if (game.pools != null && (typeof game.pools !== 'object' || Array.isArray(game.pools))) {
+    throw new Error('official game.pools must be an object');
+  }
+  const rawPool = game.pools?.[gameType];
+  const pool = rawPool == null ? null : requireObject(rawPool, `official game.pools.${gameType}`);
+  if (pool?.betType != null && String(pool.betType).toUpperCase() !== gameType) throw new Error(`official game pool betType must be ${gameType}`);
   const races = requireArray(game.races, 'official game.races');
   const legCount = getGameLegCount(gameType);
   if (races.length !== legCount) throw new Error(`official ${gameType} game must contain exactly ${legCount === 7 ? 'seven' : 'eight'} races`);
@@ -561,9 +568,9 @@ export async function normalizeOfficialGame(env, payload, { sourceRecordId } = {
     await recordObservation(env, counts, 'game_round', validated.gameId, sourceRecordId, source.fetched_at, {
       externalId: validated.gameId, gameType: validated.gameType, roundDate: validated.roundDate,
       status: validated.status, scheduledStartAt: maybeText(validated.races[0]?.scheduledStartTime), primaryTrackId, providerVersion: finiteNumber(payload.version),
-      poolTimestamp: maybeText(validated.pool.timestamp), poolTurnoverRaw: finiteNumber(validated.pool.turnover),
-      poolSystemCount: finiteNumber(validated.pool.systemCount),
-      poolPayoutsRaw: validated.pool.payouts && typeof validated.pool.payouts === 'object' ? validated.pool.payouts : null
+      poolTimestamp: maybeText(validated.pool?.timestamp), poolTurnoverRaw: finiteNumber(validated.pool?.turnover),
+      poolSystemCount: finiteNumber(validated.pool?.systemCount),
+      poolPayoutsRaw: validated.pool?.payouts && typeof validated.pool.payouts === 'object' ? validated.pool.payouts : null
     });
     await env.DB.prepare('UPDATE source_records SET quality_status = ? WHERE id = ?').bind(NORMALIZED_QUALITY, sourceRecordId).run();
     await finishImportRun(env, run.id, counts);

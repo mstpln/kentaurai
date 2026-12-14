@@ -596,10 +596,10 @@ async function finalizeNormalization(env, payload, validated, source, sourceReco
       scheduledStartAt: maybeText(validated.races[0]?.scheduledStartTime),
       primaryTrackId,
       providerVersion: finiteNumber(payload.version),
-      poolTimestamp: maybeText(validated.pool.timestamp),
-      poolTurnoverRaw: finiteNumber(validated.pool.turnover),
-      poolSystemCount: finiteNumber(validated.pool.systemCount),
-      poolPayoutsRaw: validated.pool.payouts && typeof validated.pool.payouts === 'object' ? validated.pool.payouts : null
+      poolTimestamp: maybeText(validated.pool?.timestamp),
+      poolTurnoverRaw: finiteNumber(validated.pool?.turnover),
+      poolSystemCount: finiteNumber(validated.pool?.systemCount),
+      poolPayoutsRaw: validated.pool?.payouts && typeof validated.pool.payouts === 'object' ? validated.pool.payouts : null
     });
 
     await markOfficialSourceNormalized(env, { ...source, id: sourceRecordId });

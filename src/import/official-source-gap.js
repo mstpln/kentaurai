@@ -50,6 +50,11 @@ export function officialRaceSourceGap(error) {
 
 export function officialGameSourceGap(error) {
   const message = String(error?.message || '');
+  // Before publication ATG can list a verified trotting game without all
+  // its runners. Defer that immutable snapshot, rather than retrying the
+  // same unavailable starts until the automatic failure cap is exhausted.
+  const unpublished = /^races\[(\d+)\]\.starts (?:must be an array|must not be empty)$/.exec(message);
+  if (unpublished) return { code: 'startlist_unavailable', raceIndex: Number(unpublished[1]) };
   const match = /^races\[(\d+)\]\.starts\[(\d+)\]\.horse\.id is required$/.exec(message);
   if (!match) return null;
   return {
