@@ -472,3 +472,129 @@ test('full-size upcoming V75 keeps earlier checkpoint across a refreshed game ca
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM game_legs WHERE game_round_id=?').get(game.id).n,7);
   assert.equal((await selectPendingOfficialGameSource(env)),null,'no pending duplicate game capture remains');
 });
+
+
+test('V75 five days early imports verified startlists without a game pool, then enriches market idempotently', async () => {
+  const {env,db}=createTestEnv();
+  const early=syntheticGame('V75');
+  early.status='upcoming';
+  delete early.pools;
+  for(const race of early.races)for(const start of race.starts)delete start.pools.V75;
+
+  assert.equal(validateOfficialGamePayload(early).pool,null);
+  assert.equal(validateOfficialGamePayload({...syntheticGame('V86'),pools:null}).pool,null);
+  assert.equal(validateOfficialGamePayload({...syntheticGame('GS75'),pools:{}}).pool,null);
+
+  const observed=[];
+  const captured=await captureUpcomingOfficialGames(env,PREVIOUS_DAY+'T05:15:00Z',{
+    includeToday:false,daysAhead:1,
+    fetchImpl:async url=>{
+      observed.push(url);
+      if(url.endsWith('/calendar/day/'+DATE))return response(calendarFor([early]));
+      if(url.endsWith('/games/'+early.id))return response(early);
+      throw new Error('unexpected synthetic provider request');
+    }
+  });
+  assert.equal(captured.failureCount,0);
+  assert.deepEqual(captured.capturedGameIds,[early.id]);
+  assert.equal(observed.length,2,'no extra ATG calls for missing pool');
+  const first=await completePending(env);
+  assert.equal(first.status,'completed_source');
+  assert.equal(first.normalized.raceCount,7);
+  assert.equal(first.normalized.entryCount,14);
+  assert.equal(first.normalized.bettingSnapshotCount,0);
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM game_legs WHERE game_round_id=?').get(early.id).n,7);
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM race_entries').get().n,14);
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM betting_snapshots WHERE game_round_id=?').get(early.id).n,0);
+  const earlySource=db.prepare('SELECT quality_status FROM source_records WHERE external_id=?').get('game:'+early.id);
+  assert.equal(earlySource.quality_status,'normalized_verified_subset');
+  const earlyRounds=await listUpcomingGames(env,{gameType:'V75',asOfDate:PREVIOUS_DAY,asOfNow:PREVIOUS_DAY+'T06:00:00Z'});
+  assert.equal(earlyRounds.items.length,1);
+
+  const published=syntheticGame('V75');
+  const refreshed=await captureGame(env,published.id,{
+    fetchImpl:async()=>response(published),
+    verifiedCalendarRaceIds:published.races.map(race=>race.id)
+  });
+  assert.equal(refreshed.reused,false);
+  const second=await completePending(env);
+  assert.equal(second.status,'completed_source');
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM game_rounds WHERE id=?').get(early.id).n,1);
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM race_entries').get().n,14,'identical runners must not duplicate');
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM betting_snapshots WHERE game_round_id=?').get(early.id).n,14);
+  assert.equal(db.prepare('SELECT MAX(bet_percent) AS pct FROM betting_snapshots WHERE game_round_id=?').get(early.id).pct,60);
+  assert.equal((await normalizeNextPendingOfficialGame(env)).status,'idle');
+});
+
+test('missing pre-race starter arrays are safely deferred without poisoning later V75/V86/GS75 imports',async()=>{
+  for(const missing of [null,[]]){
+    const {env,db}=createTestEnv();
+    const game=syntheticGame('V75');
+    game.status='upcoming';
+    delete game.pools;
+    if(missing===null)delete game.races[3].starts;
+    else game.races[3].starts=[];
+    const calls=[];
+    const captured=await captureUpcomingOfficialGames(env,PREVIOUS_DAY+'T05:15:00Z',{
+      includeToday:false,daysAhead:1,
+      fetchImpl:async url=>{
+        calls.push(url);
+        if(url.endsWith('/calendar/day/'+DATE))return response(calendarFor([game]));
+        if(url.endsWith('/games/'+game.id))return response(game);
+        throw new Error('unexpected synthetic provider request');
+      }
+    });
+    assert.equal(captured.failureCount,0);
+    assert.equal(calls.length,2);
+    const skipped=await normalizeNextPendingOfficialGame(env);
+    assert.equal(skipped.status,'source_gap');
+    assert.equal(skipped.sourceGap.gap.code,'startlist_unavailable');
+    const source=db.prepare('SELECT quality_status,metadata_json FROM source_records WHERE external_id=?').get('game:'+game.id);
+    assert.equal(source.quality_status,'captured_source_gap');
+    assert.equal(JSON.parse(source.metadata_json).sourceGap.raceIndex,3);
+    for(const table of ['game_rounds','game_legs','races','race_entries','horses']){
+      assert.equal(db.prepare('SELECT COUNT(*) AS n FROM '+table).get().n,0,table);
+    }
+    assert.equal((await normalizeNextPendingOfficialGame(env)).status,'idle');
+    assert.equal(db.prepare("SELECT COUNT(*) AS n FROM import_runs WHERE source_type='official_live_normalize_auto' AND status='failed'").get().n,0);
+  }
+});
+
+test('missing pools are not fabricated, and malformed published pool data or gallop are rejected',()=>{
+  const base=syntheticGame('V75');
+  for(const bad of [{pools:[]},{pools:'unknown'},{pools:{V75:[]}}, {pools:{V75:'synthetic invalid'}}]){
+    assert.throws(()=>validateOfficialGamePayload({...base,...bad}),/game\.pools.*must be an object/);
+  }
+  const race=structuredClone(base);
+  delete race.pools;
+  race.races[0].sport='gallop';
+  assert.throws(()=>validateOfficialGamePayload(race),/requires trotting races/);
+});
+
+
+test('unexpected non-object ATG pools are preserved as a typed source gap, not retried until the failure cap',async()=>{
+  for(const badPool of [[],{V75:[]}]){
+    const {env,db}=createTestEnv();
+    const game=syntheticGame('V75');
+    game.status='upcoming';
+    game.pools=badPool;
+    const captured=await captureUpcomingOfficialGames(env,PREVIOUS_DAY+'T05:15:00Z',{
+      includeToday:false,daysAhead:1,
+      fetchImpl:async url=>{
+        if(url.endsWith('/calendar/day/'+DATE))return response(calendarFor([game]));
+        if(url.endsWith('/games/'+game.id))return response(game);
+        throw new Error('unexpected synthetic provider request');
+      }
+    });
+    assert.equal(captured.failureCount,0);
+    const skipped=await normalizeNextPendingOfficialGame(env);
+    assert.equal(skipped.status,'source_gap');
+    assert.equal(skipped.sourceGap.gap.code,'game_pool_unverified');
+    const source=db.prepare('SELECT quality_status,metadata_json FROM source_records WHERE external_id=?').get('game:'+game.id);
+    assert.equal(source.quality_status,'captured_source_gap');
+    assert.equal(JSON.parse(source.metadata_json).sourceGap.code,'game_pool_unverified');
+    assert.equal(db.prepare('SELECT COUNT(*) AS n FROM game_rounds').get().n,0);
+    assert.equal((await normalizeNextPendingOfficialGame(env)).status,'idle');
+    assert.equal(db.prepare("SELECT COUNT(*) AS n FROM import_runs WHERE source_type='official_live_normalize_auto' AND status='failed'").get().n,0);
+  }
+});
