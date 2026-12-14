@@ -30,7 +30,8 @@ const horse={raceEntryId:'e',horseId:'h',startNumber:15,horseName:'SyntheticVery
   equipment:{barefootFront:true,barefootRear:false,sulkyType:'american',change:{shoesFrontChanged:true}},
   recentStarts:[{placing:12,gallop:1},{placing:12,gallop:1},{gallop:1,disqualified:1},{placing:12,gallop:1},{placing:12,gallop:1}],
   fastestFirst200:{value:'1.07,6 min/km'},fastestLast400:{value:'1.06,5'},
-  matchingRecord:{value:'1.11,4',raceEntryId:'verified-record-entry',placing:0,trackName:'Synthetic Park',year:2099}};
+  matchingRecord:{value:'1.11,4',raceEntryId:'verified-record-entry',placing:0,trackName:'Synthetic Park',year:2099},
+  matchingWinRecord:{value:'1.12,1',raceEntryId:'verified-win-entry',placing:1,trackName:'Synthetic Park',year:2099}};
 const card=context.render(horse,{id:'synthetic',gameType:'V75',roundDate:'2099-12-19'},{startMethod:'volt'},false);
 const declared=context.render({...horse,horseId:null,horseName:'Declared <mare>',driverName:'Declared Driver'},
   {id:'synthetic',gameType:'V86',roundDate:'2099-12-19'},{startMethod:'auto'},false);
@@ -43,7 +44,8 @@ assert.match(card,/Förstapris median: [^<]+\(12 av 45 lopp\)/);
 assert.match(card,/Intjänat median: [^<]+\(10 av 45 lopp\)/);
 assert.doesNotMatch(card,/Förstapris snitt|Intjänat snitt/);
 assert.match(card,/p1-record-place p1-result-dq">0<\/span> - Synthetic Park 2099/);
-assert.equal((card.match(/p1-horse-separator/g)||[]).length,2,'two matching horizontal rules');
+assert.match(card,/p1-record-place p1-result-win">1<\/span> - Synthetic Park 2099/);
+assert.equal((card.match(/p1-horse-separator/g)||[]).length,1,'one horizontal rule before the 5-column statistics row');
 const frame='<!doctype html><html><head><meta charset="utf-8">'+phase1Css+travdataThemeCss+
   '<style>html,body{margin:0}body{padding:8px;box-sizing:border-box}</style></head><body><main>'+card+'</main></body></html>';
 const widths=[320,360,375,390,768,1280];
@@ -86,7 +88,7 @@ const browserCode=String.raw`
     results.push({width,viewport:w.innerWidth,formFits:fits(form)&&textFits&&form.textContent==='12G-12G-GD-12G-12G',
       cardFits:fits(horse)&&bounds.right<=width+1&&info.every(fits),
       warningFits:fits(warning)&&warningBounds.right<=bounds.right+1,
-      mediansFit,recordFits,dividersCorrect:separatorNodes.length===2,
+      mediansFit,recordFits,dividersCorrect:separatorNodes.length===1&&d.querySelectorAll('.p1-horse-stats .p1-horse-metric').length===5,
       contrast:Math.round(contrast*100)/100,warningContrast:Math.round(ratio(w.getComputedStyle(warning).color,background)*100)/100,
       accessible:button.getAttribute('aria-expanded')==='false'&&button.getAttribute('aria-label')==='Visa häststatistik'});
     iframe.remove();
