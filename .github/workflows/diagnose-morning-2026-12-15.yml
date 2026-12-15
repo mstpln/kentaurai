@@ -1,0 +1,243 @@
+name: Private read-only audit of Dec 15 morning cron
+
+on:
+  push:
+    branches:
+      - diagnostics/morning-2026-12-15-private-audit
+    paths:
+      - '.github/workflows/diagnose-morning-2026-12-15.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout production source
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - name: Read sanitized private morning status and coverage
+        shell: bash
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          test -n "$CLOUDFLARE_API_TOKEN"
+          test -n "$CLOUDFLARE_ACCOUNT_ID"
+          report="$RUNNER_TEMP/cron-audit-private.json"
+          trap 'rm -f "$report"' EXIT
+          npx --yes wrangler@4.114.0 d1 execute kentaurai --remote --json \
+            --command "
+              SELECT status, error_count, metadata_json, started_at, finished_at
+              FROM import_runs
+              WHERE id='cron_20261215' AND source_type='scheduled_orchestrator'
+              LIMIT 1;
+
+              SELECT source_type,status,COUNT(*) AS n, SUM(COALESCE(error_count,0)) AS error_sum
+              FROM import_runs
+              WHERE started_at >= '2026-12-15T05:10:00Z'
+                AND started_at < '2026-12-15T07:30:00Z'
+                AND source_type IN (
+                  'scheduled_orchestrator','official_live_scheduled_capture',
+                  'official_provider_capture','official_live_normalize_auto',
+                  'official_provider_normalize','official_historical_backfill_step',
+                  'official_historical_race_normalize','xlabs_historical_backfill_step',
+                  'post_race_settlement_final','official_daily_incremental')
+              GROUP BY source_type,status
+              ORDER BY source_type,status;
+
+              SELECT CASE
+                WHEN substr(sr.external_id,1,9)='game:V75_' THEN 'V75'
+                WHEN substr(sr.external_id,1,9)='game:V86_' THEN 'V86'
+                WHEN substr(sr.external_id,1,10)='game:GS75_' THEN 'GS75'
+                ELSE 'other' END AS game_type,
+                sr.quality_status AS quality,
+                COALESCE(json_extract(sr.metadata_json,'$.sourceGap.code'),'none') AS gap_code,
+                COALESCE(ns.status,'none') AS normalize_status,
+                COUNT(*) AS snapshots,
+                SUM(CASE WHEN substr(sr.fetched_at,1,10)='2026-12-15' THEN 1 ELSE 0 END) AS fetched_today,
+                SUM(CASE WHEN json_extract(sr.metadata_json,'$.sportCheck')='trot' THEN 1 ELSE 0 END) AS verified_trot,
+                MAX(COALESCE(ns.next_cursor,0)) AS max_cursor
+              FROM source_records sr
+              LEFT JOIN official_live_normalization_state ns ON ns.source_record_id=sr.id
+              WHERE sr.source_type='official_provider'
+                AND (substr(sr.external_id,1,9) IN ('game:V75_','game:V86_')
+                  OR substr(sr.external_id,1,10)='game:GS75_')
+                AND (CASE WHEN substr(sr.external_id,1,10)='game:GS75_'
+                     THEN substr(sr.external_id,11,10)
+                     ELSE substr(sr.external_id,10,10) END)
+                  BETWEEN date('now') AND date('now','+6 days')
+              GROUP BY game_type,quality,gap_code,normalize_status
+              ORDER BY game_type,quality,gap_code,normalize_status;
+
+              WITH per_round AS (
+                SELECT gr.id,gr.game_type,
+                  CAST(julianday(gr.round_date)-julianday('2026-12-15') AS INTEGER) AS days_ahead,
+                  COUNT(DISTINCT gl.leg_number) AS legs,
+                  COUNT(DISTINCT gl.race_id) AS unique_races,
+                  COUNT(DISTINCT re.id) AS entries,
+                  COUNT(DISTINCT CASE WHEN re.horse_id IS NOT NULL THEN re.id END) AS horses_linked,
+                  COUNT(DISTINCT CASE WHEN re.driver_id IS NOT NULL THEN re.id END) AS drivers_linked,
+                  COUNT(DISTINCT CASE WHEN re.trainer_id IS NOT NULL THEN re.id END) AS trainers_linked
+                FROM game_rounds gr
+                LEFT JOIN game_legs gl ON gl.game_round_id=gr.id
+                LEFT JOIN race_entries re ON re.race_id=gl.race_id
+                WHERE gr.game_type IN ('V75','V86','GS75')
+                  AND gr.round_date BETWEEN '2026-12-15' AND '2026-12-21'
+                GROUP BY gr.id,gr.game_type,gr.round_date
+              )
+              SELECT game_type,days_ahead,
+                COUNT(*) AS rounds,
+                SUM(CASE WHEN legs=(CASE WHEN game_type='V86' THEN 8 ELSE 7 END)
+                   THEN 1 ELSE 0 END) AS ready_legs,
+                MAX(legs) AS max_legs,
+                SUM(legs-unique_races) AS duplicate_leg_races,
+                SUM(entries) AS entries,
+                SUM(horses_linked) AS horses_linked,
+                SUM(drivers_linked) AS drivers_linked,
+                SUM(trainers_linked) AS trainers_linked
+              FROM per_round
+              GROUP BY game_type,days_ahead
+              ORDER BY game_type,days_ahead;
+
+              SELECT gr.game_type, COUNT(bs.id) AS market_observations,
+                COUNT(DISTINCT bs.race_entry_id) AS market_horses
+              FROM game_rounds gr
+              LEFT JOIN betting_snapshots bs ON bs.game_round_id=gr.id
+              WHERE gr.game_type IN ('V75','V86','GS75')
+                AND gr.round_date BETWEEN '2026-12-15' AND '2026-12-21'
+              GROUP BY gr.game_type
+              ORDER BY gr.game_type;
+
+              SELECT 'duplicate_race_start_identity' AS metric,COUNT(*) AS n
+              FROM (
+                SELECT re.race_id,re.source_start_id
+                FROM race_entries re
+                JOIN races r ON r.id=re.race_id
+                WHERE r.race_date BETWEEN '2026-12-15' AND '2026-12-21'
+                  AND re.source_start_id IS NOT NULL
+                GROUP BY re.race_id,re.source_start_id
+                HAVING COUNT(*)>1
+              );
+
+              SELECT CASE
+                WHEN json_extract(metadata_json,'$.externalId') LIKE 'game:V75_%' THEN 'V75'
+                WHEN json_extract(metadata_json,'$.externalId') LIKE 'game:V86_%' THEN 'V86'
+                WHEN json_extract(metadata_json,'$.externalId') LIKE 'game:GS75_%' THEN 'GS75'
+                ELSE 'unknown' END AS game_type,
+                COUNT(*) AS failures,
+                SUM(CASE WHEN json_extract(error_json,'$.message')='official game.pools.V75 must be an object'
+                     THEN 1 ELSE 0 END) AS missing_pool_failures,
+                SUM(CASE WHEN instr(COALESCE(error_json,''),'sport')>0 THEN 1 ELSE 0 END) AS sport_errors
+              FROM import_runs
+              WHERE source_type='official_live_normalize_auto'
+                AND status='failed'
+                AND started_at >= '2026-12-15T05:10:00Z'
+                AND started_at < '2026-12-15T07:30:00Z'
+              GROUP BY game_type;
+            " > "$report"
+
+          REPORT="$report" node --input-type=module <<'NODE'
+          import { readFileSync, appendFileSync } from 'node:fs';
+          const data=JSON.parse(readFileSync(process.env.REPORT,'utf8'));
+          if(!Array.isArray(data) || data.length !== 7 || data.some(x=>x.success!==true))
+            throw Error('read_only_audit_unavailable');
+          const series=(i)=>data[i].results||[];
+          const orchestrator=series(0)[0];
+          if (!orchestrator)throw Error('morning_run_missing');
+          const allowedStages=new Set(['live_capture_morning','live_normalize_morning',
+            'official_daily_incremental','post_race_settlement',
+            'manual_system_settlement','xlabs_daily_incremental',
+            'recent_start_points_promotion','recent_official_snapshot_promotion']);
+          const allowedStates=new Set(['idle','running_source','completed_source',
+            'source_gap','running','success','completed','waiting_for_official_live',
+            'waiting_for_official','paused','unknown','none']);
+          const allowedReasons=new Set(['morning_time_window','recovery_essential_only',
+            'usage_pressure','workload_pressure','automatic_workflows_paused',
+            'automation_control_unavailable','morning_budget','no_work',
+            'missing_checkpoint','morning_still_active']);
+          const allowedQuality=new Set(['captured_unmapped','captured_source_gap',
+            'normalized_verified_subset','normalized_recovered','captured_unverified']);
+          const allowedGap=new Set(['none','missing_horse_identity',
+            'startlist_unavailable','game_pool_unverified','missing_starts_array']);
+          const safeType=(s)=>['V75','V86','GS75'].includes(s)?s:'unknown';
+          const yesNo=(x)=>x===true?'yes':x===false?'no':'-';
+          const num=x=>Number.isSafeInteger(x)&&x>=0&&x<=10000000?String(x):'?';
+          const safeState=x=>allowedStates.has(x)?x:(x==null?'-':'other');
+          const metadata=JSON.parse(orchestrator.metadata_json||'{}');
+          const parts=Array.isArray(metadata.parts)?metadata.parts:[];
+          const pressure=metadata.usagePressure;
+          const pressureLevel=['normal','unknown','elevated','high','critical'].includes(pressure?.level)
+              ?pressure.level:'other';
+          const out=['## December 15 private production cron check (read-only)','',
+            'Aggregate counts and known stage names only. No raw racing data, real identities, or secrets.','',
+            'Morning orchestration: '+orchestrator.status+
+            ', errors='+num(orchestrator.error_count)+
+            ', recovery_attempted='+yesNo(metadata.recoveryAttempted)+
+            ', usage_pressure='+pressureLevel,
+            '',
+            '| Stage | OK | Skipped | Reason | Final status | Runs / chunks | Completed sources | Source gaps | Errors | Gallop skips | Sport unverified skips | Budget stop |',
+            '|---|---|---|---|---|---:|---:|---:|---:|---:|---:|---|'];
+          for(const p of parts){
+            const r=p.result||{};
+            const nm=allowedStages.has(p.name)?p.name:'other';
+            const st=safeState(r.finalStatus||r.status);
+            const err=p.ok===false?'yes':'no';
+            out.push('| '+nm+' | '+yesNo(p.ok)+' | '+yesNo(p.skipped)+
+              ' | '+(allowedReasons.has(p.reason)?p.reason:'-')+
+              ' | '+st+' | '+num(r.runCount??r.batchCount??r.maxRuns??0)+
+              ' | '+num(r.completedSources??0)+' | '+num(r.sourceGaps??0)+
+              ' | '+err+' | '+num(r.skippedGallopRounds??0)+
+              ' | '+num(r.skippedUnverifiedSportRounds??0)+
+              ' | '+yesNo(r.pausedByBudget)+' |');
+          }
+          out.push('','### Import attempts during the morning window',
+            '| Import family | Status | Attempts | Recorded errors |',
+            '|---|---|---:|---:|');
+          const allowedImports=new Set(['scheduled_orchestrator','official_live_scheduled_capture',
+            'official_provider_capture','official_live_normalize_auto',
+            'official_provider_normalize','official_historical_backfill_step',
+            'official_historical_race_normalize','xlabs_historical_backfill_step',
+            'post_race_settlement_final','official_daily_incremental']);
+          for(const x of series(1))out.push('| '+
+            (allowedImports.has(x.source_type)?x.source_type:'other')+' | '+
+            (['success','failed','running'].includes(x.status)?x.status:'other')+
+            ' | '+num(x.n)+' | '+num(x.error_sum)+' |');
+          out.push('','### Upcoming official snapshot status',
+            '| Product | Quality | Gap code | Normalization | Snapshots | Fetched today | Sport verified | Max cursor |',
+            '|---|---|---|---|---:|---:|---:|---:|');
+          for(const x of series(2)){
+            out.push('| '+safeType(x.game_type)+' | '+
+              (allowedQuality.has(x.quality)?x.quality:'other')+' | '+
+              (allowedGap.has(x.gap_code)?x.gap_code:'other')+' | '+
+              safeState(x.normalize_status)+' | '+num(x.snapshots)+' | '+
+              num(x.fetched_today)+' | '+num(x.verified_trot)+' | '+
+              num(x.max_cursor)+' |');
+          }
+          out.push('','### Materialized game-round coverage',
+            '| Product | Days ahead | Rounds | Complete-leg rounds | Max legs | Entries | Horse ID | Driver ID | Trainer ID | Duplicate leg races |',
+            '|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|');
+          for(const x of series(3)){
+            const ahead=Number.isSafeInteger(x.days_ahead)?x.days_ahead:'?';
+            out.push('| '+safeType(x.game_type)+' | '+ahead+' | '+
+              [x.rounds,x.ready_legs,x.max_legs,x.entries,x.horses_linked,x.drivers_linked,
+               x.trainers_linked,x.duplicate_leg_races].map(num).join(' | ')+' |');
+          }
+          out.push('','### Market observation coverage',
+            '| Product | Market observations | Horses with market observations |',
+            '|---|---:|---:|');
+          for(const x of series(4))out.push('| '+safeType(x.game_type)+' | '+
+             num(x.market_observations)+' | '+num(x.market_horses)+' |');
+          out.push('','Duplicate race/start source identity groups: '+num(series(5)[0]?.n));
+          out.push('','### Failed live normalizations today',
+            '| Product | Total failures | Old missing-pool error | Sport errors |',
+            '|---|---:|---:|---:|');
+          for(const x of series(6))out.push('| '+safeType(x.game_type)+' | '+
+            num(x.failures)+' | '+num(x.missing_pool_failures)+' | '+num(x.sport_errors)+' |');
+          if(series(6).length===0)out.push('| none | 0 | 0 | 0 |');
+          const summary=out.join('\n')+'\n';
+          process.stdout.write(summary);
+          appendFileSync(process.env.GITHUB_STEP_SUMMARY,summary);
+          NODE
