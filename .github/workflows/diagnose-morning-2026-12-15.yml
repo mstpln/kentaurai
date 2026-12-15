@@ -137,12 +137,79 @@ jobs:
                 AND started_at >= '2026-12-15T05:10:00Z'
                 AND started_at < '2026-12-15T07:30:00Z'
               GROUP BY game_type;
+
+              SELECT COALESCE(t.country_code,'unknown') AS country,
+                COUNT(*) AS entries,
+                SUM(CASE WHEN re.horse_id IS NOT NULL THEN 1 ELSE 0 END) AS linked_horse,
+                SUM(CASE WHEN re.driver_id IS NOT NULL THEN 1 ELSE 0 END) AS linked_driver,
+                SUM(CASE WHEN re.trainer_id IS NOT NULL THEN 1 ELSE 0 END) AS linked_trainer,
+                SUM(CASE WHEN re.horse_id IS NULL AND trim(COALESCE(re.declared_horse_name,''))<>'' THEN 1 ELSE 0 END) AS declared_horse_only,
+                SUM(CASE WHEN re.driver_id IS NULL AND trim(COALESCE(re.declared_driver_name,''))<>'' THEN 1 ELSE 0 END) AS declared_driver_only,
+                SUM(CASE WHEN re.trainer_id IS NULL AND trim(COALESCE(re.declared_trainer_name,''))<>'' THEN 1 ELSE 0 END) AS declared_trainer_only,
+                SUM(CASE WHEN re.horse_id IS NULL AND trim(COALESCE(re.declared_horse_name,''))='' THEN 1 ELSE 0 END) AS no_horse_name,
+                SUM(CASE WHEN re.driver_id IS NULL AND trim(COALESCE(re.declared_driver_name,''))='' THEN 1 ELSE 0 END) AS no_driver_name
+              FROM game_rounds gr
+              JOIN game_legs gl ON gl.game_round_id=gr.id
+              JOIN races r ON r.id=gl.race_id
+              JOIN tracks t ON t.id=r.track_id
+              JOIN race_entries re ON re.race_id=r.id
+              WHERE gr.game_type='V86' AND gr.round_date='2026-12-16'
+              GROUP BY COALESCE(t.country_code,'unknown');
+
+              WITH latest_source_observations AS (
+                SELECT COALESCE(t.country_code,'unknown') AS country,
+                  json_extract(no.fields_json,'$.horseExternalId') AS horse_ext,
+                  json_extract(no.fields_json,'$.driverExternalId') AS driver_ext,
+                  json_extract(no.fields_json,'$.trainerExternalId') AS trainer_ext,
+                  ROW_NUMBER() OVER (PARTITION BY no.entity_id ORDER BY no.observed_at DESC,no.id DESC) AS rank
+                FROM normalized_observations no
+                JOIN source_records sr ON sr.id=no.source_record_id AND sr.source_type='official_provider'
+                JOIN race_entries re ON re.id=no.entity_id
+                JOIN races r ON r.id=re.race_id
+                JOIN tracks t ON t.id=r.track_id
+                WHERE no.entity_type='race_entry' AND r.race_date='2026-12-16'
+              )
+              SELECT country, COUNT(*) AS entries_observed,
+                SUM(CASE WHEN horse_ext IS NULL THEN 1 ELSE 0 END) AS provider_horse_id_missing,
+                SUM(CASE WHEN driver_ext IS NULL THEN 1 ELSE 0 END) AS provider_driver_id_missing,
+                SUM(CASE WHEN trainer_ext IS NULL THEN 1 ELSE 0 END) AS provider_trainer_id_missing
+              FROM latest_source_observations
+              WHERE rank=1 GROUP BY country;
+
+              SELECT scope,status,
+                CAST(julianday(next_date)-julianday('2026-12-15') AS INTEGER) AS next_date_offset,
+                COUNT(*) AS jobs,
+                SUM(CASE WHEN retry_after IS NOT NULL THEN 1 ELSE 0 END) AS jobs_deferred
+              FROM xlabs_backfill_jobs
+              WHERE scope='daily_v85_v86'
+                AND next_date BETWEEN '2026-12-09' AND '2026-12-15'
+              GROUP BY scope,status,next_date_offset
+              ORDER BY next_date_offset;
+
+              SELECT CASE
+                WHEN substr(sr.external_id,1,9)='game:V75_' THEN 'V75'
+                WHEN substr(sr.external_id,1,9)='game:V86_' THEN 'V86'
+                WHEN substr(sr.external_id,1,10)='game:GS75_' THEN 'GS75'
+                ELSE 'other' END AS game_type,
+                COUNT(*) AS game_observations,
+                SUM(CASE WHEN json_extract(no.fields_json,'$.poolTurnoverRaw') IS NULL
+                    AND json_extract(no.fields_json,'$.poolSystemCount') IS NULL
+                    AND json_extract(no.fields_json,'$.poolTimestamp') IS NULL
+                    THEN 1 ELSE 0 END) AS no_pool_metrics_observed
+              FROM normalized_observations no
+              JOIN source_records sr ON sr.id=no.source_record_id
+              WHERE no.entity_type='game_round'
+                AND sr.source_type='official_provider'
+                AND substr(sr.fetched_at,1,10)='2026-12-15'
+                AND (substr(sr.external_id,1,9) IN ('game:V75_','game:V86_')
+                  OR substr(sr.external_id,1,10)='game:GS75_')
+              GROUP BY game_type;
             " > "$report"
 
           REPORT="$report" node --input-type=module <<'NODE'
           import { readFileSync, appendFileSync } from 'node:fs';
           const data=JSON.parse(readFileSync(process.env.REPORT,'utf8'));
-          if(!Array.isArray(data) || data.length !== 7 || data.some(x=>x.success!==true))
+          if(!Array.isArray(data) || data.length !== 11 || data.some(x=>x.success!==true))
             throw Error('read_only_audit_unavailable');
           const series=(i)=>data[i].results||[];
           const orchestrator=series(0)[0];
@@ -237,6 +304,37 @@ jobs:
           for(const x of series(6))out.push('| '+safeType(x.game_type)+' | '+
             num(x.failures)+' | '+num(x.missing_pool_failures)+' | '+num(x.sport_errors)+' |');
           if(series(6).length===0)out.push('| none | 0 | 0 | 0 |');
+          out.push('','### V86 December 16 declaration and identity coverage by country',
+            '| Country | Entries | Linked horses | Linked drivers | Linked trainers | Declared horse only | Declared driver only | Declared trainer only | No displayed horse name | No displayed driver name |',
+            '|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|');
+          for(const x of series(7)){
+            const country=['SE','NO'].includes(x.country)?x.country:'other';
+            out.push('| '+country+' | '+[
+              x.entries,x.linked_horse,x.linked_driver,x.linked_trainer,
+              x.declared_horse_only,x.declared_driver_only,x.declared_trainer_only,
+              x.no_horse_name,x.no_driver_name].map(num).join(' | ')+' |');
+          }
+          out.push('','### V86 latest normalized source observation: missing official identifiers',
+            '| Country | Observed starters | Official horse IDs absent | Driver IDs absent | Trainer IDs absent |',
+            '|---|---:|---:|---:|---:|');
+          for(const x of series(8)){
+            const country=['SE','NO'].includes(x.country)?x.country:'other';
+            out.push('| '+country+' | '+[
+              x.entries_observed,x.provider_horse_id_missing,
+              x.provider_driver_id_missing,x.provider_trainer_id_missing].map(num).join(' | ')+' |');
+          }
+          out.push('','### X-Labs daily prerequisite progress',
+            '| Scope | Status | Date offset | Jobs | Deferred |',
+            '|---|---|---:|---:|---:|');
+          for(const x of series(9))out.push('| daily_v85_v86 | '+
+            (['running','completed','failed','paused'].includes(x.status)?x.status:'other')+
+            ' | '+(Number.isSafeInteger(x.next_date_offset)?x.next_date_offset:'?')+
+            ' | '+num(x.jobs)+' | '+num(x.jobs_deferred)+' |');
+          out.push('','### Market metrics observed in normalized game snapshot captured today',
+            '| Product | Game observations | Without turnover/system count/timestamp |',
+            '|---|---:|---:|');
+          for(const x of series(10))out.push('| '+safeType(x.game_type)+' | '+
+            num(x.game_observations)+' | '+num(x.no_pool_metrics_observed)+' |');
           const summary=out.join('\n')+'\n';
           process.stdout.write(summary);
           appendFileSync(process.env.GITHUB_STEP_SUMMARY,summary);
