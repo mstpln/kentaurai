@@ -18,6 +18,11 @@ jobs:
     steps:
       - name: Checkout reviewed source
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - name: Use Node.js 22
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: 22
+
       - name: Read last seven days of sanitized orchestrator counts
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -29,7 +34,7 @@ jobs:
           test -n "$CLOUDFLARE_ACCOUNT_ID"
           report="$RUNNER_TEMP/morning-cron-report.json"
           trap 'rm -f "$report"' EXIT
-          npx --yes wrangler@4.114.0 d1 execute kentaurai --remote --json \
+          npx --yes wrangler@4.176.0 d1 execute kentaurai --remote --json \
             --command "
               SELECT substr(ir.started_at,1,10) AS run_date,
                 ir.status AS run_status,
@@ -105,7 +110,7 @@ jobs:
           trap 'rm -f "$report"' EXIT
           # Aggregate source/round counts only. No raw game payload, source
           # identity, horse name or provider endpoint is printed.
-          npx --yes wrangler@4.114.0 d1 execute kentaurai --remote --json \
+          npx --yes wrangler@4.176.0 d1 execute kentaurai --remote --json \
             --command "
               SELECT 'calendar_dates_captured' AS metric, COUNT(DISTINCT substr(external_id,10,10)) AS value
                 FROM source_records WHERE source_type='official_provider'

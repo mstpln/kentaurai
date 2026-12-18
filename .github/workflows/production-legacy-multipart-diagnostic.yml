@@ -64,8 +64,8 @@ jobs:
           echo "::add-mask::$token"
           echo "::add-mask::$CLOUDFLARE_API_TOKEN"
           echo "token=$token" >> "$GITHUB_OUTPUT"
-          printf '%s\n' "$token" | npx --yes wrangler@4.114.0 secret put LEGACY_MULTIPART_DIAG_TOKEN --name "$WORKER_NAME"
-          printf 'true\n' | npx --yes wrangler@4.114.0 secret put LEGACY_MULTIPART_DIAG_ENABLED --name "$WORKER_NAME"
+          printf '%s\n' "$token" | npx --yes wrangler@4.176.0 secret put LEGACY_MULTIPART_DIAG_TOKEN --name "$WORKER_NAME"
+          printf 'true\n' | npx --yes wrangler@4.176.0 secret put LEGACY_MULTIPART_DIAG_ENABLED --name "$WORKER_NAME"
 
       - name: Verify exact production Worker and distinct read-only diagnostic access
         id: worker
@@ -151,11 +151,11 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          names="$(npx --yes wrangler@4.114.0 secret list --name "$WORKER_NAME" --format json)"
+          names="$(npx --yes wrangler@4.176.0 secret list --name "$WORKER_NAME" --format json)"
           for name in LEGACY_MULTIPART_DIAG_ENABLED LEGACY_MULTIPART_DIAG_TOKEN; do
             if printf '%s' "$names" | jq -e --arg name "$name" \
               '.[] | select(.name==$name)' > /dev/null; then
-              printf 'y\n' | npx --yes wrangler@4.114.0 secret delete "$name" --name "$WORKER_NAME"
+              printf 'y\n' | npx --yes wrangler@4.176.0 secret delete "$name" --name "$WORKER_NAME"
             fi
           done
 

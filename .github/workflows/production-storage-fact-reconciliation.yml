@@ -52,9 +52,9 @@ jobs:
           set -euo pipefail
           test -n "$CLOUDFLARE_API_TOKEN"
           test -n "$CLOUDFLARE_ACCOUNT_ID"
-          if npx --yes wrangler@4.114.0 secret list --name "$WORKER_NAME" --format json \
+          if npx --yes wrangler@4.176.0 secret list --name "$WORKER_NAME" --format json \
             | jq -e '.[] | select(.name == "STORAGE_CLEANUP_TOKEN")' > /dev/null; then
-            printf 'y\n' | npx --yes wrangler@4.114.0 secret delete STORAGE_CLEANUP_TOKEN --name "$WORKER_NAME"
+            printf 'y\n' | npx --yes wrangler@4.176.0 secret delete STORAGE_CLEANUP_TOKEN --name "$WORKER_NAME"
           fi
 
       - name: Create short-lived read-only credential
@@ -68,7 +68,7 @@ jobs:
           token="$(node -e "console.log(Date.now()+'.'+require('crypto').randomBytes(32).toString('hex'))")"
           echo "::add-mask::$token"
           echo "token=$token" >> "$GITHUB_OUTPUT"
-          printf '%s\n' "$token" | npx --yes wrangler@4.114.0 secret put STORAGE_CLEANUP_TOKEN --name "$WORKER_NAME"
+          printf '%s\n' "$token" | npx --yes wrangler@4.176.0 secret put STORAGE_CLEANUP_TOKEN --name "$WORKER_NAME"
 
       - name: Verify exact deployed Worker
         id: worker
@@ -188,9 +188,9 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          if npx --yes wrangler@4.114.0 secret list --name "$WORKER_NAME" --format json \
+          if npx --yes wrangler@4.176.0 secret list --name "$WORKER_NAME" --format json \
             | jq -e '.[] | select(.name == "STORAGE_CLEANUP_TOKEN")' > /dev/null; then
-            printf 'y\n' | npx --yes wrangler@4.114.0 secret delete STORAGE_CLEANUP_TOKEN --name "$WORKER_NAME"
+            printf 'y\n' | npx --yes wrangler@4.176.0 secret delete STORAGE_CLEANUP_TOKEN --name "$WORKER_NAME"
           fi
 
       - name: Verify production health after read-only check

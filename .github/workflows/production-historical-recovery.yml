@@ -93,12 +93,12 @@ jobs:
           set -euo pipefail
           test -n "$CLOUDFLARE_API_TOKEN"
           test -n "$CLOUDFLARE_ACCOUNT_ID"
-          names="$(npx --yes wrangler@4.114.0 secret list --name "$WORKER_NAME" --format json)"
+          names="$(npx --yes wrangler@4.176.0 secret list --name "$WORKER_NAME" --format json)"
           for name in HISTORICAL_REPAIR_ENABLED HISTORICAL_REPAIR_TOKEN HISTORICAL_REPAIR_EXPIRES_AT \
             HISTORICAL_BACKUP_API_TOKEN HISTORICAL_RECOVERY_ACCOUNT_ID STORAGE_CLEANUP_TOKEN; do
             if printf '%s' "$names" | jq -e --arg key "$name" \
               '.[] | select(.name == $key)' > /dev/null; then
-              printf 'y\n' | npx --yes wrangler@4.114.0 secret delete "$name" --name "$WORKER_NAME"
+              printf 'y\n' | npx --yes wrangler@4.176.0 secret delete "$name" --name "$WORKER_NAME"
             fi
           done
 
@@ -113,7 +113,7 @@ jobs:
           token="$(node -e "console.log(Date.now()+'.'+require('crypto').randomBytes(32).toString('hex'))")"
           echo "::add-mask::$token"
           echo "token=$token" >> "$GITHUB_OUTPUT"
-          printf '%s\n' "$token" | npx --yes wrangler@4.114.0 secret put STORAGE_CLEANUP_TOKEN --name "$WORKER_NAME"
+          printf '%s\n' "$token" | npx --yes wrangler@4.176.0 secret put STORAGE_CLEANUP_TOKEN --name "$WORKER_NAME"
 
       - name: Verify exact deployed production Worker
         id: worker
@@ -199,9 +199,9 @@ jobs:
         run: |
           set -euo pipefail
           printf '%s\n' "$CLOUDFLARE_API_TOKEN" \
-            | npx --yes wrangler@4.114.0 secret put HISTORICAL_BACKUP_API_TOKEN --name "$WORKER_NAME"
+            | npx --yes wrangler@4.176.0 secret put HISTORICAL_BACKUP_API_TOKEN --name "$WORKER_NAME"
           printf '%s\n' "$CLOUDFLARE_ACCOUNT_ID" \
-            | npx --yes wrangler@4.114.0 secret put HISTORICAL_RECOVERY_ACCOUNT_ID --name "$WORKER_NAME"
+            | npx --yes wrangler@4.176.0 secret put HISTORICAL_RECOVERY_ACCOUNT_ID --name "$WORKER_NAME"
 
       - name: Backup-only export from production D1 to private R2 (no restore)
         id: backup
@@ -225,10 +225,10 @@ jobs:
           token="$(node -e "console.log(require('crypto').randomBytes(48).toString('hex'))")"
           echo "::add-mask::$token"
           echo "token=$token" >> "$GITHUB_OUTPUT"
-          printf '%s\n' "$token" | npx --yes wrangler@4.114.0 secret put HISTORICAL_REPAIR_TOKEN --name "$WORKER_NAME"
-          printf 'true\n' | npx --yes wrangler@4.114.0 secret put HISTORICAL_REPAIR_ENABLED --name "$WORKER_NAME"
+          printf '%s\n' "$token" | npx --yes wrangler@4.176.0 secret put HISTORICAL_REPAIR_TOKEN --name "$WORKER_NAME"
+          printf 'true\n' | npx --yes wrangler@4.176.0 secret put HISTORICAL_REPAIR_ENABLED --name "$WORKER_NAME"
           expires_at="$(node -e "console.log(Math.floor(Date.now()/1000)+1200)")"
-          printf '%s\n' "$expires_at" | npx --yes wrangler@4.114.0 secret put HISTORICAL_REPAIR_EXPIRES_AT --name "$WORKER_NAME"
+          printf '%s\n' "$expires_at" | npx --yes wrangler@4.176.0 secret put HISTORICAL_REPAIR_EXPIRES_AT --name "$WORKER_NAME"
 
       - name: Advance one cost-bounded recovery interval
         id: advance
@@ -249,12 +249,12 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          names="$(npx --yes wrangler@4.114.0 secret list --name "$WORKER_NAME" --format json)"
+          names="$(npx --yes wrangler@4.176.0 secret list --name "$WORKER_NAME" --format json)"
           for name in HISTORICAL_REPAIR_ENABLED HISTORICAL_REPAIR_TOKEN HISTORICAL_REPAIR_EXPIRES_AT \
             HISTORICAL_BACKUP_API_TOKEN HISTORICAL_RECOVERY_ACCOUNT_ID STORAGE_CLEANUP_TOKEN; do
             if printf '%s' "$names" | jq -e --arg key "$name" \
               '.[] | select(.name == $key)' > /dev/null; then
-              printf 'y\n' | npx --yes wrangler@4.114.0 secret delete "$name" --name "$WORKER_NAME"
+              printf 'y\n' | npx --yes wrangler@4.176.0 secret delete "$name" --name "$WORKER_NAME"
             fi
           done
 

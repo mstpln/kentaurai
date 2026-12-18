@@ -159,9 +159,9 @@ jobs:
           # Only one production operation can hold the shared job lock.
           # Clean up credentials left by a cancelled/ambiguous prior run
           # before installing a fresh token for this read-only check.
-          existing="$(npx --yes wrangler@4.114.0 secret list --name "$WORKER_NAME" --format json)"
+          existing="$(npx --yes wrangler@4.176.0 secret list --name "$WORKER_NAME" --format json)"
           if printf '%s' "$existing" | jq -e '.[] | select(.name == "STORAGE_CLEANUP_TOKEN")' >/dev/null; then
-            printf 'y\n' | npx --yes wrangler@4.114.0 secret delete STORAGE_CLEANUP_TOKEN --name "$WORKER_NAME"
+            printf 'y\n' | npx --yes wrangler@4.176.0 secret delete STORAGE_CLEANUP_TOKEN --name "$WORKER_NAME"
           fi
 
       - name: Create short-lived cleanup-only Worker token
@@ -172,7 +172,7 @@ jobs:
           cleanup_token="$(node -e "console.log(Date.now()+'.'+require('crypto').randomBytes(32).toString('hex'))")"
           echo "::add-mask::$cleanup_token"
           echo "token=$cleanup_token" >> "$GITHUB_OUTPUT"
-          printf '%s\n' "$cleanup_token" | npx --yes wrangler@4.114.0 secret put STORAGE_CLEANUP_TOKEN --name "$WORKER_NAME"
+          printf '%s\n' "$cleanup_token" | npx --yes wrangler@4.176.0 secret put STORAGE_CLEANUP_TOKEN --name "$WORKER_NAME"
 
       - name: Resolve and verify production Worker URL
         id: worker
@@ -242,8 +242,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          if npx --yes wrangler@4.114.0 secret list --name "$WORKER_NAME" --format json | jq -e '.[] | select(.name == "STORAGE_CLEANUP_TOKEN")' >/dev/null; then
-            printf 'y\n' | npx --yes wrangler@4.114.0 secret delete STORAGE_CLEANUP_TOKEN --name "$WORKER_NAME"
+          if npx --yes wrangler@4.176.0 secret list --name "$WORKER_NAME" --format json | jq -e '.[] | select(.name == "STORAGE_CLEANUP_TOKEN")' >/dev/null; then
+            printf 'y\n' | npx --yes wrangler@4.176.0 secret delete STORAGE_CLEANUP_TOKEN --name "$WORKER_NAME"
           fi
 
       - name: Verify production health after cleanup run

@@ -29,7 +29,7 @@ test('manual production storage cleanup is read-only, source-bound and bounded p
   assert.match(workflow, /deploymentSha == \$expected/);
   assert.match(workflow, /Remove any orphaned previous cleanup-only Worker token/);
   assert.match(workflow, /STORAGE_CLEANUP_TOKEN/);
-  assert.match(workflow, /wrangler@4\.114\.0 secret put STORAGE_CLEANUP_TOKEN/);
+  assert.match(workflow, /wrangler@4\.176\.0 secret put STORAGE_CLEANUP_TOKEN/);
   assert.match(workflow, /secret delete STORAGE_CLEANUP_TOKEN/);
   assert.doesNotMatch(workflow, /secrets\.ADMIN_TOKEN|secrets\.KENTAURAI_ADMIN_TOKEN/);
   assert.match(workflow, /time_travel\/bookmark/);
