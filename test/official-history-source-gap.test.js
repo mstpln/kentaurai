@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { createTestEnv } from './helpers/d1.js';
 import { runHistoricalBackfillBatch, startHistoricalBackfill } from '../src/import/official-historical-backfill.js';
 import { OFFICIAL_SOURCE_GAP_QUALITY } from '../src/import/official-source-gap.js';
+import { normalizeCapturedOfficialRace } from '../src/import/official-historical-race.js';
 
 const DATE = '2099-04-10';
 
@@ -154,4 +155,88 @@ test('a previously quarantined source is refreshed rather than trusted on a late
   assert.equal(raceFetches, 1);
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM races').get().n, 1);
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM race_entries').get().n, 1);
+});
+
+test('historical sport conflict archives exact raw evidence, advances, and never normalizes the rejected race', async () => {
+  for (const sport of ['gallop', 'unknown']) {
+    const { env, db, objects } = createTestEnv();
+    const rejected = validRacePayload(5);
+    rejected.sport = sport;
+    rejected.track.sport = 'trot';
+    const raw = JSON.stringify(rejected);
+    const calls = [];
+    const fetchImpl = async url => {
+      if (url.includes('/calendar/day/')) return jsonResponse(calendarPayload());
+      const raceId = url.split('/').pop();
+      calls.push(raceId);
+      if (raceId.endsWith('_5')) return new Response(raw, { headers: { 'content-type': 'application/json' } });
+      return jsonResponse(validRacePayload(6));
+    };
+    const job = await startHistoricalBackfill(env, DATE, DATE);
+    // Model a previously blocked production checkpoint.
+    db.prepare("UPDATE historical_backfill_jobs SET consecutive_errors=2,last_error='official sport check requires trotting races' WHERE id=?").run(job.id);
+    const batch = await runHistoricalBackfillBatch(env, job.id, { fetchImpl });
+    assert.equal(batch.status, 'completed');
+    assert.deepEqual(calls, [`${DATE}_7_5`, `${DATE}_7_6`]);
+    const gap = batch.results[0];
+    assert.equal(gap.normalized, null);
+    assert.deepEqual(gap.sourceGap.gap, { code: 'sport_declaration_conflict' });
+    const source = db.prepare('SELECT * FROM source_records WHERE id=?').get(gap.sourceRecordId);
+    assert.equal(source.quality_status, OFFICIAL_SOURCE_GAP_QUALITY);
+    const metadata = JSON.parse(source.metadata_json);
+    assert.equal(metadata.sportCheck, 'rejected');
+    assert.equal(metadata.normalizationStatus, 'source_gap');
+    assert.deepEqual(metadata.sourceGap, { code: 'sport_declaration_conflict' });
+    assert.equal(objects.get(source.raw_object_key).body, raw, 'unmodified source evidence');
+    await assert.rejects(() => normalizeCapturedOfficialRace(env, source.id), /unsupported quality status/);
+    assert.equal(db.prepare("SELECT status FROM import_runs WHERE id=?").get(gap.importRunId).status, 'success');
+    assert.equal(db.prepare('SELECT COUNT(*) AS n FROM normalized_observations WHERE source_record_id=?').get(source.id).n, 0);
+    for (const table of ['races','race_entries','horses','drivers','trainers']) {
+      assert.equal(db.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get().n, 1, table);
+    }
+    assert.equal(db.prepare('SELECT id FROM races').get().id, `${DATE}_7_6`);
+    assert.equal(db.prepare('SELECT consecutive_errors FROM historical_backfill_jobs WHERE id=?').get(job.id).consecutive_errors, 0);
+    const again = await runHistoricalBackfillBatch(env, job.id, { fetchImpl });
+    assert.equal(again.done, true);
+    assert.equal(calls.length, 2);
+  }
+});
+
+test('a sport-looking response for the wrong race is not quarantined or checkpointed', async () => {
+  const { env, db } = createTestEnv();
+  const wrong = validRacePayload(6);
+  wrong.sport = 'gallop';
+  const job = await startHistoricalBackfill(env, DATE, DATE);
+  await assert.rejects(() => runHistoricalBackfillBatch(env, job.id, {
+    fetchImpl: async url => url.includes('/calendar/day/') ? jsonResponse(calendarPayload()) : jsonResponse(wrong)
+  }), /does not match the requested race/);
+  const state = db.prepare('SELECT next_race_index,consecutive_errors FROM historical_backfill_jobs WHERE id=?').get(job.id);
+  assert.equal(state.next_race_index, 0);
+  assert.equal(state.consecutive_errors, 1);
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM source_records WHERE quality_status='captured_source_gap'").get().n, 0);
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM races').get().n, 0);
+});
+
+test('a transient provider failure or failed quarantine archive still fails without advancing', async () => {
+  for (const variant of ['http', 'archive']) {
+    const { env, db } = createTestEnv();
+    const bad = validRacePayload(5);
+    bad.track.sport = 'gallop';
+    if (variant === 'archive') {
+      const put = env.RAW_BUCKET.put;
+      env.RAW_BUCKET.put = async (key, body, options) => {
+        if (JSON.parse(body).id === bad.id) throw new Error('injected R2 archive failure');
+        return put(key, body, options);
+      };
+    }
+    const job = await startHistoricalBackfill(env, DATE, DATE);
+    await assert.rejects(() => runHistoricalBackfillBatch(env, job.id, {
+      fetchImpl: async url => url.includes('/calendar/day/') ? jsonResponse(calendarPayload()) :
+        variant === 'http' ? new Response('unavailable', { status: 503 }) : jsonResponse(bad)
+    }), variant === 'http' ? /HTTP 503/ : /archive failure/);
+    const state = db.prepare('SELECT next_race_index,consecutive_errors FROM historical_backfill_jobs WHERE id=?').get(job.id);
+    assert.equal(state.next_race_index, 0);
+    assert.equal(state.consecutive_errors, 1);
+    assert.equal(db.prepare('SELECT COUNT(*) AS n FROM races').get().n, 0);
+  }
 });

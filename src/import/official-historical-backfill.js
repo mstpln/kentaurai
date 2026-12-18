@@ -208,21 +208,26 @@ async function chooseRaceSource(env, raceId, options, counts, { allowStructuralS
     try {
       if (officialRaceHasFinalResults(cachedPayload)) return source;
     } catch (error) {
-      if (!officialRaceSourceGap(error)) throw error;
+      if (error.code === 'OFFICIAL_NON_TROT_DECLARATION') {
+        // Do not trust a stale cached conflict. Get a fresh race response, which
+        // must pass the complete requested-identity check before quarantine.
+      } else if (!officialRaceSourceGap(error)) throw error;
     }
   }
 
   const captured = await captureRace(env, raceId, {
     fetchImpl: options.fetchImpl,
     allowMissingStarts: allowStructuralSourceGap,
-    verifiedCalendarRaceId: raceId
+    verifiedCalendarRaceId: raceId,
+    quarantineSportConflict: true
   });
   counts.inserted += Number(!captured.reused);
   counts.skipped += Number(captured.reused);
   return {
     id: captured.sourceRecordId,
     raw_object_key: captured.rawObjectKey,
-    quality_status: 'captured_unmapped'
+    quality_status: captured.sourceGap ? 'captured_source_gap' : 'captured_unmapped',
+    sourceGap: captured.sourceGap || null
   };
 }
 
@@ -268,6 +273,19 @@ export async function runHistoricalBackfillStep(env, jobId = null, options = {})
         raceSource = await chooseRaceSource(env, raceId, options, counts, {
           allowStructuralSourceGap: job.start_date !== job.end_date
         });
+        if (raceSource.sourceGap) {
+          // Archive/mark first, then advance. A failed archive or checkpoint
+          // remains a real job failure and never silently discards a race.
+          const sourceGap = await markOfficialRaceSourceGap(env, raceSource.id, raceSource.sourceGap);
+          counts.skipped += 1;
+          const nextIndex = await checkpointRace(env, job, leaseToken);
+          await finishImportRun(env, run.id, counts);
+          return {
+            importRunId: run.id, jobId: job.id, status: 'running',
+            checkpoint: { date: job.next_date, nextRaceIndex: nextIndex },
+            raceId, sourceRecordId: raceSource.id, sourceGap, normalized: null, done: false
+          };
+        }
         const normalized = await normalizeCapturedOfficialRace(env, raceSource.id);
         const gameTypes = await recordHistoricalGameMembership(env, calendarSource, calendar, raceId, counts);
         if (normalized.reused) counts.skipped += 1;

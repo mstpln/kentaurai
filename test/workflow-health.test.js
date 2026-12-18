@@ -33,3 +33,17 @@ test('completed stages become stale after 36 hours, without changing historical 
   assert.equal(stale.stale,true);
   assert.equal(summarizeMorningWorkflow(null,now).status,'never_run');
 });
+
+test('success with quarantined sources or pending live normalization is not represented as full coverage', () => {
+  const stages = allParts.map(s => s.name === 'official_daily_incremental'
+    ? { ...s, sourceGaps: 2, sportConflicts: 1 }
+    : s.name === 'live_normalize_morning' ? { ...s, normalizationPending: true } : s);
+  const result = summarizeMorningWorkflow(run(stages), now);
+  assert.equal(result.status, 'partial');
+  assert.equal(result.coverageComplete, false);
+  assert.equal(result.sourceGaps, 2);
+  assert.equal(result.sportConflicts, 1);
+  assert.equal(result.complete, 5);
+  assert.deepEqual(result.pending, ['live_normalize_morning']);
+  assert.deepEqual(result.failed, []);
+});

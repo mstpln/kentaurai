@@ -18,7 +18,9 @@ export function declaredRaceSport(race) {
 
 export function rejectNonTrotOfficialRace(race) {
   if (declaredSports(race).some(value => sportText(value) !== 'trot')) {
-    throw new Error('official sport check requires trotting races');
+    const error = new Error('official sport check requires trotting races');
+    error.code = 'OFFICIAL_NON_TROT_DECLARATION';
+    throw error;
   }
 }
 
