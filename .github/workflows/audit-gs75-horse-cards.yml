@@ -41,5 +41,16 @@ jobs:
           script=script.replace(a,"for(const product of ['GS75'])")
                        .replace(b,"(product==='V86'?8:7)");
           writeFileSync('scripts/diagnose-gs75-audit.temp.mjs',script);
+          // The production index comparator supports only V75/V86 by design.
+          // Extend its dispatch in this disposable runner checkout only.
+          const verificationFile='src/horse-card-verification.js';
+          let verifier=readFileSync(verificationFile,'utf8');
+          const validation="!['V75','V86'].includes(product)";
+          const bound="type==='V75'?7:8";
+          if(!verifier.includes(validation)||!verifier.includes(bound))
+            throw Error('GS75 runner-only adapter contract changed');
+          verifier=verifier.replace(validation,"!['V75','V86','GS75'].includes(product)")
+            .replace(bound,"['V75','GS75'].includes(type)?7:8");
+          writeFileSync(verificationFile,verifier);
           NODE
           node "$temp"
