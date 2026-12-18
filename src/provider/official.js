@@ -1,6 +1,7 @@
 import { archiveRawPayload } from '../raw.js';
 import { discoverProviderShape } from '../import/atg.js';
 import { assertCapturedGameSport, assertCapturedRaceSport } from '../import/official-sport.js';
+import { OFFICIAL_SOURCE_GAP_QUALITY } from '../import/official-source-gap.js';
 import { finishImportRun, startImportRun } from '../import/common.js';
 import { sourceFetchError, sourceHttpError, sourceInvalidResponseError } from './source-error.js';
 import { isSupportedGameDate, isSupportedGameType, V75_RELAUNCH_DATE } from '../game-types.js';
@@ -167,8 +168,9 @@ async function capture(env, { kind, identity, url, fetchImpl = fetch, validatePa
 
     const fetchedAt = new Date().toISOString();
     const { payload, rawText } = await fetchJson(url, fetchImpl);
+    let sourceGap = null;
     if (validatePayload) {
-      try { validatePayload(payload); } catch (error) { throw sourceInvalidResponseError(error.message); }
+      try { sourceGap = validatePayload(payload) || null; } catch (error) { throw sourceInvalidResponseError(error.message); }
     }
     const archived = await archiveRawPayload(env, {
       sourceType: 'official_provider',
@@ -176,9 +178,10 @@ async function capture(env, { kind, identity, url, fetchImpl = fetch, validatePa
       sourceUrl: url,
       fetchedAt,
       payload: rawText,
-      qualityStatus: 'captured_unmapped',
+      qualityStatus: sourceGap ? OFFICIAL_SOURCE_GAP_QUALITY : 'captured_unmapped',
       rightsStatus: 'unknown',
-      metadata: { ...(metadata && typeof metadata==='object' && !Array.isArray(metadata) ? metadata : {}), kind, identity }
+      metadata: { ...(metadata && typeof metadata==='object' && !Array.isArray(metadata) ? metadata : {}), kind, identity,
+        ...(sourceGap ? { sportCheck: 'rejected', normalizationStatus: 'source_gap', sourceGap } : {}) }
     });
 
     if (archived.reused) counts.skipped = 1;
@@ -193,7 +196,8 @@ async function capture(env, { kind, identity, url, fetchImpl = fetch, validatePa
       kind,
       identity,
       shape: discoverProviderShape(payload),
-      reused: archived.reused
+      reused: archived.reused,
+      ...(sourceGap ? { sourceGap } : {})
     };
   } catch (error) {
     counts.errors = 1;
@@ -251,7 +255,18 @@ export async function captureRace(env, raceId, options = {}) {
           Number(payload.track?.id) !== Number(trackId) || Number(payload.number) !== Number(raceNumber)) {
         throw new Error('official race payload does not match the requested race');
       }
-      assertCapturedRaceSport(payload, options.verifiedCalendarRaceId ?? null);
+      try {
+        assertCapturedRaceSport(payload, options.verifiedCalendarRaceId ?? null);
+      } catch (error) {
+        // Only historical traversal, with matching calendar proof and identity,
+        // may preserve an explicit contradictory sport declaration as raw evidence.
+        // Direct captures and post-race settlement continue to fail closed.
+        if (options.quarantineSportConflict === true && options.verifiedCalendarRaceId === normalized
+            && error.code === 'OFFICIAL_NON_TROT_DECLARATION') {
+          return { code: 'sport_declaration_conflict' };
+        }
+        throw error;
+      }
       if (!Array.isArray(payload.starts) && !allowMissingStarts) {
         throw new Error('official race payload starts must be an array');
       }

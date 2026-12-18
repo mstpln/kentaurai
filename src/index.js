@@ -895,6 +895,8 @@ async function runDailyOfficialIncremental(env, scheduledTime) {
     throw new Error('automatic official history lookback is outside the bounded daily range');
   }
   let batchCount = 0;
+  let sourceGaps = 0;
+  let sportConflicts = 0;
   let remaining = DAILY_OFFICIAL_BATCH_RUNS;
   let finalStatus = 'idle';
   const failures = [];
@@ -913,6 +915,10 @@ async function runDailyOfficialIncremental(env, scheduledTime) {
         batchCount += 1;
         remaining -= 1;
         finalStatus = batch?.status || 'unknown';
+        for (const result of batch?.results || []) {
+          if (result?.sourceGap) sourceGaps += 1;
+          if (result?.sourceGap?.gap?.code === 'sport_declaration_conflict') sportConflicts += 1;
+        }
         if (!batch || batch.done || batch.status !== 'running') active.delete(job.id);
       } catch (error) {
         batchCount += 1;
@@ -931,6 +937,8 @@ async function runDailyOfficialIncremental(env, scheduledTime) {
     jobIds: (jobs.jobs || []).map((job) => job.id),
     batchCount,
     maxBatches: DAILY_OFFICIAL_BATCH_RUNS,
+    sourceGaps,
+    sportConflicts,
     finalStatus
   };
 }

@@ -473,7 +473,15 @@ async function recentMorningStageCosts(env) {
         skipped: Boolean(part?.skipped),
         reason: part?.reason || null,
         cost: part?.cost || null,
-        safetyStop: Boolean(part?.safetyStop)
+        safetyStop: Boolean(part?.safetyStop),
+        sourceGaps: Number.isSafeInteger(part?.result?.sourceGaps) && part.result.sourceGaps >= 0 ? part.result.sourceGaps : 0,
+        sportConflicts: Number.isSafeInteger(part?.result?.sportConflicts) && part.result.sportConflicts >= 0 ? part.result.sportConflicts : 0,
+        normalizationPending: part?.name === 'live_normalize_morning' && (
+          part?.result?.finalStatus === 'running_source' || part?.result?.pausedByBudget === true || (
+            Number.isInteger(part?.result?.runCount) && Number.isInteger(part?.result?.maxRuns)
+            && part.result.runCount >= part.result.maxRuns && part.result.finalStatus !== 'idle'
+          )
+        )
       })) : []
     };
   });
