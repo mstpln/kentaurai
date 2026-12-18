@@ -1,0 +1,91 @@
+name: Check npm advisories and V86 incomplete result geography (read-only)
+
+on:
+  push:
+    branches:
+      - audit/2026-12-18-private-readonly
+    paths:
+      - '.github/workflows/audit-2026-12-18-packages.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Checkout exact source
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+
+      - name: Classify current npm production-classified dependency advisories
+        shell: bash
+        run: |
+          set -euo pipefail
+          audit="$RUNNER_TEMP/advisory.json"
+          trap 'rm -f "$audit"' EXIT
+          npm audit --omit=dev --json > "$audit" 2>/dev/null || true
+          AUDIT="$audit" node --input-type=module <<'NODE'
+          import {readFileSync,appendFileSync} from 'node:fs';
+          const a=JSON.parse(readFileSync(process.env.AUDIT,'utf8'));
+          if(!a.metadata?.vulnerabilities)throw Error('npm audit data unavailable');
+          const vulns=a.vulnerabilities||{};
+          const out=['## Lockfile advisories (public package metadata only)','',
+            '| Package | Severity | Direct dependency? | Fix available? | Advisory families |',
+            '|---|---|---|---|---|'];
+          for(const [name,v] of Object.entries(vulns).sort((a,b)=>a[0].localeCompare(b[0]))){
+            const type=/^[a-z0-9_@/.-]{1,90}$/.test(name)?name:'other';
+            const severity=['low','moderate','high','critical'].includes(v.severity)?v.severity:'unknown';
+            const fixes=v.fixAvailable===false?'no':v.fixAvailable===true?'yes':v.fixAvailable?.name?'update_direct':'unknown';
+            const families=(v.via||[]).filter(x=>typeof x==='object').slice(0,5).map(x=>{
+              const title=String(x.title||'').replace(/[^a-zA-Z0-9 -]/g,'').slice(0,90);
+              return title;
+            }).join('; ')||'transitive';
+            out.push('| '+type+' | '+severity+' | '+String(v.isDirect===true)+
+              ' | '+fixes+' | '+families+' |');
+          }
+          if(!Object.keys(vulns).length)out.push('| none | - | - | - | - |');
+          out.push('','Warning counts (audit metadata): '+JSON.stringify(a.metadata.vulnerabilities));
+          const md=out.join('\n')+'\n';
+          process.stdout.write(md);appendFileSync(process.env.GITHUB_STEP_SUMMARY,md);
+          NODE
+
+      - name: Verify missing V86 result coverage by track country
+        shell: bash
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          report="$RUNNER_TEMP/result-geo.json"
+          trap 'rm -f "$report"' EXIT
+          npx --yes wrangler@4.114.0 d1 execute kentaurai --remote --json \
+            --command "
+              SELECT COALESCE(t.country_code,'unknown') AS country,
+                COUNT(DISTINCT gl.leg_number) AS legs,
+                COUNT(DISTINCT CASE WHEN rr.placing=1 THEN gl.leg_number END) AS legs_with_winners,
+                COUNT(DISTINCT re.id) AS starters,
+                COUNT(DISTINCT rr.race_entry_id) AS starters_with_results
+              FROM game_rounds gr
+              JOIN game_legs gl ON gl.game_round_id=gr.id
+              JOIN races r ON r.id=gl.race_id
+              JOIN tracks t ON t.id=r.track_id
+              JOIN race_entries re ON re.race_id=r.id
+              LEFT JOIN race_results rr ON rr.race_entry_id=re.id
+              WHERE gr.game_type='V86' AND gr.round_date='2026-12-16'
+              GROUP BY country ORDER BY country;
+            " > "$report"
+          REPORT="$report" node --input-type=module <<'NODE'
+          import {readFileSync,appendFileSync} from 'node:fs';
+          const x=JSON.parse(readFileSync(process.env.REPORT,'utf8'));
+          if(!Array.isArray(x)||x.length!==1||x.some(z=>z.success!==true))
+            throw Error('private_country_result_coverage_unavailable');
+          const n=x=>Number.isSafeInteger(x)&&x>=0?String(x):'?';
+          const out=['## V86 16 Dec: official result coverage by country (aggregate only)','',
+            '| Country | Legs | Legs with winners | Starters | Starters with official result |',
+            '|---|---:|---:|---:|---:|'];
+          for(const r of x[0].results||[])out.push('| '+(['SE','NO'].includes(r.country)?r.country:'other')+
+            ' | '+[r.legs,r.legs_with_winners,r.starters,r.starters_with_results].map(n).join(' | ')+' |');
+          const md=out.join('\n')+'\n';process.stdout.write(md);
+          appendFileSync(process.env.GITHUB_STEP_SUMMARY,md);
+          NODE
