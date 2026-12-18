@@ -112,7 +112,7 @@ test('automatic maintenance uses primary morning work and one bounded recovery s
   assert.match(indexSource, /official_daily_incremental/);
   assert.match(indexSource, /xlabs_daily_incremental/);
   assert.match(indexSource, /daysAhead: 6/);
-  assert.match(indexSource, /runHistoricalBackfillBatch\(env, job\.id\)/);
+  assert.match(indexSource, /runBatch\(env, job\.id\)/);
   assert.match(indexSource, /runXlabsBackfillBatch\(env, job\.id(?:,\s*\{|\))/);
   assert.match(indexSource, /ensureRecentDailyXlabsJobs\(env, scheduledTime, 3\)/);
   assert.doesNotMatch(indexSource, /ensureDailyXlabsJob\(env, scheduledTime\)/);
