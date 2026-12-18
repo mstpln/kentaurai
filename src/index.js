@@ -889,11 +889,25 @@ async function runLiveNormalizationMorning(env) {
   };
 }
 
-async function runDailyOfficialIncremental(env, scheduledTime) {
+export async function runDailyOfficialIncremental(env, scheduledTime, runBatch = runHistoricalBackfillBatch) {
   const jobs = await ensureDailyOfficialHistoryJobs(env, scheduledTime);
   if (!Number.isInteger(jobs.lookbackDays) || jobs.lookbackDays < 1 || jobs.lookbackDays > 14) {
     throw new Error('automatic official history lookback is outside the bounded daily range');
   }
+  const recent = jobs.jobs || [];
+  const continuations = jobs.continuationJobs || [];
+  const oldestRecentDate = recent.at(-1)?.start_date;
+  if (continuations.length > 1 || continuations.some(job =>
+    job.start_date !== job.end_date || job.end_date >= oldestRecentDate || job.status !== 'running')) {
+    throw new Error('automatic official history continuation is outside the bounded daily scope');
+  }
+  // Protect the newest date and, when there is a continuation, the last date
+  // still in the current window. Older dates rotate by last attempt. All use
+  // the existing shared budget; no additional batch is triggered.
+  const orderedJobs = continuations.length
+    ? [...recent.slice(0, 1), ...continuations, ...recent.slice(1).reverse()]
+    : recent;
+  const processedJobIds = [];
   let batchCount = 0;
   let sourceGaps = 0;
   let sportConflicts = 0;
@@ -901,17 +915,18 @@ async function runDailyOfficialIncremental(env, scheduledTime) {
   let finalStatus = 'idle';
   const failures = [];
   const active = new Set(
-    (jobs.jobs || []).filter((job) => job.status === 'running').map((job) => job.id)
+    orderedJobs.filter((job) => job.status === 'running').map((job) => job.id)
   );
 
   while (remaining > 0 && active.size > 0) {
     let attempted = false;
-    for (const job of jobs.jobs || []) {
+    for (const job of orderedJobs) {
       if (remaining <= 0) break;
       if (!active.has(job.id)) continue;
       attempted = true;
+      processedJobIds.push(job.id);
       try {
-        const batch = await runHistoricalBackfillBatch(env, job.id);
+        const batch = await runBatch(env, job.id);
         batchCount += 1;
         remaining -= 1;
         finalStatus = batch?.status || 'unknown';
@@ -934,7 +949,9 @@ async function runDailyOfficialIncremental(env, scheduledTime) {
   }
   return {
     lookbackDays: jobs.lookbackDays,
-    jobIds: (jobs.jobs || []).map((job) => job.id),
+    jobIds: recent.map((job) => job.id),
+    continuationJobIds: continuations.map(job => job.id),
+    processedJobIds,
     batchCount,
     maxBatches: DAILY_OFFICIAL_BATCH_RUNS,
     sourceGaps,

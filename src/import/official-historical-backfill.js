@@ -129,7 +129,22 @@ export async function ensureDailyOfficialHistoryJobs(env, scheduledTime = Date.n
     const date = addDays(scheduledDate, -offset);
     jobs.push(await startHistoricalBackfill(env, date, date));
   }
-  return { lookbackDays: DAILY_OFFICIAL_LOOKBACK_DAYS, jobs };
+  // The rolling window must not strand partially processed daily dates.
+  // Limit continuation to one running one-day job created in the original daily
+  // window (one to three days after the race date). A one-day manual job
+  // created outside that window, failed jobs and long backfills stay manual.
+  const oldestRecentDate = addDays(scheduledDate, -DAILY_OFFICIAL_LOOKBACK_DAYS);
+  const continuation = await env.DB.prepare(`
+    SELECT id, start_date, end_date, status
+    FROM historical_backfill_jobs
+    WHERE status = 'running' AND start_date = end_date AND next_date = start_date
+      AND end_date < ?
+      AND date(created_at) BETWEEN date(end_date, '+1 day') AND date(end_date, '+3 days')
+      AND (lease_until IS NULL OR julianday(lease_until) < julianday(?))
+    ORDER BY julianday(COALESCE(last_run_at, created_at)), end_date, id
+    LIMIT 1
+  `).bind(oldestRecentDate, instant.toISOString()).first();
+  return { lookbackDays: DAILY_OFFICIAL_LOOKBACK_DAYS, jobs, continuationJobs: continuation ? [continuation] : [] };
 }
 
 async function loadHistoricalBackfill(env, jobId) {
