@@ -1,0 +1,102 @@
+name: Follow-up production audit (read-only)
+on:
+  push:
+    branches:
+      - audit/2026-12-18-post-release
+    paths:
+      - '.github/workflows/audit-post-release-readonly.yml'
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Checkout reviewed source
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - name: Use Node.js 22
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: 22
+
+      - name: Read aggregate job and coverage counters only
+        shell: bash
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          test -n "$CLOUDFLARE_API_TOKEN" && test -n "$CLOUDFLARE_ACCOUNT_ID"
+          report="$RUNNER_TEMP/follow-up-audit.json"
+          trap 'rm -f "$report"' EXIT
+          npx --yes wrangler@4.176.0 d1 execute kentaurai --remote --json \
+            --command "
+              SELECT CASE WHEN start_date=end_date THEN 'single_day' ELSE 'multi_day' END AS scope,
+                CASE WHEN end_date>=date('now','-3 days') THEN 'recent' ELSE 'older' END AS window,
+                status,COUNT(*) AS jobs,SUM(processed_races) AS processed_races,
+                SUM(CASE WHEN consecutive_errors>0 THEN 1 ELSE 0 END) AS errors,
+                SUM(CASE WHEN last_error='official sport check requires trotting races' THEN 1 ELSE 0 END) AS sport_conflicts,
+                SUM(CASE WHEN julianday(lease_until)>julianday('now') THEN 1 ELSE 0 END) AS active_leases
+              FROM historical_backfill_jobs GROUP BY scope,window,status ORDER BY scope,window,status;
+              SELECT start_date AS date,status,COUNT(*) AS jobs,SUM(next_race_index) AS checkpoint,
+                SUM(processed_races) AS processed,SUM(consecutive_errors) AS consecutive_errors
+              FROM historical_backfill_jobs WHERE start_date=end_date AND start_date>=date('now','-14 days')
+              GROUP BY start_date,status ORDER BY start_date DESC;
+              SELECT COALESCE(t.country_code,'unknown') AS country,COUNT(DISTINCT gl.leg_number) AS legs,
+                COUNT(DISTINCT CASE WHEN rr.placing=1 THEN gl.leg_number END) AS legs_with_winners,
+                COUNT(DISTINCT re.id) AS starters,COUNT(DISTINCT rr.race_entry_id) AS starters_with_results,
+                COUNT(DISTINCT CASE WHEN COALESCE(re.scratched,0)=0 AND rr.race_entry_id IS NULL THEN re.id END) AS active_without_result,
+                COUNT(DISTINCT CASE WHEN re.horse_id IS NULL THEN re.id END) AS horse_identity_missing,
+                COUNT(DISTINCT CASE WHEN re.driver_id IS NULL THEN re.id END) AS driver_identity_missing
+              FROM game_rounds gr JOIN game_legs gl ON gl.game_round_id=gr.id JOIN races r ON r.id=gl.race_id
+              JOIN tracks t ON t.id=r.track_id JOIN race_entries re ON re.race_id=r.id LEFT JOIN race_results rr ON rr.race_entry_id=re.id
+              WHERE gr.game_type='V86' AND gr.round_date='2026-12-16' GROUP BY country ORDER BY country;
+              SELECT j.status AS status,COUNT(*) AS jobs,MAX(settled_legs) AS settled_legs,MAX(attempt_count) AS attempts,
+                SUM(CASE WHEN last_error IS NOT NULL THEN 1 ELSE 0 END) AS errors
+              FROM post_race_settlement_jobs j JOIN game_rounds gr ON gr.id=j.game_round_id
+              WHERE gr.game_type='V86' AND gr.round_date='2026-12-16' GROUP BY j.status;
+              SELECT COUNT(*) AS quarantined_sport_sources,
+                COUNT(CASE WHEN EXISTS (SELECT 1 FROM normalized_observations no WHERE no.source_record_id=sr.id) THEN 1 END) AS with_normalized_observation
+              FROM source_records sr WHERE source_type='official_provider' AND quality_status='captured_source_gap' AND json_valid(metadata_json)
+                AND json_extract(metadata_json,'$.sourceGap.code')='sport_declaration_conflict';
+              SELECT substr(ir.started_at,1,10) AS date,
+                COALESCE(json_extract(part.value,'$.cost.rowsRead'),0) AS reads,
+                COALESCE(json_extract(part.value,'$.cost.rowsWritten'),0) AS writes,
+                COALESCE(json_extract(part.value,'$.cost.durationMs'),0) AS duration_ms,
+                COALESCE(json_extract(part.value,'$.result.batchCount'),0) AS batches
+              FROM import_runs ir,json_each(ir.metadata_json,'$.parts') part
+              WHERE ir.source_type='scheduled_orchestrator' AND ir.started_at>=datetime('now','-7 days')
+              AND json_extract(part.value,'$.name')='official_daily_incremental' ORDER BY date DESC LIMIT 10;
+              WITH page_dates AS (
+                SELECT DISTINCT substr(sr.external_id,6,10) AS d FROM source_records sr WHERE sr.source_type='xlabs'
+                AND sr.external_id LIKE 'date:%' AND sr.raw_object_key IS NOT NULL
+                AND EXISTS (SELECT 1 FROM xlabs_backfill_jobs x WHERE x.scope='historical_all' AND substr(sr.external_id,6,10) BETWEEN x.start_date AND x.end_date)
+              ), http_404 AS (
+                SELECT DISTINCT json_extract(metadata_json,'$.date') AS d FROM import_runs
+                WHERE source_type='xlabs_capture' AND status='failed' AND json_valid(metadata_json) AND json_valid(error_json)
+                  AND json_extract(metadata_json,'$.kind')='date_page' AND json_extract(error_json,'$.message')='X-Labs returned HTTP 404'
+                  AND EXISTS (SELECT 1 FROM xlabs_backfill_jobs x WHERE x.scope='historical_all' AND json_extract(metadata_json,'$.date') BETWEEN x.start_date AND x.end_date)
+              )
+              SELECT (SELECT COUNT(*) FROM page_dates) AS dates_with_page,
+                (SELECT COUNT(*) FROM http_404) AS dates_with_404,
+                (SELECT COUNT(*) FROM http_404 h WHERE NOT EXISTS (SELECT 1 FROM page_dates p WHERE p.d=h.d)) AS dates_404_without_archived_page,
+                (SELECT COALESCE(SUM(processed_dates),0) FROM xlabs_backfill_jobs WHERE scope='historical_all') AS historical_date_checkpoints,
+                (SELECT COALESCE(SUM(unavailable_dates),0) FROM xlabs_backfill_jobs WHERE scope='historical_all') AS unavailable_date_checkpoints;
+            " > "$report"
+          REPORT="$report" node --input-type=module <<'NODE'
+          import { readFileSync, appendFileSync } from 'node:fs';
+          const blocks=JSON.parse(readFileSync(process.env.REPORT,'utf8'));
+          if(!Array.isArray(blocks)||blocks.length!==7||blocks.some(x=>x.success!==true)) throw Error('aggregate_diagnostic_failed');
+          const labels=['Historical job cohorts','Recent one-day checkpoints','V86 result coverage','V86 settlement job','Archived sport conflicts','Official history budget usage','X-Labs historical source evidence'];
+          const allowed=new Set(['single_day','multi_day','recent','older','running','completed','failed','pending','waiting','manual_review','SE','NO','unknown']);
+          const safe=x=>typeof x==='number'&&Number.isFinite(x)&&x>=0?x:typeof x==='string'&&(allowed.has(x)||/^20\d{2}-\d{2}-\d{2}$/.test(x))?x:'unavailable';
+          const out=[];
+          for(let i=0;i<blocks.length;i++){
+            const rows=blocks[i].results||[];
+            if(!Array.isArray(rows)||rows.length>100)throw Error('aggregate_result_unverified');
+            out.push(labels[i]+': '+JSON.stringify(rows.map(r=>Object.fromEntries(Object.entries(r).map(([k,v])=>[k,safe(v)])))));
+          }
+          const md=out.join('\n')+'\n'; process.stdout.write(md); appendFileSync(process.env.GITHUB_STEP_SUMMARY,md);
+          NODE
