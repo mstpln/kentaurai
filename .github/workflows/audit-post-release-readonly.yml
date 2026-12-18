@@ -1,0 +1,69 @@
+name: Follow-up production audit (read-only)
+on:
+  push:
+    branches:
+      - audit/2026-12-18-post-release
+    paths:
+      - '.github/workflows/audit-post-release-readonly.yml'
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Checkout reviewed source
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - name: Use Node.js 22
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: 22
+
+      - name: Read aggregate job and coverage counters only
+        shell: bash
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          test -n "$CLOUDFLARE_API_TOKEN" && test -n "$CLOUDFLARE_ACCOUNT_ID"
+          report="$RUNNER_TEMP/follow-up-audit.json"
+          trap 'rm -f "$report"' EXIT
+          npx --yes wrangler@4.176.0 d1 execute kentaurai --remote --json \
+            --command "
+              SELECT CASE WHEN start_date=end_date THEN 'single_day' ELSE 'multi_day' END AS scope,
+                status,CASE WHEN last_error LIKE '%official sport%' THEN 'sport_conflict'
+                WHEN last_error LIKE '%HTTP 404%' THEN 'http_404'
+                WHEN last_error LIKE '%HTTP 429%' THEN 'http_429'
+                WHEN last_error LIKE '%HTTP 5%' THEN 'upstream_5xx'
+                WHEN last_error LIKE '%missing horse identity%' THEN 'missing_horse_identity'
+                WHEN last_error LIKE '%results are not final%' THEN 'results_not_final'
+                WHEN last_error LIKE '%raw object%' THEN 'raw_object_error'
+                WHEN last_error LIKE '%lease%' THEN 'lease_error'
+                WHEN last_error LIKE '%UNIQUE constraint%' THEN 'unique_constraint'
+                WHEN last_error LIKE '%timeout%' OR last_error LIKE '%timed out%' THEN 'timeout'
+                WHEN last_error LIKE '%D1_ERROR%' THEN 'd1_error'
+                WHEN last_error LIKE '%start numbers%' THEN 'start_number_error'
+                ELSE 'other_unclassified' END AS error_category,COUNT(*) AS jobs
+              FROM historical_backfill_jobs WHERE (status='failed' OR start_date<>end_date) AND last_error IS NOT NULL GROUP BY scope,status,error_category;
+              SELECT status,COUNT(*) AS jobs,
+                SUM(CASE WHEN status IN('pending','waiting') AND (next_check_at IS NULL OR julianday(next_check_at)<=julianday('now')) AND (lease_until IS NULL OR julianday(lease_until)<julianday('now')) THEN 1 ELSE 0 END) AS due
+              FROM post_race_settlement_jobs GROUP BY status ORDER BY status;
+            " > "$report"
+          REPORT="$report" node --input-type=module <<'NODE'
+          import { readFileSync, appendFileSync } from 'node:fs';
+          const blocks=JSON.parse(readFileSync(process.env.REPORT,'utf8'));
+          if(!Array.isArray(blocks)||blocks.length!==2||blocks.some(x=>x.success!==true)) throw Error('aggregate_diagnostic_failed');
+          const labels=['Older historical error categories','Settlement queue state'];
+          const allowed=new Set(['single_day','multi_day','recent','older','running','completed','failed','pending','waiting','manual_review','SE','NO','unknown','sport_conflict','http_404','http_429','upstream_5xx','missing_horse_identity','results_not_final','raw_object_error','lease_error','unique_constraint','timeout','d1_error','start_number_error','other_unclassified']);
+          const safe=x=>typeof x==='number'&&Number.isFinite(x)&&x>=0?x:typeof x==='string'&&(allowed.has(x)||/^20\d{2}-\d{2}-\d{2}$/.test(x))?x:'unavailable';
+          const out=[];
+          for(let i=0;i<blocks.length;i++){
+            const rows=blocks[i].results||[];
+            if(!Array.isArray(rows)||rows.length>100)throw Error('aggregate_result_unverified');
+            out.push(labels[i]+': '+JSON.stringify(rows.map(r=>Object.fromEntries(Object.entries(r).map(([k,v])=>[k,safe(v)])))));
+          }
+          const md=out.join('\n')+'\n'; process.stdout.write(md); appendFileSync(process.env.GITHUB_STEP_SUMMARY,md);
+          NODE
