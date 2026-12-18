@@ -1,3 +1,3 @@
 release=kentaurai-v0.6.0
-source_main=7aedf3ca9f89a37e2e3fe226a4da4a3dc2cdabb4
-release_nonce=2026-12-18-pr404-historical-sport-quarantine
+source_main=53d724c41de78553096b0665d18c42ffc689502d
+release_nonce=2026-12-18-pr406-pr407-wrangler-history-continuation
