@@ -12,7 +12,7 @@ import { OFFICIAL_CORRECTIONS, getOfficialTrackCorrection } from '../src/track-o
 const VERIFIED_AT='2026-12-13T18:00:00Z';
 const quote=(v)=>"'"+String(v).replaceAll("'","''")+"'";
 const digest=(s)=>createHash('sha256').update(s).digest('hex');
-const cli=['--yes','wrangler@4.114.0','d1','execute','kentaurai','--remote','--json'];
+const cli=['--yes','wrangler@4.176.0','d1','execute','kentaurai','--remote','--json'];
 function execute(args,step){
   const r=spawnSync('npx',[...cli,...args],{encoding:'utf8',timeout:120000,maxBuffer:2000000});
   if(r.error||r.status!==0)throw new Error(step+' failed; refusing unverified production changes');

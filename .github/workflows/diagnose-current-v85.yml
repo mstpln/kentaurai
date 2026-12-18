@@ -18,6 +18,11 @@ jobs:
       - name: Checkout
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
 
+      - name: Use Node.js 22
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: 22
+
       - name: Validate Cloudflare configuration
         shell: bash
         env:
@@ -64,4 +69,4 @@ jobs:
           SELECT 'legacy_missing_id_failures' AS metric, COUNT(*) AS value FROM import_runs ir WHERE ir.source_type IN ('official_live_normalize_auto','official_provider_normalize') AND ir.status='failed' AND json_extract(ir.error_json,'$.message') LIKE '%horse.id is required%' AND EXISTS (SELECT 1 FROM source_records sr WHERE sr.id=json_extract(ir.metadata_json,'$.sourceRecordId') AND sr.source_type='official_provider' AND sr.external_id LIKE 'game:V85_' || '$DATE' || '_%');
           SELECT 'other_recent_failures' AS metric, COUNT(*) AS value FROM import_runs ir WHERE ir.source_type IN ('official_live_normalize_auto','official_provider_normalize') AND ir.status='failed' AND COALESCE(json_extract(ir.error_json,'$.message'),'') NOT LIKE '%horse.id is required%' AND EXISTS (SELECT 1 FROM source_records sr WHERE sr.id=json_extract(ir.metadata_json,'$.sourceRecordId') AND sr.source_type='official_provider' AND sr.external_id LIKE 'game:V85_' || '$DATE' || '_%');
           "
-          npx --yes wrangler@4.114.0 d1 execute kentaurai --remote --command "$SQL"
+          npx --yes wrangler@4.176.0 d1 execute kentaurai --remote --command "$SQL"

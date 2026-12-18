@@ -57,9 +57,9 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          existing="$(npx --yes wrangler@4.114.0 secret list --name "$WORKER_NAME" --format json)"
+          existing="$(npx --yes wrangler@4.176.0 secret list --name "$WORKER_NAME" --format json)"
           if printf '%s' "$existing" | jq -e '.[] | select(.name == "STORAGE_CLEANUP_TOKEN")' >/dev/null; then
-            printf 'y\n' | npx --yes wrangler@4.114.0 secret delete STORAGE_CLEANUP_TOKEN --name "$WORKER_NAME"
+            printf 'y\n' | npx --yes wrangler@4.176.0 secret delete STORAGE_CLEANUP_TOKEN --name "$WORKER_NAME"
           fi
       - name: Install single-run read-only preview credential
         id: preview_token
@@ -69,7 +69,7 @@ jobs:
           token="$(node -e "console.log(Date.now()+'.'+require('crypto').randomBytes(32).toString('hex'))")"
           echo "::add-mask::$token"
           echo "token=$token" >> "$GITHUB_OUTPUT"
-          printf '%s\n' "$token" | npx --yes wrangler@4.114.0 secret put STORAGE_CLEANUP_TOKEN --name "$WORKER_NAME"
+          printf '%s\n' "$token" | npx --yes wrangler@4.176.0 secret put STORAGE_CLEANUP_TOKEN --name "$WORKER_NAME"
       - name: Resolve verified Worker URL
         id: worker
         shell: bash
@@ -113,9 +113,9 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          existing="$(npx --yes wrangler@4.114.0 secret list --name "$WORKER_NAME" --format json)"
+          existing="$(npx --yes wrangler@4.176.0 secret list --name "$WORKER_NAME" --format json)"
           if printf '%s' "$existing" | jq -e '.[] | select(.name == "STORAGE_CLEANUP_TOKEN")' >/dev/null; then
-            printf 'y\n' | npx --yes wrangler@4.114.0 secret delete STORAGE_CLEANUP_TOKEN --name "$WORKER_NAME"
+            printf 'y\n' | npx --yes wrangler@4.176.0 secret delete STORAGE_CLEANUP_TOKEN --name "$WORKER_NAME"
           fi
       - name: Verify health after read-only preview
         if: ${{ always() && steps.worker.outcome == 'success' }}
