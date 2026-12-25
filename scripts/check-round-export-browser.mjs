@@ -170,7 +170,9 @@ async function runBrowser(path,width,browser){
   for(const name of readdirSync(downloads).filter(name=>name.endsWith('.json')))assert.equal(readFileSync(join(downloads,name),'utf8'),'{"synthetic":true}');
   // An incomplete backend export is never presented as a completed analysis
   // file or auto-saved/shared. Manual opt-in reuses the same Blob.
-  await evaluate("document.querySelector('[data-p1-export-close]').click(); window.__qaLimited=true; document.querySelector('[data-p1-action=\"export-round\"]').click();");
+  await evaluate("document.querySelector('[data-p1-export-close]').click(); window.__qaLimited=true;");
+  await waitFor('previous export dialog cleanup',()=>evaluate("!document.querySelector('[data-p1-export-confirm]')"));
+  await evaluate("document.querySelector('[data-p1-action=\"export-round\"]').click()");
   await waitFor('limited confirmation',()=>evaluate("Boolean(document.querySelector('[data-p1-export-submit]'))"));
   await evaluate("document.querySelector('[data-p1-export-submit]').click()");
   await waitFor('limited request',()=>evaluate('window.__qaExportCalls.length===2'));
