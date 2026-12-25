@@ -282,7 +282,7 @@ export async function handleRoundDataExport(request,env) {
     return new Response(result.content,{headers:{
       'content-type':'application/json; charset=utf-8','content-disposition':'attachment; filename="'+result.filename+'"',
       'cache-control':'private, no-store','x-content-type-options':'nosniff',
-      'x-export-rows-read':String(result.metrics.rowsRead)
+      'x-export-rows-read':String(result.metrics.rowsRead),'x-export-bytes':String(result.bytes)
     }});
   } catch(error) {
     if(error instanceof ExportError)return errorResponse(error.code,error.status);

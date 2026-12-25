@@ -1,8 +1,7 @@
 # Standalone AI round-data export
 
 From Spel → Kommande, open a live V75, V86 or GS75 round and choose the
-neutral **Exportera** button alongside the back button. Confirm in the dialog; cancelling does not start any database reads. Confirmation downloads one
-UTF-8 JSON file for the entire round, not just the selected leg. Upload the
+neutral **Exportera** button alongside the back button. Confirm in the dialog; cancelling does not start any database reads. An indeterminate progress bar is displayed while the server gathers the data; once the exact uncompressed byte count arrives in the response, the bar tracks actual received bytes. The entire round is automatically downloaded as one UTF-8 JSON file, not just the selected leg. The result dialog displays the filename, received size and expected Downloads location. The PWA cannot verify the browser/Android download manager's actual save result or destination. If a browser blocks the automatic attempt, the visible **Ladda ner igen** link reuses the same in-memory Blob under a fresh user gesture. **Dela fil** uses the native Web Share file capability only if that browser supports this JSON file. Closing the dialog releases the Blob URL after a short grace period for the download; it is not cached, persisted or re-exported. Errors are displayed in the dialog, and a mismatched/empty transfer is not downloaded. Upload the
 file to the analysis assistant; do not share application credentials.
 The file contains stored data at the export's server-side cutoff, not a
 live refresh. It contains no personal notes, systems, editorial signals,
