@@ -878,9 +878,9 @@ export async function getOfficialPersonAnnualSnapshotsAsOf(env, personType, pers
   const out = new Map(ids.map((id) => [id, null]));
   for (const group of chunks(ids)) {
     const { results } = await env.DB.prepare(`
-      WITH base AS (
+      WITH base AS MATERIALIZED (
         SELECT pss.*
-        FROM person_stat_snapshots pss
+        FROM person_stat_snapshots pss INDEXED BY idx_person_stat_snapshots_asof
         WHERE pss.person_type=? AND pss.person_id IN (${placeholders(group)}) AND pss.stat_year=?
       ), events AS (
         SELECT base.*, base.observed_at AS effective_observed_at, base.source_record_id AS effective_source_record_id
@@ -888,15 +888,15 @@ export async function getOfficialPersonAnnualSnapshotsAsOf(env, personType, pers
         UNION ALL
         SELECT base.*, oso.observed_at AS effective_observed_at, oso.source_record_id AS effective_source_record_id
         FROM base
-        JOIN official_snapshot_observations oso
+        CROSS JOIN official_snapshot_observations oso INDEXED BY idx_official_snapshot_observations_snapshot_lookup
           ON oso.snapshot_family='person_stat' AND oso.snapshot_id=base.id
         WHERE NOT (oso.source_record_id=base.source_record_id AND oso.observed_at=base.observed_at)
       ), ranked AS (
         SELECT events.*,
           ROW_NUMBER() OVER (PARTITION BY events.person_id ORDER BY julianday(events.effective_observed_at) DESC, events.effective_source_record_id DESC, events.id DESC) AS rn
         FROM events
-        JOIN official_snapshot_source_sync os ON os.source_record_id=events.effective_source_record_id AND os.status='complete'
-        JOIN source_records sr ON sr.id=events.effective_source_record_id
+        CROSS JOIN official_snapshot_source_sync os ON os.source_record_id=events.effective_source_record_id AND os.status='complete'
+        CROSS JOIN source_records sr ON sr.id=events.effective_source_record_id
         WHERE julianday(events.effective_observed_at) <= julianday(?)
           AND julianday(sr.fetched_at) <= julianday(?)
       ) SELECT * FROM ranked WHERE rn = 1

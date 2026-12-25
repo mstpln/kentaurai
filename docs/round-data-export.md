@@ -19,7 +19,7 @@ Form, and contextual track and position statistics. Track context is shared
 by `track_context_id`. Prior-year official snapshot statistics and actual
 start points are included where available. Unknown values remain null.
 Prior-year stored-history aggregates are not official complete career
-totals. Track and race-prior comparison populations are deliberately bounded to the selected track and the last 365 days, with no national comparison scan. Driver/trainer Form uses at most 30 starts within the same 365-day window. Horse-specific stored history remains unrestricted by this population window. The directly comparable lane-ladder group is explicitly separated
+totals. Track, race-prior and X-Labs comparison populations are deliberately bounded to the selected track and the last 365 days, with no national comparison scan. X-Labs population diagnostics and backoff are labelled as track-local, not national; full horse-specific telemetry remains available. Driver/trainer Form uses at most 30 starts within the same 365-day window. Horse-specific stored history remains unrestricted by this population window. The directly comparable lane-ladder group is explicitly separated
 from other/unclassified races, which can include unrecognized ladder races.
 The driver's historical-market-adjusted Form is in `market`; the
 result-only driver Form is in `sports`. Market snapshots are linked via

@@ -373,9 +373,9 @@ async function loadDriverMarketRanks(env,targets,filters){
       SELECT bs.race_entry_id,bs.market_rank,bs.captured_at,bs.id,
         ROW_NUMBER() OVER(PARTITION BY bs.race_entry_id ORDER BY julianday(bs.captured_at) DESC,bs.id DESC) rn
       FROM betting_snapshots bs INDEXED BY idx_betting_snapshots_entry_time
-      JOIN game_rounds gr ON gr.id=bs.game_round_id
-      JOIN game_legs gl ON gl.game_round_id=gr.id AND gl.leg_number=bs.leg_number
-      JOIN race_entries re ON re.id=bs.race_entry_id AND re.race_id=gl.race_id
+      CROSS JOIN game_rounds gr ON gr.id=bs.game_round_id
+      CROSS JOIN game_legs gl ON gl.game_round_id=gr.id AND gl.leg_number=bs.leg_number
+      CROSS JOIN race_entries re ON re.id=bs.race_entry_id AND re.race_id=gl.race_id
       WHERE bs.race_entry_id IN (${placeholders})
         AND gr.bet_stop_at IS NOT NULL
         AND bs.source_record_id IS NOT NULL
@@ -407,19 +407,20 @@ async function loadTrainerPriorResults(env,targets,filters){
       FROM json_each(?)
     ),
     prior AS (
-      SELECT t.target_entry_id,rr.placing,rr.disqualified,
-        (SELECT COUNT(*) FROM race_entries field_re WHERE field_re.race_id=r.id AND field_re.scratched=0) field_size,
+      SELECT t.target_entry_id,r.id AS prior_race_id,rr.placing,rr.disqualified,
         ROW_NUMBER() OVER(PARTITION BY t.target_entry_id ORDER BY r.race_date DESC,r.race_number DESC,re.id DESC) rn
       FROM targets t
-      JOIN race_entries re INDEXED BY idx_entries_horse_race ON re.horse_id=t.horse_id AND re.scratched=0
-      JOIN races r ON r.id=re.race_id
-      JOIN race_results rr ON rr.race_entry_id=re.id AND rr.result_status='official'
+      CROSS JOIN race_entries re INDEXED BY idx_entries_horse_race ON re.horse_id=t.horse_id AND re.scratched=0
+      CROSS JOIN races r ON r.id=re.race_id
+      CROSS JOIN race_results rr ON rr.race_entry_id=re.id AND rr.result_status='official'
       WHERE ${filters?.asOfInstant?
         "(r.race_date<t.race_date OR (r.race_date=t.race_date AND julianday(r.scheduled_start_at)<julianday(t.scheduled_start_at))) AND rr.result_status='official' AND EXISTS (SELECT 1 FROM source_records sr WHERE sr.id=rr.source_record_id AND julianday(sr.fetched_at)<=julianday(COALESCE(t.scheduled_start_at,t.race_date||'T00:00:00Z')))":
         "(r.race_date<t.race_date OR (r.race_date=t.race_date AND r.race_number<t.race_number))"}
         AND (rr.placing IS NOT NULL OR rr.disqualified=1)
     )
-    SELECT target_entry_id,placing,disqualified,field_size FROM prior WHERE rn<=3 ORDER BY target_entry_id,rn
+    SELECT target_entry_id,placing,disqualified,
+      (SELECT COUNT(*) FROM race_entries field_re INDEXED BY idx_entries_race WHERE field_re.race_id=prior.prior_race_id AND field_re.scratched=0) field_size
+    FROM prior WHERE rn<=3 ORDER BY target_entry_id,rn
   `).bind(targetJson).all();
   const byTarget=new Map();
   for(const row of results||[]){
@@ -489,7 +490,7 @@ export async function getCalendarYearPersonFormsBatch(env,entityType,entityIds,o
           rr.placing,rr.disqualified,
           ROW_NUMBER() OVER(PARTITION BY re.${config.entryColumn} ORDER BY r.race_date DESC,julianday(r.scheduled_start_at) DESC,r.race_number DESC,re.id DESC) rn
         FROM race_entries re INDEXED BY ${config.entryIndex}
-        JOIN races r ON r.id=re.race_id CROSS JOIN race_results rr ON rr.race_entry_id=re.id AND rr.result_status='official'
+        CROSS JOIN races r ON r.id=re.race_id CROSS JOIN race_results rr ON rr.race_entry_id=re.id AND rr.result_status='official'
         CROSS JOIN horses h ON h.id=re.horse_id WHERE ${conditions.join(' AND ')}
       ) SELECT ranked.*,
         (SELECT COUNT(*) FROM race_entries field_re WHERE field_re.race_id=ranked.race_id AND field_re.scratched=0) field_size

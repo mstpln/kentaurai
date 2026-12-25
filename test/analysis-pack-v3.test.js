@@ -391,6 +391,12 @@ test('standalone round export covers all 128 starters and verified history/marke
   assert.ok(sourceIndices.length>0&&sourceIndices.every(index=>data.source_ref_catalog[index].source_record_id));
   assert.equal(data.sports.person_form_scope.start_date,'2098-02-01');
   assert.equal(Object.values(data.sports.track_contexts)[0].population_scope.national_baseline_included,false);
+  for(const leg of data.sports.legs){
+    const scope=leg.xlabs_diagnostics.population_shift.population_scope;
+    assert.equal(scope.type,'selected_track_last_365_days');
+    assert.equal(scope.national_baseline,false);
+    assert.equal(scope.track_id,leg.race.track.id);
+  }
   assert.equal(Object.keys(data.sports.driver_form_sport).length,128);
   assert.equal(Object.keys(data.sports.trainer_form).length,128);
   assert.equal(Object.keys(data.market.driver_form_with_historical_market).length,128);

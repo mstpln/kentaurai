@@ -311,7 +311,7 @@ async function loadPropositionRows(env, horseIds) {
   return out;
 }
 
-async function loadOfficialReferences(env, targets, cutoffByEntry) {
+async function loadOfficialReferences(env, targets, cutoffByEntry, cache) {
   const groups = new Map();
   for (const target of targets) {
     const cutoff = cutoffByEntry.get(target.race_entry_id);
@@ -322,7 +322,7 @@ async function loadOfficialReferences(env, targets, cutoffByEntry) {
   const byEntry = new Map();
   for (const [cutoff, group] of [...groups.entries()].sort(([a], [b]) => a.localeCompare(b))) {
     const horseIds = [...new Set(group.map((target) => target.horse_id).filter(Boolean))];
-    const snapshots = await getOfficialHorseSnapshotsAsOf(env, horseIds, cutoff);
+    const snapshots = cache?.asOf===cutoff && horseIds.every(id=>cache.snapshots.has(id)) ? cache.snapshots : await getOfficialHorseSnapshotsAsOf(env, horseIds, cutoff);
     for (const target of group) byEntry.set(target.race_entry_id, snapshots.get(target.horse_id) || null);
   }
   return byEntry;
@@ -535,7 +535,7 @@ export async function buildRelevantHistoryForEntries(env, raceEntryIds, asOf, op
     loadEquipmentRows(env, horseIds),
     loadXlabsRows(env, horseIds),
     loadPropositionRows(env, horseIds),
-    loadOfficialReferences(env, targets, cutoffByEntry)
+    loadOfficialReferences(env, targets, cutoffByEntry, options.snapshotCache)
   ]);
 
   const out = new Map();

@@ -805,18 +805,20 @@ export async function collectPreMarketAnalysisDataV3(env, roundId, options = {})
     const fields = entryObs.get(id)?.fields || {};
     return !(fields.scratchSemanticsVerified === true && boolOrNull(fields.scratched) === true);
   });
-  const history = await stage('relevant_history',()=>buildRelevantHistoryForEntries(env,eligibleIds,asOf));
+  const snapshotCache = options.standaloneRoundExport===true && Number(round.round_date.slice(0,4))===new Date(asOf).getUTCFullYear() ? {asOf:new Date(asOf).toISOString(),snapshots} : null;
+  const history = await stage('relevant_history',()=>buildRelevantHistoryForEntries(env,eligibleIds,asOf,{snapshotCache}));
   // D1 executes on one database thread. Keep the heavy feature families
   // sequential and report them separately so a production CPU reset identifies
   // the exact deterministic family without exposing racing payloads.
-  const performance=await stage('performance_features',()=>buildPerformanceFeaturesV3ForEntries(env,eligibleIds,asOf,{relevantHistory:history}));
+  const performance=await stage('performance_features',()=>buildPerformanceFeaturesV3ForEntries(env,eligibleIds,asOf,{relevantHistory:history,snapshotCache}));
   const equipment=await stage('equipment_response',()=>buildEquipmentResponseV1ForEntries(env,eligibleIds,asOf,{relevantHistory:history}));
   const personContext=await stage('person_context',()=>buildPersonContextV1ForEntries(env,eligibleIds,asOf,{relevantHistory:history}));
   const racePriors=await stage('race_priors',()=>buildRacePriorsV1ForEntries(env,eligibleIds,asOf,{standaloneRoundExport:options.standaloneRoundExport===true}));
   const xlabsByRace = await stage('xlabs_profiles',()=>buildXlabsEvidenceProfilesForRaces(env,{
     raceIds,
     asOf,
-    frontContenderEntryIdsByRace:{}
+    frontContenderEntryIdsByRace:{},
+    standaloneRoundExport:options.standaloneRoundExport===true
   }));
   const historyIds = [...new Set([...history.values()].flatMap((item) => item.relevantHistoryUnion.map((start) => start.raceEntryId)))];
   const [trajectories,tripScenarios] = await stage('trajectory_trip',()=>Promise.all([
