@@ -19,9 +19,16 @@ class ExportError extends Error {
 // even Promise.all calls so a failed budget check also cancels queued reads.
 // D1 bills scanned rows, not just returned rows; each completed statement
 // reports its actual scan count. A single query may cross the ceiling.
-export function boundedExportReader(db, limits=ROUND_EXPORT_LIMITS, now=Date.now) {
+const OVERLOAD_BACKOFF_MS=Object.freeze([1000,2500,5000]);
+// D1 documents this as a queue-full rejection, before a query can run. Do
+// not retry timeout, generic HTTP 429, CPU, billing, or unknown errors: those
+// may have consumed unmetered work. Completed statements are never retried.
+function isD1QueueOverload(error){
+  return !(error instanceof ExportError)&&/\b(?:database|d1)\b[^\n]*\boverloaded\b/i.test(String(error?.message||''));
+}
+export function boundedExportReader(db, limits=ROUND_EXPORT_LIMITS, now=Date.now, delay=ms=>new Promise(resolve=>setTimeout(resolve,ms))) {
   const started=now();
-  const metrics={rowsRead:0,rowsWritten:0,statements:0,d1DurationMs:0};
+  const metrics={rowsRead:0,rowsWritten:0,statements:0,d1DurationMs:0,overloadRetries:0};
   let tail=Promise.resolve(), stopped=false;
   function stop(code='export_cost_limit') {
     stopped=true;
@@ -32,6 +39,7 @@ export function boundedExportReader(db, limits=ROUND_EXPORT_LIMITS, now=Date.now
   }
   function execute(sql,bindings,first,column) {
     const job=tail.then(async()=>{
+      for(;;){
       check();
       metrics.statements++;
       try {
@@ -50,8 +58,15 @@ export function boundedExportReader(db, limits=ROUND_EXPORT_LIMITS, now=Date.now
         if(!Object.hasOwn(row,column))throw new Error('D1 column not found');
         return row[column];
       } catch(error) {
+        const wait=OVERLOAD_BACKOFF_MS[metrics.overloadRetries];
+        if(!stopped&&isD1QueueOverload(error)&&wait!==undefined&&metrics.statements<limits.statements&&metrics.rowsRead<limits.rowsRead&&now()-started+wait+1500<limits.durationMs){
+          metrics.overloadRetries++;
+          await delay(wait);
+          continue;
+        }
         stopped=true;
         throw error;
+      }
       }
     });
     tail=job.catch(()=>{});
@@ -172,7 +187,11 @@ function exportFailureReason(error){
  if(message.includes('no verified')&&message.includes('cutoff'))return 'missing_cutoff';
  if(message.includes('too many sql variables')||message.includes('too many terms')||message.includes('too many bound'))return 'query_limit';
  if(message.includes('cpu')||message.includes('timeout')||message.includes('timed out'))return 'query_timeout';
- if(message.includes('quota')||message.includes('too many requests')||message.includes('subrequest')||message.includes('rate limit')||message.includes('overloaded')||/\b429\b/.test(message))return 'query_quota';
+ if(message.includes('too many api requests')||message.includes('subrequest'))return 'invocation_query_limit';
+ if(message.includes('overloaded'))return 'database_overloaded';
+ if(message.includes('daily')&&(message.includes('quota')||message.includes('limit')))return 'daily_query_quota';
+ if(message.includes('too many requests')||message.includes('rate limit')||/\b429\b/.test(message))return 'database_rate_limit';
+ if(message.includes('quota'))return 'query_quota';
  if(message.includes('no such index')||message.includes('no such column')||message.includes('no such table'))return 'schema';
  return 'unavailable';
 }
@@ -274,7 +293,7 @@ export async function buildRoundDataExport(env,roundId,{asOf=new Date().toISOStr
       generated_at:asOf,
       data_mode:env.PREVIEW_DATA_MODE==='synthetic'?'synthetic_preview':'verified_stored_data',
       round:collected.round,
-      collection:{status:collectionStatus,sections,unavailable_sections:incomplete,rows_read:reader.metrics.rowsRead,rows_written:reader.metrics.rowsWritten,read_budget:limits.rowsRead},
+      collection:{status:collectionStatus,analysis_ready:collectionStatus==='complete',sections,unavailable_sections:incomplete,rows_read:reader.metrics.rowsRead,rows_written:reader.metrics.rowsWritten,statements:reader.metrics.statements,overload_retries:reader.metrics.overloadRetries,d1_duration_ms:reader.metrics.d1DurationMs,collection_duration_ms:reader.elapsed(),read_budget:limits.rowsRead,statement_budget:limits.statements,time_budget_ms:limits.durationMs},
       reading_guide:{
         sport_first:'Read sports before market. One shared file is not a technically blinded analysis.',
         joins:'race_entry_id joins sports and market; track_context_id refers to sports.track_contexts. Driver/trainer Form tables are keyed by participant ID. Driver Form with historical market expectation belongs to market; sports includes its results-only score.',
