@@ -142,6 +142,7 @@ export async function captureUpcomingOfficialGames(env, scheduledTime, options =
           counts.skipped += Number(game.reused);
           await initializeNormalizationStateForCapture(env, game, gameId);
           capturedGameIds.push(gameId);
+          if (options.onCapture) await options.onCapture(gameId, game);
         } catch (error) {
           counts.errors += 1;
           failures.push({ date, gameId, message: String(error.message).slice(0, 300) });
@@ -324,11 +325,11 @@ export async function selectPendingOfficialGameSource(env) {
         ) < ?
       )
     ORDER BY
-      -- A source that already mapped starts must finish before the next
-      -- day's changing ATG pool snapshot supersedes it. Otherwise a 7-leg
-      -- round can remain permanently partial and invisible in Spel.
+      -- Today's races first, then future races, then expired rounds. Keep
+      -- partially mapped sources first within each group so a round is not
+      -- permanently partial when a new pool snapshot supersedes it.
+      CASE WHEN ${SOURCE_GAME_DATE_SQL} = date('now') THEN 0 WHEN ${SOURCE_GAME_DATE_SQL} > date('now') THEN 1 ELSE 2 END,
       CASE WHEN COALESCE(ns.next_cursor,0) > 0 THEN 0 ELSE 1 END,
-      CASE WHEN ${SOURCE_GAME_DATE_SQL} >= date('now') THEN 0 ELSE 1 END,
       -- First create new rounds, then finish incomplete rounds, then refresh
       -- already complete rounds. Existing partial sources with a cursor take
       -- precedence over all three categories (including newer captures).

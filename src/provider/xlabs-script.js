@@ -1,3 +1,4 @@
+import { guardedScheduledFetch } from './scheduled-guard.js';
 import { archiveRawSnapshot } from '../raw.js';
 import { finishImportRun, startImportRun } from '../import/common.js';
 import { inspectXlabsHtml } from '../routes/xlabs-inspection.js';
@@ -137,7 +138,7 @@ export async function captureReferencedXlabsScript(env, sourceRecordId, scriptNa
 
   try {
     const fetchedAt = new Date().toISOString();
-    const fetched = await fetchScript(requestedUrl, options.fetchImpl || fetch);
+    const fetched = await fetchScript(requestedUrl, guardedScheduledFetch(env, 'xlabs', options.fetchImpl || fetch));
     const finalUrlForProvenance = sanitizedUrl(fetched.finalUrl);
     const archived = await archiveRawSnapshot(env, {
       sourceType: 'xlabs_script',
