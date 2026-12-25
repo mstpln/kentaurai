@@ -8,7 +8,7 @@ import { getOfficialPersonAnnualSnapshotsAsOf } from './import/official-snapshot
 
 export const ROUND_EXPORT_PATH = '/app/api/round-export';
 export const ROUND_EXPORT_LIMITS = Object.freeze({
-  advisoryRows:250_000, rowsRead:1_000_000, statements:900, durationMs:45_000, bytes:20*1024*1024
+  advisoryRows:250_000, rowsRead:4_000_000, statements:900, durationMs:120_000, bytes:20*1024*1024
 });
 
 class ExportError extends Error {
@@ -40,33 +40,33 @@ export function boundedExportReader(db, limits=ROUND_EXPORT_LIMITS, now=Date.now
   function execute(sql,bindings,first,column) {
     const job=tail.then(async()=>{
       for(;;){
-      check();
-      metrics.statements++;
-      try {
-        const statement=db.prepare(first?'SELECT * FROM ('+sql+') AS export_first LIMIT 1':sql);
-        const result=await (bindings.length?statement.bind(...bindings):statement).all();
-        const meta=result?.meta;
-        if(!meta||!Number.isSafeInteger(meta.rows_read)||meta.rows_read<0||!Number.isSafeInteger(meta.rows_written)||meta.rows_written<0) stop('export_usage_unavailable');
-        metrics.rowsRead+=meta.rows_read;
-        metrics.rowsWritten+=meta.rows_written;
-        metrics.d1DurationMs+=Number.isFinite(meta.duration)?meta.duration:0;
-        if(metrics.rowsWritten!==0) stop('export_read_only_violation');
-        if(metrics.rowsRead>limits.rowsRead||now()-started>=limits.durationMs) stop();
-        if(!first)return result;
-        const row=result.results?.[0]??null;
-        if(row===null||column===undefined)return row;
-        if(!Object.hasOwn(row,column))throw new Error('D1 column not found');
-        return row[column];
-      } catch(error) {
-        const wait=OVERLOAD_BACKOFF_MS[metrics.overloadRetries];
-        if(!stopped&&isD1QueueOverload(error)&&wait!==undefined&&metrics.statements<limits.statements&&metrics.rowsRead<limits.rowsRead&&now()-started+wait+1500<limits.durationMs){
-          metrics.overloadRetries++;
-          await delay(wait);
-          continue;
+        check();
+        metrics.statements++;
+        try {
+          const statement=db.prepare(first?'SELECT * FROM ('+sql+') AS export_first LIMIT 1':sql);
+          const result=await (bindings.length?statement.bind(...bindings):statement).all();
+          const meta=result?.meta;
+          if(!meta||!Number.isSafeInteger(meta.rows_read)||meta.rows_read<0||!Number.isSafeInteger(meta.rows_written)||meta.rows_written<0) stop('export_usage_unavailable');
+          metrics.rowsRead+=meta.rows_read;
+          metrics.rowsWritten+=meta.rows_written;
+          metrics.d1DurationMs+=Number.isFinite(meta.duration)?meta.duration:0;
+          if(metrics.rowsWritten!==0) stop('export_read_only_violation');
+          if(metrics.rowsRead>limits.rowsRead||now()-started>=limits.durationMs) stop();
+          if(!first)return result;
+          const row=result.results?.[0]??null;
+          if(row===null||column===undefined)return row;
+          if(!Object.hasOwn(row,column))throw new Error('D1 column not found');
+          return row[column];
+        } catch(error) {
+          const wait=OVERLOAD_BACKOFF_MS[metrics.overloadRetries];
+          if(!stopped&&isD1QueueOverload(error)&&wait!==undefined&&metrics.statements<limits.statements&&metrics.rowsRead<limits.rowsRead&&now()-started+wait+1500<limits.durationMs){
+            metrics.overloadRetries++;
+            await delay(wait);
+            continue;
+          }
+          stopped=true;
+          throw error;
         }
-        stopped=true;
-        throw error;
-      }
       }
     });
     tail=job.catch(()=>{});
@@ -336,7 +336,7 @@ export async function buildRoundDataExport(env,roundId,{asOf=new Date().toISOStr
 
 // A per-isolate single-flight and cooldown complement the authenticated UI.
 // No distributed rate limit or database writes are introduced.
-let busy=false,lastStartedAt=0;
+let busy=false,lastStartedAt=0,lastFinishedAt=0;
 function errorResponse(code,status,detail={}) {
   return new Response(JSON.stringify({error:code,...detail}),{status,headers:{'content-type':'application/json; charset=utf-8','cache-control':'no-store','x-content-type-options':'nosniff',...(status===429?{'retry-after':'30'}:{})}});
 }
@@ -348,7 +348,7 @@ export async function handleRoundDataExport(request,env) {
   if(keys.length!==1||keys[0]!=='round_id'||!id||id.length>240||/[\x00-\x1f\x7f]/.test(id))return errorResponse('invalid_round_id',400);
   const fetchSite=request.headers.get('sec-fetch-site');
   if((fetchSite&&fetchSite!=='same-origin')||request.headers.get('x-kentaurai-export')!=='1')return errorResponse('forbidden',403);
-  if(busy||Date.now()-lastStartedAt<30_000)return errorResponse('export_busy',429);
+  if(busy||Date.now()-Math.max(lastStartedAt,lastFinishedAt)<30_000)return errorResponse('export_busy',429);
   busy=true;
   lastStartedAt=Date.now();
   try {
@@ -371,5 +371,5 @@ export async function handleRoundDataExport(request,env) {
     if(error instanceof ExportError)return errorResponse(error.code,error.status,{stage});
     console.warn('round data export unavailable',stage,reason);
     return errorResponse('export_data_unavailable',503,{stage,reason});
-  } finally {busy=false;}
+  } finally {lastFinishedAt=Date.now();busy=false;}
 }
