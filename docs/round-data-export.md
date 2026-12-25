@@ -49,7 +49,7 @@ per-request safeguards, not an account-wide spending cap. The existing
 rate-limit binding is reused with a separate constant key (8/minute under
 the current configured binding), in addition to isolate-local single-flight
 and 30-second start cooldown. Neither is a global distributed hard cap.
-No partially generated file is returned on errors. Logs report counts,
+The verified current race and start-list observations are mandatory. The standalone export collects market data, official horse and person statistics, history, track/position comparisons and Form before optional advanced models. If later reads cannot complete within the cost or time budget, a valid JSON file is returned with `collection.status=limited`, each section status, and a `-begransad.json` filename. No truncated JSON or silent missing data is returned. Read-only and missing usage metadata failures remain fail-closed. Logs report counts,
 duration and status, not racing payloads. The production cost must still
 be confirmed by an explicitly approved controlled export; local SQLite
 reports returned rows, not Cloudflare's actual scanned rows.

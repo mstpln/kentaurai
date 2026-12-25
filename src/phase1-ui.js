@@ -296,7 +296,7 @@ function roundExportSize(bytes){
 }
 function roundExportFilename(response,round){
  const header=response.headers.get('content-disposition')||'';
- const match=header.match(/filename="(kentaurai-(?:V75|V86|GS75)-[0-9]{4}-[0-9]{2}-[0-9]{2}[.]json)"/i);
+ const match=header.match(/filename="(kentaurai-(?:V75|V86|GS75)-[0-9]{4}-[0-9]{2}-[0-9]{2}(?:-begransad)?[.]json)"/i);
  return match?match[1]:'kentaurai-'+String(round.gameType||'round').replace(/[^a-zA-Z0-9-]/g,'')+'-'+String(round.roundDate||'').replace(/[^0-9-]/g,'')+'.json';
 }
 async function readRoundExportFile(response,onProgress){
@@ -393,6 +393,9 @@ async function exportActiveRound(round,dialog,state){
    else note.textContent='Hämtar filen – '+roundExportSize(bytes)+' mottaget…';
   });
   const filename=roundExportFilename(response,round);
+  const limited=response.headers.get('x-export-status')==='limited';
+  const missingLabels={market:'odds och streck',start_points:'startpoäng',conditions:'banförhållanden',official_driver_stats:'officiell kuskstatistik',official_trainer_stats:'officiell tränarstatistik',relevant_history:'hästhistorik',track_analysis:'banstatistik',race_priors:'spår- och loppstatistik',horse_form:'hästform',driver_form:'kuskform',trainer_form:'tränarform',performance_features:'fördjupad prestation',equipment_response:'utrustningsanalys',person_context:'fördjupad kusk- och tränarstatistik',xlabs_profiles:'X-Labs-jämförelser',trajectory_trip:'loppförloppsanalys'};
+  const missing=(response.headers.get('x-export-unavailable-sections')||'').split(',').map(key=>missingLabels[key]).filter(Boolean);
   const url=URL.createObjectURL(blob);
   state.ready(url);
   let file=null,canShare=false;
@@ -400,7 +403,11 @@ async function exportActiveRound(round,dialog,state){
    file=new File([blob],filename,{type:'application/json'});
    canShare=typeof navigator.share==='function'&&typeof navigator.canShare==='function'&&navigator.canShare({files:[file]});
   }catch{}
-  dialog.innerHTML='<h2 id="p1-export-confirm-title"><span class="p1-export-check">'+roundExportCheckIcon+'</span>Export klar</h2><div class="p1-export-file"><span class="p1-export-file-icon">'+roundExportIcon+'</span><div><strong data-p1-export-name></strong><small data-p1-export-size></small></div></div><p id="p1-export-confirm-description" data-p1-export-download-status role="status" aria-live="polite">Startar nedladdningen…</p><p class="p1-export-location">Förväntad plats: Nedladdningar. Om filen inte visas där, använd länken nedan.</p><a class="p1-export-retry" data-p1-export-retry>Ladda ner igen</a><p class="p1-export-share-note" data-p1-export-share-note role="status" aria-live="polite"></p><div class="p1-modal-actions"><button type="button" class="p1-round-export" data-p1-export-share>'+roundExportShareIcon+'<span>Dela fil</span></button><button type="button" class="p1-round-export" data-p1-export-close>Stäng</button></div>';
+  dialog.innerHTML='<h2 id="p1-export-confirm-title"><span class="p1-export-check">'+roundExportCheckIcon+'</span>Export klar</h2><div class="p1-export-file"><span class="p1-export-file-icon">'+roundExportIcon+'</span><div><strong data-p1-export-name></strong><small data-p1-export-size></small></div></div><p data-p1-export-limited hidden role="status" class="p1-export-progress-note"></p><p id="p1-export-confirm-description" data-p1-export-download-status role="status" aria-live="polite">Startar nedladdningen…</p><p class="p1-export-location">Förväntad plats: Nedladdningar. Om filen inte visas där, använd länken nedan.</p><a class="p1-export-retry" data-p1-export-retry>Ladda ner igen</a><p class="p1-export-share-note" data-p1-export-share-note role="status" aria-live="polite"></p><div class="p1-modal-actions"><button type="button" class="p1-round-export" data-p1-export-share>'+roundExportShareIcon+'<span>Dela fil</span></button><button type="button" class="p1-round-export" data-p1-export-close>Stäng</button></div>';
+  if(limited){
+   dialog.querySelector('#p1-export-confirm-title').textContent='Export klar – begränsad';
+   const warning=dialog.querySelector('[data-p1-export-limited]');warning.hidden=false;warning.textContent='En giltig fil har skapats, men all statistik kunde inte hämtas inom kostnads- eller tidsgränsen. Saknas helt eller delvis: '+(missing.join(', ')||'se täckningen i filen')+'.';
+  }
   dialog.querySelector('[data-p1-export-name]').textContent=filename;
   dialog.querySelector('[data-p1-export-size]').textContent=roundExportSize(blob.size)+' · JSON';
   const download=dialog.querySelector('[data-p1-export-retry]');

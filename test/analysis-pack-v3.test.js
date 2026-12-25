@@ -374,6 +374,8 @@ test('standalone round export covers all 128 starters and verified history/marke
   const data=JSON.parse(result.content);
   const entries=data.sports.legs.flatMap(leg=>leg.entries);
   assert.equal(data.sports.legs.length,8);
+  assert.equal(data.collection.status,'complete');
+  assert.deepEqual(data.collection.unavailable_sections,[]);
   assert.equal(entries.length,128);
   assert.equal(new Set(entries.map(entry=>entry.race_entry_id)).size,128);
   assert.ok(entries.every(entry=>entry.current_facts.horse.name&&entry.relevant_history.length===1&&entry.horse_form_index&&entry.stored_history_context.last_12_months.starts===1));
@@ -499,4 +501,29 @@ test('standalone observation selection uses indexed recent ranges and exact fall
   assert.doesNotMatch(plan,/SCAN sr/);
   const old=await loadLatestObservations(env,'horse',ids,asOf);
   assert.deepEqual(optimized,old);
+});
+
+
+test('budget-limited export preserves verified round, history and market, marks unfinished Form and never reads again',async()=>{
+  const { buildRoundDataExport, ROUND_EXPORT_LIMITS } = await import('../src/round-data-export.js');
+  const {env,db}=createTestEnv();seedWideStep1Round(db);
+  db.prepare("UPDATE game_rounds SET game_type='V86' WHERE id='wide_round'").run();
+  db.prepare("INSERT INTO betting_snapshots (id,game_round_id,leg_number,race_entry_id,captured_at,bet_percent,market_rank,source_record_id) VALUES ('limited-bet','wide_round',1,'wide_entry_1','2099-02-01T11:10:00Z',42,1,'wide_official')").run();
+  const original=env.DB;let stopped=false,requestsAfterStop=0,formTargets=0;
+  env.DB={prepare(sql){const stmt=original.prepare(sql);function wrap(bound){return {bind(...args){return wrap(stmt.bind(...args));},async all(){if(stopped)requestsAfterStop++;const result=await bound.all();if(sql.includes('WITH distinct_candidates')&&++formTargets===2){result.meta.rows_read=1000000;stopped=true;}return result;}};}return wrap(stmt);}};
+  const result=await buildRoundDataExport(env,'wide_round',{asOf:'2099-02-01T11:30:00Z',limits:ROUND_EXPORT_LIMITS});
+  const data=JSON.parse(result.content);
+  assert.equal(data.collection.status,'limited');assert.match(result.filename,/-begransad[.]json$/);
+  assert.equal(data.sports.legs.length,8);assert.equal(data.sports.legs.flatMap(leg=>leg.entries).length,128);
+  assert.equal(data.market.betting[0].latest.market_ownership_percent,42);
+  assert.equal(data.collection.sections.current_facts.status,'complete');
+  assert.equal(data.collection.sections.relevant_history.status,'complete');
+  assert.equal(data.collection.sections.market.status,'complete');
+  assert.equal(data.collection.sections.horse_form.status,'partial');
+  assert.equal(data.collection.sections.horse_form.completed,1);
+  assert.ok(data.sports.legs[0].entries.every(entry=>entry.horse_form_index));
+  assert.ok(data.sports.legs[1].entries.every(entry=>entry.horse_form_index===null));
+  assert.equal(data.coverage.source_families.xlabs_measured_history,null);
+  assert.equal(requestsAfterStop,0);assert.equal(result.metrics.rowsWritten,0);
+  assert.equal(data.collection.rows_read,result.metrics.rowsRead);
 });

@@ -17,8 +17,9 @@ function summarize(type,snapshot,asOf,version){
   return {status:starts==null?'partial':'available',stat_year:snapshot.statYear,starts,completeness:completeness(snapshot),ranking:ranking(),win_rate:personEvidence({value:winRate,source:`${type}_provider_annual_snapshot`,context:starts||0,asOf,version}),top3_rate:personEvidence({value:top3Rate,source:`${type}_provider_annual_snapshot`,context:starts||0,asOf,version}),observed_at:snapshot.observedAt,source_record_id:snapshot.sourceRecordId};
 }
 
-export async function loadPersonProviderFallbacks(env,type,ids,asOf,version){
+export async function loadPersonProviderFallbacks(env,type,ids,asOf,version,cache=null){
   const unique=[...new Set((ids||[]).filter(Boolean))],snapshots=new Map();
+  if(cache?.asOf===asOf&&cache[type] instanceof Map&&unique.every(id=>cache[type].has(id)))return new Map(unique.map(id=>[id,summarize(type,cache[type].get(id)||null,asOf,version)]));
   for(let i=0;i<unique.length;i+=CHUNK){
     const selected=await getOfficialPersonAnnualSnapshotsAsOf(env,type,unique.slice(i,i+CHUNK),asOf);
     for(const [id,snapshot] of selected)snapshots.set(id,snapshot);

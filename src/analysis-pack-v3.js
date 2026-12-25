@@ -521,17 +521,11 @@ async function loadTrajectories(env, entryIds, asOf, { targeted = false } = {}) 
   const lookupIds = targeted ? [...new Set(selected.map(row => row.race_entry_id))] : sourceIds;
   const lookupColumn = targeted ? 'race_entry_id' : 'source_record_id';
   for (const group of chunks(lookupIds)) {
-    const cp = await env.DB.prepare(`
-      SELECT * FROM race_position_checkpoints
-      WHERE ${lookupColumn} IN (${placeholders(group)}) AND reconstruction_version=?
-      ORDER BY race_entry_id,frame_index,checkpoint_key
-    `).bind(...group, XLABS_POSITION_RECONSTRUCTION_VERSION).all();
+    const pairs=targeted?JSON.stringify(selected.filter(row=>group.includes(row.race_entry_id)).map(row=>[row.race_entry_id,row.source_record_id])):null;
+    const pairSql=(table,index,order)=>`SELECT t.* FROM json_each(?) j CROSS JOIN ${table} t INDEXED BY ${index} ON t.race_entry_id=json_extract(j.value,'$[0]') AND t.source_record_id=json_extract(j.value,'$[1]') WHERE t.reconstruction_version=? ORDER BY ${order}`;
+    const cp=await (targeted?env.DB.prepare(pairSql('race_position_checkpoints','idx_position_checkpoints_entry_source','t.race_entry_id,t.frame_index,t.checkpoint_key')).bind(pairs,XLABS_POSITION_RECONSTRUCTION_VERSION):env.DB.prepare(`SELECT * FROM race_position_checkpoints WHERE ${lookupColumn} IN (${placeholders(group)}) AND reconstruction_version=? ORDER BY race_entry_id,frame_index,checkpoint_key`).bind(...group,XLABS_POSITION_RECONSTRUCTION_VERSION)).all();
     checkpoints.push(...cp.results);
-    const ep = await env.DB.prepare(`
-      SELECT * FROM race_trajectory_episodes
-      WHERE ${lookupColumn} IN (${placeholders(group)}) AND reconstruction_version=?
-      ORDER BY race_entry_id,start_frame_index,episode_type,id
-    `).bind(...group, XLABS_POSITION_RECONSTRUCTION_VERSION).all();
+    const ep=await (targeted?env.DB.prepare(pairSql('race_trajectory_episodes','idx_trajectory_episodes_entry_source','t.race_entry_id,t.start_frame_index,t.episode_type,t.id')).bind(pairs,XLABS_POSITION_RECONSTRUCTION_VERSION):env.DB.prepare(`SELECT * FROM race_trajectory_episodes WHERE ${lookupColumn} IN (${placeholders(group)}) AND reconstruction_version=? ORDER BY race_entry_id,start_frame_index,episode_type,id`).bind(...group,XLABS_POSITION_RECONSTRUCTION_VERSION)).all();
     episodes.push(...ep.results);
   }
   for (const summary of selected) {
@@ -806,25 +800,11 @@ export async function collectPreMarketAnalysisDataV3(env, roundId, options = {})
     return !(fields.scratchSemanticsVerified === true && boolOrNull(fields.scratched) === true);
   });
   const snapshotCache = options.standaloneRoundExport===true && Number(round.round_date.slice(0,4))===new Date(asOf).getUTCFullYear() ? {asOf:new Date(asOf).toISOString(),snapshots} : null;
-  const history = await stage('relevant_history',()=>buildRelevantHistoryForEntries(env,eligibleIds,asOf,{snapshotCache}));
-  // D1 executes on one database thread. Keep the heavy feature families
-  // sequential and report them separately so a production CPU reset identifies
-  // the exact deterministic family without exposing racing payloads.
-  const performance=await stage('performance_features',()=>buildPerformanceFeaturesV3ForEntries(env,eligibleIds,asOf,{relevantHistory:history,snapshotCache}));
-  const equipment=await stage('equipment_response',()=>buildEquipmentResponseV1ForEntries(env,eligibleIds,asOf,{relevantHistory:history}));
-  const personContext=await stage('person_context',()=>buildPersonContextV1ForEntries(env,eligibleIds,asOf,{relevantHistory:history}));
-  const racePriors=await stage('race_priors',()=>buildRacePriorsV1ForEntries(env,eligibleIds,asOf,{standaloneRoundExport:options.standaloneRoundExport===true}));
-  const xlabsByRace = await stage('xlabs_profiles',()=>buildXlabsEvidenceProfilesForRaces(env,{
-    raceIds,
-    asOf,
-    frontContenderEntryIdsByRace:{},
-    standaloneRoundExport:options.standaloneRoundExport===true
-  }));
-  const historyIds = [...new Set([...history.values()].flatMap((item) => item.relevantHistoryUnion.map((start) => start.raceEntryId)))];
-  const [trajectories,tripScenarios] = await stage('trajectory_trip',()=>Promise.all([
-    loadTrajectories(env,historyIds,asOf,{targeted:options.standaloneRoundExport===true}),
-    loadTripScenariosForEntries(env,historyIds,asOf)
-  ]));
+  const standalone=options.standaloneRoundExport===true;
+  const exportStage=(name,action,fallback,advanced=false)=>standalone&&typeof options.runExportStage==='function'?options.runExportStage(name,()=>stage(name,action),fallback,{advanced}):stage(name,action);
+  const priorityContext={asOf,roundDate:round.round_date,rows:rows.filter(row=>eligibleIds.includes(row.race_entry_id)),horseIds,driverIds,trainerIds};
+  if(standalone)await options.afterCurrentFacts?.(priorityContext);
+  const history = await exportStage('relevant_history',()=>buildRelevantHistoryForEntries(env,eligibleIds,asOf,{snapshotCache}),new Map());
   const trackAnalysisCache = new Map();
   const trackPopulationCache = new Map();
   async function trackAnalysisForRace(raceRow, observation) {
@@ -847,12 +827,37 @@ export async function collectPreMarketAnalysisDataV3(env, roundId, options = {})
   }
 
   const trackAnalysisByRace = new Map();
-  await stage('track_analysis',async()=>{
+  async function loadTrackAnalysis(){await exportStage('track_analysis',async()=>{
     for(const raceId of raceIds){
       const raceRow=rows.find((row)=>row.race_id===raceId);
       trackAnalysisByRace.set(raceId,await trackAnalysisForRace(raceRow,raceObs.get(raceId)));
     }
-  });
+  },null);}
+
+  if(standalone)await loadTrackAnalysis();
+  const loadRacePriors=()=>exportStage('race_priors',()=>buildRacePriorsV1ForEntries(env,eligibleIds,asOf,{standaloneRoundExport:standalone}),new Map());
+  const priorityPriors=standalone?await loadRacePriors():null;
+  // D1 executes on one database thread. Keep the heavy feature families
+  // sequential and report them separately so a production CPU reset identifies
+  // the exact deterministic family without exposing racing payloads.
+  const performance=await exportStage('performance_features',()=>history.size===eligibleIds.length?buildPerformanceFeaturesV3ForEntries(env,eligibleIds,asOf,{relevantHistory:history,snapshotCache}):Promise.reject(new Error('history unavailable')),new Map(),true);
+  if(standalone)await options.afterHistoryAndTrack?.(priorityContext);
+  const equipment=await exportStage('equipment_response',()=>history.size===eligibleIds.length?buildEquipmentResponseV1ForEntries(env,eligibleIds,asOf,{relevantHistory:history}):Promise.reject(new Error('history unavailable')),new Map(),true);
+  const personContext=await exportStage('person_context',()=>history.size===eligibleIds.length?buildPersonContextV1ForEntries(env,eligibleIds,asOf,{relevantHistory:history,personProviderCache:options.personProviderCache}):Promise.reject(new Error('history unavailable')),new Map(),true);
+  const racePriors=standalone?priorityPriors:await loadRacePriors();
+  const xlabsByRace = await exportStage('xlabs_profiles',()=>buildXlabsEvidenceProfilesForRaces(env,{
+    raceIds,
+    asOf,
+    frontContenderEntryIdsByRace:{},
+    standaloneRoundExport:options.standaloneRoundExport===true
+  }),new Map(),true);
+  const historyIds = [...new Set([...history.values()].flatMap((item) => item.relevantHistoryUnion.map((start) => start.raceEntryId)))];
+  const [trajectories,tripScenarios] = await exportStage('trajectory_trip',()=>Promise.all([
+    loadTrajectories(env,historyIds,asOf,{targeted:options.standaloneRoundExport===true}),
+    loadTripScenariosForEntries(env,historyIds,asOf)
+  ]),[new Map(),new Map()],true);
+  if(!standalone)await loadTrackAnalysis();
+
 
   const warnings = [];
   if (cutoff.clamped) warnings.push({ code: 'as_of_clamped_to_pre_market_cutoff', requested_as_of: cutoff.requestedAsOf, effective_as_of: asOf, cutoff_source: cutoff.cutoffSource });
@@ -876,6 +881,7 @@ export async function collectPreMarketAnalysisDataV3(env, roundId, options = {})
       const id = row.race_entry_id;
       const eq = equipment.get(id) || null;
       const facts = currentFacts(row,entryObs.get(id),horseObs.get(row.horse_id),driverObs.get(row.driver_id),trainerObs.get(row.trainer_id),snapshots.get(row.horse_id),eq);
+      if(standalone)facts.equipment_observation=history.get(id)?.target?.equipment||null;
       if (!facts.analysis_eligible) return {
         race_entry_id:id,horse_id:row.horse_id,current_facts:facts,features:null,xlabs:null,history_aggregates:null,relevant_history:[],history_selection:null,current_signals:[]
       };
