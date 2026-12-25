@@ -345,31 +345,52 @@ function resolveCutoff(round, requestedAsOf) {
   };
 }
 
-async function loadLatestObservations(env, entityType, entityIds, asOf) {
+// Keep the join anchored on the requested entity IDs; D1's production
+// statistics may otherwise choose the national source-record population first.
+// For standalone exports, official observations carry ISO calendar timestamps.
+// Query a recent indexed slice first and fall back to the full as-of selector
+// for every entity whose recent winner is absent or close to the lower edge.
+// The two-day overlap protects offset-bearing timestamps and same-day ties.
+export async function loadLatestObservations(env, entityType, entityIds, asOf, {standaloneRoundExport=false}={}) {
   const ids = [...new Set(entityIds.filter(Boolean).map(String))];
   const out = new Map();
   const sourceFilter = env?.PREVIEW_DATA_MODE === 'synthetic'
     ? "sr.source_type IN ('official_provider','synthetic_preview_observation')"
     : "sr.source_type='official_provider'";
-  for (const group of chunks(ids)) {
+  const lower = new Date(Date.parse(asOf)-8*86400000).toISOString().slice(0,10);
+  const safeAfter = Date.parse(lower+'T00:00:00Z')+2*86400000;
+  const upper = new Date(Date.parse(asOf)+2*86400000).toISOString().slice(0,10);
+  async function select(group, recent) {
     const { results } = await env.DB.prepare(`
       WITH ranked AS (
         SELECT o.*,ROW_NUMBER() OVER (PARTITION BY o.entity_id ORDER BY julianday(o.observed_at) DESC,o.id DESC) AS rn
-        FROM normalized_observations o
-        JOIN source_records sr ON sr.id=o.source_record_id
+        FROM normalized_observations o INDEXED BY idx_normalized_observations_entity
+        CROSS JOIN source_records sr ON sr.id=o.source_record_id
         WHERE o.entity_type=? AND o.entity_id IN (${placeholders(group)})
           AND ${sourceFilter}
+          ${recent?'AND o.observed_at>=? AND o.observed_at<?':''}
           AND julianday(o.observed_at)<=julianday(?)
           AND julianday(sr.fetched_at)<=julianday(?)
       )
       SELECT * FROM ranked WHERE rn=1
-    `).bind(entityType, ...group, asOf, asOf).all();
-    for (const row of results) out.set(String(row.entity_id), {
-      fields: parseJson(row.fields_json, {}),
-      observedAt: row.observed_at,
-      sourceRecordId: row.source_record_id,
-      qualityStatus: row.quality_status
+    `).bind(entityType, ...group, ...(recent?[lower,upper]:[]), asOf, asOf).all();
+    return results||[];
+  }
+  function remember(row) {
+    out.set(String(row.entity_id), {
+      fields: parseJson(row.fields_json, {}), observedAt: row.observed_at,
+      sourceRecordId: row.source_record_id, qualityStatus: row.quality_status
     });
+  }
+  for (const group of chunks(ids)) {
+    if(!standaloneRoundExport){for(const row of await select(group,false))remember(row);continue;}
+    const recent = await select(group,true);
+    const safeIds=new Set();
+    for(const row of recent){
+      if(Date.parse(row.observed_at)>=safeAfter){remember(row);safeIds.add(String(row.entity_id));}
+    }
+    const unresolved=group.filter(id=>!safeIds.has(id));
+    if(unresolved.length)for(const row of await select(unresolved,false))remember(row);
   }
   return out;
 }
@@ -768,10 +789,11 @@ export async function collectPreMarketAnalysisDataV3(env, roundId, options = {})
   const trainerIds = [...new Set(rows.map((row) => row.trainer_id).filter(Boolean))];
   const trackIds = [...new Set(rows.map((row) => row.track_id).filter(Boolean))];
 
+  const observationOptions = {standaloneRoundExport:options.standaloneRoundExport===true};
   const [raceObs,entryObs,horseObs,driverObs,trainerObs,trackObs,firstPrizes,propositions,snapshots] = await stage('current_facts',()=>Promise.all([
-    loadLatestObservations(env,'race',raceIds,asOf),loadLatestObservations(env,'race_entry',entryIds,asOf),
-    loadLatestObservations(env,'horse',horseIds,asOf),loadLatestObservations(env,'driver',driverIds,asOf),
-    loadLatestObservations(env,'trainer',trainerIds,asOf),loadLatestObservations(env,'track',trackIds,asOf),
+    loadLatestObservations(env,'race',raceIds,asOf,observationOptions),loadLatestObservations(env,'race_entry',entryIds,asOf,observationOptions),
+    loadLatestObservations(env,'horse',horseIds,asOf,observationOptions),loadLatestObservations(env,'driver',driverIds,asOf,observationOptions),
+    loadLatestObservations(env,'trainer',trainerIds,asOf,observationOptions),loadLatestObservations(env,'track',trackIds,asOf,observationOptions),
     loadFirstPrizeAsOf(env,raceIds,asOf),loadPropositionsAsOf(env,raceIds,asOf),getOfficialHorseSnapshotsAsOf(env,horseIds,asOf,options.standaloneRoundExport===true?{includePreviousYear:true,targetYear:Number(round.round_date.slice(0,4))}:{})
   ]));
   const missingRaceObs = raceIds.filter((id) => !raceObs.has(id));

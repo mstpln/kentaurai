@@ -39,7 +39,9 @@ const SEX_VALUES = new Set(['all','mare','stallion','gelding']);
 const DISTANCE_TOLERANCE_M = 100;
 const REST_DAYS = 60;
 const FORM_HORSE_CHUNK_SIZE = 24;
-const FORM_RACE_CHUNK_SIZE = 8;
+// Limit expensive field as-of lookups per D1 statement. Every historical
+// race is still read once; scoring, field membership and cutoffs are unchanged.
+const FORM_RACE_CHUNK_SIZE = 4;
 
 const ENTITY_CONFIG = Object.freeze({
   trainers:{table:'trainers',entryColumn:'trainer_id',entryIndex:'idx_entries_trainer',resultKey:'trainer',formLimit:30,market:true,rest:true,volt:true},

@@ -463,3 +463,34 @@ test('authenticated full round export delivers an exact-byte JSON attachment thr
   assert.equal(duplicate.status,429);
   assert.equal(d1Metrics.statements,reads);
 });
+
+test('standalone observation selection uses indexed recent ranges and exact fallback without changing as-of evidence',async()=>{
+  const {loadLatestObservations}=await import('../src/analysis-pack-v3.js');
+  const {db,env}=createTestEnv();
+  const insertSource=db.prepare("INSERT INTO source_records(id,source_type,external_id,fetched_at,quality_status) VALUES (?,'official_provider',?,?,'normalized_verified_subset')");
+  const insertObs=db.prepare("INSERT INTO normalized_observations(id,entity_type,entity_id,source_record_id,observed_at,fields_json) VALUES (?,'horse',?,?,?,?)");
+  const add=(id,horse,date,fetched=date)=>{insertSource.run('src-'+id,'fixture:'+id,fetched);insertObs.run(id,horse,'src-'+id,date,JSON.stringify({name:id}));};
+  add('old','recent','2026-01-01T10:00:00Z');
+  add('recent-a','recent','2026-12-24T11:00:00Z');
+  add('recent-z','recent','2026-12-24T12:00:00+01:00');
+  add('future','recent','2026-12-25T13:00:00Z');
+  add('late-fetch','recent','2026-12-25T11:00:00Z','2026-12-25T13:00:00Z');
+  add('old-only','fallback','2026-01-02T10:00:00Z');
+  add('boundary','boundary','2026-12-17T01:00:00+01:00');
+  const captures=[];const prepare=env.DB.prepare.bind(env.DB);
+  env.DB.prepare=sql=>{const statement=prepare(sql),bind=statement.bind.bind(statement);statement.bind=(...args)=>{captures.push({sql,args});return bind(...args)};return statement};
+  const ids=['recent','fallback','boundary','absent'],asOf='2026-12-25T12:30:00Z';
+  const optimized=await loadLatestObservations(env,'horse',ids,asOf,{standaloneRoundExport:true});
+  assert.equal(optimized.get('recent').fields.name,'recent-z');
+  assert.equal(optimized.get('fallback').fields.name,'old-only');
+  assert.equal(optimized.get('boundary').fields.name,'boundary');
+  assert.equal(optimized.has('absent'),false);
+  assert.equal(captures.length,2);
+  assert.deepEqual(captures[1].args.slice(1,-2),['fallback','boundary','absent']);
+  const plan=db.prepare('EXPLAIN QUERY PLAN '+captures[0].sql).all(...captures[0].args).map(row=>row.detail).join('\n');
+  assert.match(plan,/SEARCH o USING INDEX idx_normalized_observations_entity .*observed_at/);
+  assert.match(plan,/SEARCH sr USING INDEX .*source_records.*\(id=\?\)/);
+  assert.doesNotMatch(plan,/SCAN sr/);
+  const old=await loadLatestObservations(env,'horse',ids,asOf);
+  assert.deepEqual(optimized,old);
+});

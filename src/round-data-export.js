@@ -160,27 +160,50 @@ function marketSeries(rows, odds=false) {
   });
 }
 
+const EXPORT_STAGES=new Set(['round_identity','current_facts','relevant_history','performance_features','equipment_response','person_context','race_priors','xlabs_profiles','trajectory_trip','track_analysis','deadline','horse_form','driver_form','trainer_form','start_points','conditions','sport_validation','market','serialization','collection']);
+function exportStage(error,fallback='collection'){
+ const stage=error?.step1Stage||error?.exportStage||fallback;
+ return EXPORT_STAGES.has(stage)?stage:'collection';
+}
+function exportFailureReason(error){
+ const message=String(error?.message||'').toLowerCase();
+ if(message.includes('without an as-of official observation'))return 'missing_observation';
+ if(message.includes('no verified')&&message.includes('cutoff'))return 'missing_cutoff';
+ if(message.includes('too many sql variables')||message.includes('too many terms')||message.includes('too many bound'))return 'query_limit';
+ if(message.includes('cpu')||message.includes('timeout')||message.includes('timed out'))return 'query_timeout';
+ if(message.includes('quota')||message.includes('too many requests')||message.includes('subrequest'))return 'query_quota';
+ if(message.includes('no such index')||message.includes('no such column')||message.includes('no such table'))return 'schema';
+ return 'unavailable';
+}
+
 export async function buildRoundDataExport(env,roundId,{asOf=new Date().toISOString(),limits=ROUND_EXPORT_LIMITS}={}) {
   const reader=boundedExportReader(env.DB,limits);
-  let ok=false,failureCode=null;
+  let ok=false,failureCode=null,stage='round_identity',failureStage=null,failureReason=null;
   try {
     const ro=reader.env;
     const round=await ro.DB.prepare(`SELECT gr.id,gr.game_type,gr.round_date,gr.status,gr.bet_stop_at,gr.scheduled_start_at,${firstLegStartSql()} AS first_leg_start FROM game_rounds gr WHERE gr.id=? LIMIT 1`).bind(roundId).first();
     if(!round||!isActiveGameType(round.game_type)||!isSupportedGameDate(round.game_type,round.round_date))throw new ExportError('export_round_not_found',404);
+    stage='deadline';
     const deadline=await loadMarketDeadlineV3(ro,roundId,asOf);
     if([deadline.deadline_at,round.bet_stop_at,round.scheduled_start_at,round.first_leg_start].some(value=>value&&Date.parse(asOf)>=Date.parse(value)))throw new ExportError('export_round_closed',409);
-    const collected=await collectPreMarketAnalysisDataV3(ro,roundId,{asOf,standaloneRoundExport:true});
+    stage='collection';
+    const collected=await collectPreMarketAnalysisDataV3(ro,roundId,{asOf,standaloneRoundExport:true,onStage:info=>{if(!info.ok)stage=info.stage;}});
     const ids=[...new Set(collected.legs.flatMap(leg=>leg.entries.filter(entry=>entry.current_facts.analysis_eligible).map(entry=>entry.horse_id)).filter(Boolean))];
     const date=swedenDateKey(new Date(collected.asOf));
     const formOptions={asOfDate:date,asOfInstant:collected.asOf,year:Number(date.slice(0,4)),
       raceScope:'all',startMethod:'all',distanceGroup:'all',formAcrossYears:true,formTargetDate:round.round_date};
+    stage='horse_form';
     const forms=await getCalendarYearHorseFormsBatch(ro,ids,formOptions);
     const eligible=collected.legs.flatMap(leg=>leg.entries.filter(entry=>entry.current_facts.analysis_eligible));
     const personFormStartDate=new Date(Date.parse(collected.asOf)-365*86400000).toISOString().slice(0,10);
     const personFormOptions={...formOptions,minRaceDate:personFormStartDate};
+    stage='driver_form';
     const driverForms=await getCalendarYearPersonFormsBatch(ro,'drivers',eligible.map(entry=>entry.current_facts.driver.id),personFormOptions);
+    stage='trainer_form';
     const trainerForms=await getCalendarYearPersonFormsBatch(ro,'trainers',eligible.map(entry=>entry.current_facts.trainer.id),personFormOptions);
+    stage='start_points';
     const startPoints=await startPointsForHorses(ro,[...new Set(collected.legs.flatMap(leg=>leg.entries.map(entry=>entry.horse_id)).filter(Boolean))],collected.asOf);
+    stage='conditions';
     const conditions=await officialRaceConditions(ro,roundId,collected.asOf);
     // Deduplicate repeated track/method/distance context without dropping any
     // evidence. Entry IDs are the common key across sports and market.
@@ -205,7 +228,9 @@ export async function buildRoundDataExport(env,roundId,{asOf=new Date().toISOStr
     const sports={as_of:collected.asOf,track_contexts:trackContexts,legs,person_form_scope:{start_date:personFormStartDate,max_starts:30,as_of:collected.asOf},
       driver_form_sport:Object.fromEntries([...driverForms].map(([id,form])=>[id,{version:form.version,score:form.marketBlindScore,used_starts:form.usedStarts,requested_starts:form.requestedStarts}])),
       trainer_form:Object.fromEntries([...trainerForms].map(([id,form])=>[id,{version:form.version,score:form.score,used_starts:form.usedStarts,requested_starts:form.requestedStarts,components:form.components}]))};
+    stage='sport_validation';
     assertAnalysisPackMarketBlind(sports);
+    stage='market';
     const market=await loadVerifiedMarketRowsV3(ro,roundId,deadline.cutoff);
     const betting=marketSeries(market.betting.filter(row=>seen.has(row.race_entry_id)));
     const odds=marketSeries(market.odds.filter(row=>seen.has(row.race_entry_id)),true);
@@ -234,6 +259,7 @@ export async function buildRoundDataExport(env,roundId,{asOf=new Date().toISOStr
         feature_versions:collected.featureVersions,parser_versions:collected.parserVersions,reconstruction_versions:collected.reconstructionVersions,evidence_contract:collected.evidenceContractVersion},
       evidence_catalog:encoding.catalog,source_ref_catalog:encoding.sourceCatalog
     };
+    stage='serialization';
     const content=JSON.stringify(payload,encoding.replacer);
     if(content.length>limits.bytes)throw new ExportError('export_file_too_large',413);
     const bytes=new TextEncoder().encode(content).byteLength;
@@ -243,20 +269,22 @@ export async function buildRoundDataExport(env,roundId,{asOf=new Date().toISOStr
     return {content,bytes,filename:'kentaurai-'+round.game_type+'-'+String(round.round_date).replace(/[^0-9-]/g,'')+'.json',metrics:{...reader.metrics}};
   } catch(error) {
     failureCode=error instanceof ExportError?error.code:'export_data_unavailable';
+    failureStage=exportStage(error,stage);failureReason=error instanceof ExportError?failureCode:exportFailureReason(error);
+    if(error&&typeof error==='object'){error.exportStage=failureStage;error.exportReason=failureReason;}
     throw error;
   } finally {
     reader.stop();
     await reader.finish();
     const safetyStop=['export_cost_limit','export_read_only_violation','export_usage_unavailable','export_file_too_large'].includes(failureCode);
-    console.info(JSON.stringify({event:'d1_cost_operation',operation:'round_data_export',...reader.metrics,durationMs:reader.elapsed(),safetyStop,safetyWarning:reader.metrics.rowsRead>limits.advisoryRows,ok,...(failureCode?{failureCode}:{})}));
+    console.info(JSON.stringify({event:'d1_cost_operation',operation:'round_data_export',...reader.metrics,durationMs:reader.elapsed(),safetyStop,safetyWarning:reader.metrics.rowsRead>limits.advisoryRows,ok,...(failureCode?{failureCode,failureStage,failureReason}:{})}));
   }
 }
 
 // A per-isolate single-flight and cooldown complement the authenticated UI.
 // No distributed rate limit or database writes are introduced.
 let busy=false,lastStartedAt=0;
-function errorResponse(code,status) {
-  return new Response(JSON.stringify({error:code}),{status,headers:{'content-type':'application/json; charset=utf-8','cache-control':'no-store','x-content-type-options':'nosniff',...(status===429?{'retry-after':'30'}:{})}});
+function errorResponse(code,status,detail={}) {
+  return new Response(JSON.stringify({error:code,...detail}),{status,headers:{'content-type':'application/json; charset=utf-8','cache-control':'no-store','x-content-type-options':'nosniff',...(status===429?{'retry-after':'30'}:{})}});
 }
 export async function handleRoundDataExport(request,env) {
   if(request.method!=='GET')return errorResponse('method_not_allowed',405);
@@ -285,8 +313,9 @@ export async function handleRoundDataExport(request,env) {
       'x-export-rows-read':String(result.metrics.rowsRead),'x-export-bytes':String(result.bytes)
     }});
   } catch(error) {
-    if(error instanceof ExportError)return errorResponse(error.code,error.status);
-    console.warn('round data export unavailable',error?.step1Stage||'collection');
-    return errorResponse('export_data_unavailable',503);
+    const stage=exportStage(error), reason=error instanceof ExportError?error.code:exportFailureReason(error);
+    if(error instanceof ExportError)return errorResponse(error.code,error.status,{stage});
+    console.warn('round data export unavailable',stage,reason);
+    return errorResponse('export_data_unavailable',503,{stage,reason});
   } finally {busy=false;}
 }
