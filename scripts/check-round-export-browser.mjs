@@ -36,7 +36,7 @@ function mocks(){
     const url=new URL(typeof input==='string'?input:input.url,location.href),path=url.pathname;
     if(path==='/app/api/round-export'){
       window.__qaExportCalls.push({id:url.searchParams.get('round_id'),header:options.headers?.['x-kentaurai-export']});
-      return new Promise(resolve=>{window.__qaResolveExport=()=>resolve(new Response(JSON.stringify({synthetic:true}),{status:200,headers:{'content-type':'application/json','content-disposition':'attachment; filename="kentaurai-V75-2099-12-12'+(window.__qaLimited?'-begransad':'')+'.json"','x-export-bytes':'18','x-export-status':window.__qaLimited?'limited':'complete','x-export-unavailable-sections':window.__qaLimited?'relevant_history,horse_form':''}}))});
+      return new Promise(resolve=>{window.__qaResolveExport=()=>resolve(new Response((window.__qaLimited?JSON.stringify({limited:true,data:'x'.repeat(5100000)}):JSON.stringify({synthetic:true})),{status:200,headers:{'content-type':'application/json','content-disposition':'attachment; filename="kentaurai-V75-2099-12-12-'+(window.__qaLimited?'20991211T120001000Z-begransad':'20991211T120000000Z')+'.json"','x-export-bytes':String(window.__qaLimited?JSON.stringify({limited:true,data:'x'.repeat(5100000)}).length:18),'x-export-status':window.__qaLimited?'limited':'complete','x-export-unavailable-sections':window.__qaLimited?'relevant_history,horse_form':'','x-export-first-incomplete':window.__qaLimited?'relevant_history':'','x-export-first-reason':window.__qaLimited?'database_overloaded':'','x-export-rows-read':'1234567','x-export-statements':'190','x-export-duration-ms':'88888','x-export-overload-retries':'3'}}))});
     }
     let body={items:[],total:0,limit:20,offset:0,rounds:[],games:[],summary:{}};
     if(path==='/app/api/games/upcoming')body={items:[round]};
@@ -86,7 +86,7 @@ async function run(){
   await until('result_dialog',()=>third.querySelector('[data-p1-export-retry]')&&!button.disabled);
   if(!third.textContent.includes('Export klar')||!third.textContent.includes('Förväntad plats: Nedladdningar'))throw Error('result_missing');
   const retry=third.querySelector('[data-p1-export-retry]');
-  if(!retry.href.startsWith('blob:')||retry.download!=='kentaurai-V75-2099-12-12.json')throw Error('wrong_filename_or_url');
+  if(!retry.href.startsWith('blob:')||retry.download!=='kentaurai-V75-2099-12-12-20991211T120000000Z.json')throw Error('wrong_filename_or_url');
   if(third.querySelector('[data-p1-export-name]').textContent!==retry.download||!third.querySelector('[data-p1-export-size]').textContent.includes('18 B'))throw Error('file_metadata_missing');
   const readyBounds=third.getBoundingClientRect();
   if(readyBounds.left<0||readyBounds.right>innerWidth||readyBounds.top<0||readyBounds.bottom>innerHeight)throw Error('result_overflow');
@@ -156,7 +156,7 @@ async function runBrowser(path,width,browser){
   });
   const data=JSON.parse(raw);
   assert.equal(data.passed,true,'actual browser export failed at '+width+'px: '+JSON.stringify(data));
-  const filename='kentaurai-V75-2099-12-12.json';
+  const filename='kentaurai-V75-2099-12-12-20991211T120000000Z.json';
   await waitFor('automatic download completion',()=>cdp.events.some(e=>e.method==='Browser.downloadProgress'&&e.params.state==='completed'));
   assert.equal(readFileSync(join(downloads,filename),'utf8'),'{"synthetic":true}');
   assert.equal(cdp.events.filter(e=>e.method==='Browser.downloadWillBegin').length,1,'unexpected automatic downloads');
@@ -169,7 +169,7 @@ async function runBrowser(path,width,browser){
   assert.equal(await evaluate('window.__qaExportCalls.length'),1);
   for(const name of readdirSync(downloads).filter(name=>name.endsWith('.json')))assert.equal(readFileSync(join(downloads,name),'utf8'),'{"synthetic":true}');
   // An incomplete backend export is never presented as a completed analysis
-  // file or auto-saved/shared. Manual opt-in reuses the same Blob.
+  // file or auto-saved. Explicit diagnostic sharing and manual download reuse the same Blob.
   await evaluate("document.querySelector('[data-p1-export-close]').click(); window.__qaLimited=true;");
   await waitFor('previous export dialog cleanup',()=>evaluate("!document.querySelector('[data-p1-export-confirm]')"));
   await evaluate("document.querySelector('[data-p1-action=\"export-round\"]').click()");
@@ -178,14 +178,21 @@ async function runBrowser(path,width,browser){
   await waitFor('limited request',()=>evaluate('window.__qaExportCalls.length===2'));
   await evaluate('window.__qaResolveExport()');
   await waitFor('limited result',()=>evaluate("document.querySelector('[data-p1-export-confirm] h2')?.textContent==='Export ofullständig'"));
-  const limited=await evaluate("(()=>{const d=document.querySelector('[data-p1-export-confirm]');return {disabled:d.querySelector('[data-p1-export-share]').disabled,text:d.querySelector('[data-p1-export-limited]').textContent,name:d.querySelector('[data-p1-export-retry]').download,link:d.querySelector('[data-p1-export-retry]').textContent}})()");
-  assert.equal(limited.disabled,true);assert.match(limited.text,/hästhistorik/);assert.match(limited.text,/hästform/);assert.match(limited.name,/-begransad[.]json$/);assert.match(limited.link,/ofullständig/);
+  const oldName='kentaurai-V75-2099-12-12-begransad.json',oldBody=JSON.stringify({old:'x'.repeat(313506)});
+  writeFileSync(join(downloads,oldName),oldBody);
+  const limited=await evaluate("(()=>{const d=document.querySelector('[data-p1-export-confirm]');return {disabled:d.querySelector('[data-p1-export-share]').disabled,shareLabel:d.querySelector('[data-p1-export-share]').textContent,text:d.querySelector('[data-p1-export-limited]').textContent,name:d.querySelector('[data-p1-export-retry]').download,link:d.querySelector('[data-p1-export-retry]').textContent,diagnostic:d.querySelector('[data-p1-export-diagnostic]').textContent,size:d.querySelector('[data-p1-export-size]').textContent}})()");
+  assert.equal(limited.disabled,false);assert.match(limited.shareLabel,/Dela felsökningsfil/);assert.match(limited.text,/hästhistorik/);assert.match(limited.text,/hästform/);assert.match(limited.name,/-begransad[.]json$/);assert.match(limited.link,/ofullständig/);assert.match(limited.diagnostic,/hästhistorik – Databasen överbelastad/);assert.match(limited.size,/5,1 MB/);
   await sleep(350);assert.equal(cdp.events.filter(e=>e.method==='Browser.downloadWillBegin').length,2,'limited export auto-downloaded');
   const limitedRect=await evaluate("(()=>{const r=document.querySelector('[data-p1-export-retry]').getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()");
   await cdp.send('Input.dispatchMouseEvent',{type:'mousePressed',x:limitedRect.x,y:limitedRect.y,button:'left',clickCount:1},sessionId);
   await cdp.send('Input.dispatchMouseEvent',{type:'mouseReleased',x:limitedRect.x,y:limitedRect.y,button:'left',clickCount:1},sessionId);
   await waitFor('explicit limited download',()=>cdp.events.filter(e=>e.method==='Browser.downloadProgress'&&e.params.state==='completed').length===3);
-  assert.equal(readFileSync(join(downloads,limited.name),'utf8'),'{'+'"synthetic":true}');
+  assert.equal(readFileSync(join(downloads,limited.name),'utf8'),JSON.stringify({limited:true,data:'x'.repeat(5100000)}));
+  assert.equal(readFileSync(join(downloads,oldName),'utf8'),oldBody);
+  await evaluate("document.querySelector('[data-p1-export-share]').click()");
+  await waitFor('explicit limited diagnostic share',()=>evaluate('window.__qaShares.length===2'));
+  assert.equal(await evaluate("window.__qaShares[1].name"),limited.name);
+  assert.equal(await evaluate("window.__qaShares[1].content===JSON.stringify({limited:true,data:'x'.repeat(5100000)})"),true);
   assert.equal(await evaluate('window.__qaExportCalls.length'),2);
   console.log(JSON.stringify({width,...data,automaticDownloadSaved:true,localRetrySaved:true,limitedRequiresManualDownload:true,exportRequests:2}));
  }finally{

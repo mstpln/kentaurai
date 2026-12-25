@@ -455,7 +455,7 @@ test('authenticated full round export delivers an exact-byte JSON attachment thr
   }),env,{});
   assert.equal(response.status,200);
   assert.match(response.headers.get('content-type'),/^application\/json/);
-  assert.equal(response.headers.get('content-disposition'),'attachment; filename="kentaurai-V86-2099-01-02.json"');
+  assert.match(response.headers.get('content-disposition'),/^attachment; filename="kentaurai-V86-2099-01-02-[0-9]{8}T[0-9]{9}Z[.]json"$/);
   assert.match(response.headers.get('cache-control'),/no-store/);
   const bytes=new Uint8Array(await response.arrayBuffer());
   assert.equal(Number(response.headers.get('x-export-bytes')),bytes.byteLength);
@@ -465,6 +465,9 @@ test('authenticated full round export delivers an exact-byte JSON attachment thr
   assert.equal(d1Metrics.runs||0,0);
   assert.equal(objects.size,0);
   assert.equal(Number(response.headers.get('x-export-rows-read'))>0,true);
+  assert.equal(Number(response.headers.get('x-export-statements')),data.collection.statements);
+  assert.equal(response.headers.get('x-export-first-incomplete'),'');
+  assert.equal(response.headers.get('x-export-first-reason'),'');
   const reads=d1Metrics.statements;
   const duplicate=await worker.fetch(new Request('https://test.invalid/app/api/round-export?round_id=round_d1',{
     headers:{cookie,'x-kentaurai-export':'1','sec-fetch-site':'same-origin'}
@@ -532,6 +535,10 @@ test('budget-limited export preserves verified round, history and market, marks 
   assert.equal(data.collection.sections.market.status,'complete');
   assert.equal(data.collection.sections.horse_form.status,'partial');
   assert.equal(data.collection.sections.horse_form.completed,1);
+  assert.equal(data.collection.first_incomplete_section,'horse_form');
+  assert.equal(data.collection.first_incomplete_reason,'read_budget');
+  assert.equal(result.firstReason,'read_budget');
+  assert.equal(result.filename,'kentaurai-V86-2099-02-01-20990201T113000000Z-begransad.json');
   assert.ok(data.sports.legs[0].entries.every(entry=>entry.horse_form_index));
   assert.ok(data.sports.legs[1].entries.every(entry=>entry.horse_form_index===null));
   assert.equal(data.coverage.source_families.xlabs_measured_history,null);
