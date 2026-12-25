@@ -1,3 +1,4 @@
+import { guardedScheduledFetch } from './scheduled-guard.js';
 import { archiveRawPayload } from '../raw.js';
 import { discoverProviderShape } from '../import/atg.js';
 import { assertCapturedGameSport, assertCapturedRaceSport } from '../import/official-sport.js';
@@ -167,7 +168,7 @@ async function capture(env, { kind, identity, url, fetchImpl = fetch, validatePa
     if (!env.RAW_BUCKET) throw new Error('RAW_BUCKET is not configured');
 
     const fetchedAt = new Date().toISOString();
-    const { payload, rawText } = await fetchJson(url, fetchImpl);
+    const { payload, rawText } = await fetchJson(url, guardedScheduledFetch(env, 'official', fetchImpl));
     let sourceGap = null;
     if (validatePayload) {
       try { sourceGap = validatePayload(payload) || null; } catch (error) { throw sourceInvalidResponseError(error.message); }

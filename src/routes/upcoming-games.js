@@ -360,6 +360,11 @@ export async function getUpcomingGameLeg(env, roundId, legNumber) {
     'COALESCE(' + officialSourceEventDateSql(alias) + ',date(' + observation + '))';
 
   const { results:entries } = await env.DB.prepare(`
+    WITH latest_market_game AS MATERIALIZED (
+      SELECT id FROM source_records WHERE source_type='official_provider' AND external_id=?
+        AND quality_status='normalized_verified_subset' AND julianday(fetched_at)<=julianday(?)
+      ORDER BY julianday(fetched_at) DESC,id DESC LIMIT 1
+    )
     SELECT re.id race_entry_id,re.horse_id,re.driver_id,re.trainer_id,re.start_number,re.actual_lane,re.start_tier,
       re.actual_start_distance_m,re.handicap_m,re.scratched,re.source_start_id,re.declared_horse_name,
       COALESCE(h.canonical_name,re.declared_horse_name) horse_name,h.sex,h.birth_year,
@@ -408,6 +413,7 @@ export async function getUpcomingGameLeg(env, roundId, legNumber) {
           AND julianday(market_source.fetched_at)<=julianday(?)
           AND market_source.source_type='official_provider'
           AND market_source.quality_status='normalized_verified_subset'
+          AND (NOT EXISTS(SELECT 1 FROM latest_market_game) OR bs.source_record_id=(SELECT id FROM latest_market_game))
         ORDER BY julianday(bs.captured_at) DESC,bs.id DESC LIMIT 1
       ) bet_percent
     FROM race_entries re INDEXED BY idx_entries_race
@@ -416,7 +422,7 @@ export async function getUpcomingGameLeg(env, roundId, legNumber) {
     LEFT JOIN trainers tr ON tr.id=re.trainer_id
     WHERE re.race_id=?
     ORDER BY re.start_number ASC,re.id ASC
-  `).bind(round.roundDate.slice(0,4), targetStart, targetStart, gameSourceId,
+  `).bind(gameSourceId,marketCutoff,round.roundDate.slice(0,4), targetStart, targetStart, gameSourceId,
     round.roundDate.slice(0,4), targetStart, targetStart, gameSourceId,
     round.id, leg.legNumber, marketCutoff,marketCutoff,leg.raceId).all();
 

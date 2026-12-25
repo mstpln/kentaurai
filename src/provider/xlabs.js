@@ -1,3 +1,4 @@
+import { guardedScheduledFetch } from './scheduled-guard.js';
 import { archiveRawSnapshot } from '../raw.js';
 import { finishImportRun, startImportRun } from '../import/common.js';
 import { sourceFetchError, sourceHttpError, sourceInvalidResponseError } from './source-error.js';
@@ -95,7 +96,7 @@ export async function captureXlabsDate(env, date, options = {}) {
   try {
     if (!env.RAW_BUCKET) throw new Error('RAW_BUCKET is not configured');
     const fetchedAt = new Date().toISOString();
-    const fetched = await fetchText(requestedUrl, options.fetchImpl || fetch);
+    const fetched = await fetchText(requestedUrl, guardedScheduledFetch(env, 'xlabs', options.fetchImpl || fetch));
     const archived = await archiveRawSnapshot(env, {
       sourceType: 'xlabs',
       externalId: `date:${normalized}`,

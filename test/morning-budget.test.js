@@ -89,7 +89,8 @@ test('scheduled work keeps one cron, caps individual chunks and prioritizes resu
   assert.match(config, /"45 5 \* \* \*"/);
   const code = readFileSync(new URL('../src/index.js', import.meta.url), 'utf8');
   assert.match(code, /getCloudflareUsage\(env,[\s\S]*?includeDailyUsage:true/);
-  assert.match(code, /normalizeNextPendingOfficialGame\(chunkEnv, \{ maxSteps:12 \}\)/);
+  const capacity=readFileSync(new URL('../src/morning-normalization.js',import.meta.url),'utf8');
+  assert.match(capacity, /normalizeNextPendingOfficialGame\)\(chunkEnv,\{maxSteps:12\}\)/);
   assert.match(code, /morningStageDecision\(name, safety, pressure\)/);
   assert.ok(code.indexOf("await runStage('post_race_settlement'")
     < code.indexOf("await runStage('recent_start_points_promotion'"));
@@ -130,4 +131,10 @@ test('Workers daily and monthly thresholds affect only optional expansion', () =
   usage._dailyWorkersUsage = null;
   usage.metrics.find(x=>x.id==='workers_cpu_ms').used=24_000_001;
   assert.equal(evaluateWorkloadPressure(usage,now).level,'high');
+});
+
+test('near the physical database size limit stops optional expansion',()=>{
+  const near=report(1_000_000,1000,100,10,[{id:'d1_storage',used:9_000_000_000}]);
+  assert.equal(evaluateWorkloadPressure(near,now).allowExpansion,false);
+  assert.equal(evaluateWorkloadPressure(near,now).level,'high');
 });

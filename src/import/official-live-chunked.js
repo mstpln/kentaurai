@@ -537,6 +537,20 @@ async function mapOneStart(env, game, race, legNumber, start, ctx) {
   await insertOdds(env, raceEntryId, 'plats_max', start.pools?.plats?.maxOdds, ctx);
 }
 
+// Counts as supplied by this immutable source. Missing market fields are
+// legitimate before publication, and must never be treated as zero-valued odds.
+export function expectedGameObservations(payload, gameType) {
+  const counts={entries:0,betting:0,odds:0,equipment:0};
+  for(const race of payload.races||[]) for(const start of race.starts||[]) {
+    counts.entries++;
+    if(finiteNumber(start.pools?.[gameType]?.betDistribution)!=null) counts.betting++;
+    for(const value of [start.pools?.vinnare?.odds,start.pools?.plats?.minOdds,start.pools?.plats?.maxOdds])
+      if(finiteNumber(value)!=null) counts.odds++;
+    if((start.horse?.shoes&&typeof start.horse.shoes==='object')||(start.horse?.sulky&&typeof start.horse.sulky==='object')) counts.equipment++;
+  }
+  return counts;
+}
+
 function workItems(races) {
   const items = [];
   races.forEach((race, raceIndex) => {
@@ -602,17 +616,15 @@ async function finalizeNormalization(env, payload, validated, source, sourceReco
       poolPayoutsRaw: validated.pool?.payouts && typeof validated.pool.payouts === 'object' ? validated.pool.payouts : null
     });
 
-    await markOfficialSourceNormalized(env, { ...source, id: sourceRecordId });
-
-    const betting = await env.DB.prepare('SELECT COUNT(*) AS n FROM betting_snapshots WHERE game_round_id = ?')
-      .bind(validated.gameId).first();
+    const betting = await env.DB.prepare('SELECT COUNT(*) AS n FROM betting_snapshots WHERE game_round_id = ? AND captured_at=? AND source_record_id=?')
+      .bind(validated.gameId,source.fetched_at,sourceRecordId).first();
     const odds = await env.DB.prepare(`
       SELECT COUNT(*) AS n
       FROM odds_snapshots os
       JOIN race_entries re ON re.id = os.race_entry_id
       JOIN game_legs gl ON gl.race_id = re.race_id
-      WHERE gl.game_round_id = ?
-    `).bind(validated.gameId).first();
+      WHERE gl.game_round_id = ? AND os.captured_at=? AND os.source_record_id=?
+    `).bind(validated.gameId,source.fetched_at,sourceRecordId).first();
     const equipment = await env.DB.prepare(`
       SELECT COUNT(*) AS n
       FROM equipment e
@@ -621,6 +633,11 @@ async function finalizeNormalization(env, payload, validated, source, sourceReco
       WHERE gl.game_round_id = ? AND e.source_record_id = ?
     `).bind(validated.gameId, sourceRecordId).first();
 
+    const expected=expectedGameObservations(payload,validated.gameType);
+    if(Number(betting?.n??0)!==expected.betting || Number(odds?.n??0)!==expected.odds || Number(equipment?.n??0)!==expected.equipment) {
+      throw new Error('normalization source observation coverage mismatch');
+    }
+    await markOfficialSourceNormalized(env, { ...source, id: sourceRecordId });
     await finishImportRun(env, run.id, counts);
     return {
       importRunId: run.id,

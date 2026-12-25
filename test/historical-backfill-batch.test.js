@@ -101,7 +101,7 @@ test('legacy minute cron is ignored without writing an orchestrator run', async 
 
 test('automatic maintenance uses primary morning work and one bounded recovery schedule', () => {
   const wrangler = JSON.parse(readFileSync(new URL('../wrangler.jsonc', import.meta.url), 'utf8'));
-  assert.deepEqual(wrangler.triggers?.crons, ['15 5 * * *', '45 5 * * *']);
+  assert.deepEqual(wrangler.triggers?.crons, ['15 5 * * *', '45 5 * * *', '*/5 6-10 * * *']);
 
   const indexSource = readFileSync(new URL('../src/index.js', import.meta.url), 'utf8');
   assert.doesNotMatch(indexSource, /BACKFILL_CRON/);

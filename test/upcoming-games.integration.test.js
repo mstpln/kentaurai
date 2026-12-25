@@ -899,6 +899,9 @@ test('round market and equipment ignore post-cutoff captures and never revive ol
   db.prepare("DELETE FROM equipment WHERE id='eqfresh'").run();
   card=(await getUpcomingGameLeg(env,'round_up',1)).entries[0];
   assert.equal(card.equipment,null,'an unreported current capture must not inherit stale equipment');
+  db.prepare("INSERT INTO source_records(id,source_type,external_id,fetched_at,quality_status) VALUES('latest-no-market','official_provider','game:round_up','2099-09-20T14:10:00Z','normalized_verified_subset')").run();
+  card=(await getUpcomingGameLeg(env,'round_up',1)).entries[0];
+  assert.equal(card.betPercent,null,'missing market in latest verified game must not revive older percentages');
 });
 
 test('expanded distance stats use actual start distance including handicap; historic rolling window is round-relative',async()=>{

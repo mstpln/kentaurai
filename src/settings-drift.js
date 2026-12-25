@@ -1,3 +1,4 @@
+import { readMorningNormalization, NORMALIZATION_CAPACITY } from './morning-normalization.js';
 import { loadWorkersAccountUsage } from './cloudflare-workers-usage.js';
 import { summarizeMorningWorkflow } from './workflow-health.js';
 import { loadAccountR2DailyOperations } from './cloudflare-r2-daily-usage.js';
@@ -719,6 +720,26 @@ export async function getDriftOverview(env, options = {}) {
     getCloudflareUsage(env, { ...options, includeDailyUsage:true, includeWorkersUsage:true, includeR2DailyUsage:true }),
     recentMorningStageCosts(env)
   ]);
+  // The continuation has its own durable daily counters: never rewrite the
+  // historical primary/recovery receipts as though those runs had succeeded.
+  const recentDay=morningStageCosts[0]?.id?.match(/^cron_(\d{4})(\d{2})(\d{2})$/)?.slice(1).join('-');
+  const morningNormalization=recentDay?await readMorningNormalization(env,recentDay).catch(()=>null):null;
+  const morningWorkflow=summarizeMorningWorkflow(morningStageCosts[0], options.now || new Date());
+  if(morningNormalization) {
+    const f=morningNormalization.freshness;
+    morningWorkflow.normalizationFreshness=f;
+    // Successful completion in a later slot can resolve only the corresponding
+    // pending normalization stage, never a failed/missing provider stage.
+    if(morningNormalization.status==='idle'&&f.pending===0 && morningWorkflow.pending.includes('live_normalize_morning')) {
+      morningWorkflow.pending=morningWorkflow.pending.filter(x=>x!=='live_normalize_morning');
+      morningWorkflow.complete++;
+    }
+    if(morningWorkflow.status!=='failed') {
+      const incomplete=morningWorkflow.missing.length||morningWorkflow.skipped.length||morningWorkflow.pending.length||morningWorkflow.sourceGaps||f.pending||f.sourceGaps||f.startPoints<f.captured||f.snapshots<f.captured||f.todayMarketMissing||f.todayPoolStale;
+      morningWorkflow.status=incomplete?'partial':morningWorkflow.stale?'stale':'healthy';
+      morningWorkflow.coverageComplete=!incomplete;
+    }
+  }
   let recentRunEstimates = {};
   if (cloudflare?.configured && cloudflare.available !== false && cloudflare.billingPeriod && Array.isArray(cloudflare._dailyUsage)) {
     recentRunEstimates = await estimateRecentRunD1Usage(env, cloudflare.billingPeriod, cloudflare._dailyUsage).catch(() => ({}));
@@ -731,7 +752,8 @@ export async function getDriftOverview(env, options = {}) {
     cloudflare,
     recentRunEstimates,
     morningStageCosts,
-    morningWorkflow:summarizeMorningWorkflow(morningStageCosts[0], options.now || new Date()),
+    morningWorkflow,
+    morningNormalization:morningNormalization?{...morningNormalization,normalLimit:NORMALIZATION_CAPACITY.normal,maxLimit:NORMALIZATION_CAPACITY.maximum}:null,
     usageEstimateNote:'Beräknad fördelning av den dagens verifierade Cloudflare D1-usage mellan registrerade workflows. Detta är en uppskattning, inte exakt per-query-mätning.',
     schedule: {
       cron: '15 5 * * *',

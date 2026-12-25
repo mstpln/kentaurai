@@ -1,3 +1,4 @@
+import { guardedScheduledFetch } from './scheduled-guard.js';
 import { archiveRawSnapshot } from '../raw.js';
 import { finishImportRun, startImportRun } from '../import/common.js';
 import { validateXlabsDate } from './xlabs.js';
@@ -493,7 +494,7 @@ export async function captureXlabsRaceJson(env, calculateSourceRecordId, trackId
     const maxResponseBytes = responseByteLimit(env);
     const fetched = await fetchJsonText(
       requestedUrl,
-      options.fetchImpl || fetch,
+      guardedScheduledFetch(env, 'xlabs', options.fetchImpl || fetch),
       options.timeoutMs ?? XLABS_FETCH_TIMEOUT_MS,
       maxResponseBytes
     );

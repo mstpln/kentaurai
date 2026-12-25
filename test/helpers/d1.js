@@ -164,7 +164,8 @@ export function createTestEnv() {
     '../../migrations/0074_v75_backfill_reporting.sql',
     '../../migrations/0075_v75_snapshot_checkpoints.sql',
     '../../migrations/0076_v75_start_points_checkpoints.sql',
-    '../../migrations/0077_gs75_game_support.sql'
+    '../../migrations/0077_gs75_game_support.sql',
+    '../../migrations/0078_morning_normalization_capacity.sql'
   ]) {
     db.exec(readFileSync(new URL(migration, import.meta.url), 'utf8'));
   }

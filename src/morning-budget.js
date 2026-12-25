@@ -85,7 +85,11 @@ export function evaluateWorkloadPressure(usage, utcDate = new Date()) {
 
   const emergency = reads >= WORKLOAD_CAPACITY.monthlyEmergencyD1Reads
     || writes >= WORKLOAD_CAPACITY.monthlyEmergencyD1Writes;
-  const high = reads >= WORKLOAD_CAPACITY.monthlyD1Reads
+  // D1 included storage and its physical database size limit are separate.
+  // Stop discretionary expansion at 9 GB, before the 10 GB database ceiling.
+  const storage=metric(usage,'d1_storage');
+  const high = (storage!=null && storage>=9_000_000_000)
+    || reads >= WORKLOAD_CAPACITY.monthlyD1Reads
     || writes >= WORKLOAD_CAPACITY.monthlyD1Writes
     || (dailyReads != null && dailyReads >= WORKLOAD_CAPACITY.busyDayD1Reads)
     || (dailyWrites != null && dailyWrites >= WORKLOAD_CAPACITY.busyDayD1Writes)

@@ -75,7 +75,9 @@ import {
   startOrResumeStorageCleanupAudit,
 } from './storage-cleanup-audit.js';
 import { getAutomationControl, getCloudflareUsage } from './settings-drift.js';
-import { MORNING_STAGE_BUDGETS, MORNING_RUN_BUDGET, NORMALIZATION_CHUNK_BUDGET, evaluateWorkloadPressure, morningStageDecision } from './morning-budget.js';
+import { MORNING_STAGE_BUDGETS, MORNING_RUN_BUDGET, evaluateWorkloadPressure, morningStageDecision } from './morning-budget.js';
+
+import { NORMALIZATION_CONTINUATION_CRON, runDailyLiveNormalization, withLiveNormalizationLease, recordMorningCapture, runMorningPromotions, readMorningNormalization } from './morning-normalization.js';
 
 const LIVE_MORNING_CRON = '15 5 * * *';
 const MORNING_RECOVERY_CRON = '45 5 * * *';
@@ -85,7 +87,6 @@ const RECOVERY_MIN_PRIMARY_AGE_MS = 18 * 60_000;
 // enforces a finite scheduled-execution window; completing a source chunk and
 // saving its checkpoint is safer than starting unbounded historical work.
 const MORNING_CRON_WORK_WINDOW_MS = 8 * 60_000;
-const DAILY_LIVE_NORMALIZE_RUNS = 4;
 const DAILY_OFFICIAL_BATCH_RUNS = 3;
 const DAILY_XLABS_BATCH_RUNS = 2;
 const MAX_LOGIN_FORM_BYTES = 8 * 1024;
@@ -492,7 +493,7 @@ async function handleFetch(request, env) {
     }), 201);
   }
   if (request.method === 'POST' && path === '/v1/live/normalize-next') {
-    return json(await normalizeNextPendingOfficialGame(env));
+    return json(await withLiveNormalizationLease(env, () => normalizeNextPendingOfficialGame(env)));
   }
   if (request.method === 'POST' && path === '/v1/xlabs/capture') {
     const body = await readJson(request);
@@ -563,7 +564,7 @@ async function handleFetch(request, env) {
   }
   if (request.method === 'POST' && path === '/v1/provider/normalize') {
     const body = await readJson(request);
-    return json(await normalizeCapturedOfficialGameSequential(env, body.source_record_id, body.cursor ?? 0));
+    return json(await withLiveNormalizationLease(env, () => normalizeCapturedOfficialGameSequential(env, body.source_record_id, body.cursor ?? 0)));
   }
   if (request.method === 'POST' && path === '/v1/provider/normalize-race') {
     const body = await readJson(request);
@@ -848,45 +849,50 @@ function skippedScheduledPart(name, reason) {
   return { name, ok: true, skipped: true, reason };
 }
 
-async function runLiveNormalizationMorning(env) {
-  let runCount = 0;
-  let completedSources = 0;
-  let sourceGaps = 0;
-  let finalStatus = 'idle';
-  let pausedByBudget = false;
-  const spent = { rowsRead:0, rowsWritten:0, durationMs:0 };
-  const stageBudget = MORNING_STAGE_BUDGETS.live_normalize_morning;
+async function runLiveNormalizationMorning(env, scheduledTime) {
+  return runDailyLiveNormalization(env, scheduledTime);
+}
 
-  // A bounded source chunk is the smallest safe restart boundary. Never stop
-  // in the middle of a source's database writes or its durable cursor update.
-  for (let index = 0; index < DAILY_LIVE_NORMALIZE_RUNS; index += 1) {
-    const observed = await observeD1Operation(
-      env, 'morning_cron:live_normalize_chunk',
-      (chunkEnv) => normalizeNextPendingOfficialGame(chunkEnv, { maxSteps:12 }),
-      NORMALIZATION_CHUNK_BUDGET
-    );
-    const result = observed.value;
-    runCount += 1;
-    spent.rowsRead += observed.metrics.rowsRead;
-    spent.rowsWritten += observed.metrics.rowsWritten;
-    spent.durationMs += observed.metrics.durationMs;
-    finalStatus = result?.status || 'unknown';
-    if (result?.status === 'completed_source') completedSources += 1;
-    if (result?.status === 'source_gap') sourceGaps += 1;
-    if (!result || result.status === 'idle') break;
-    if (observed.safetyStop
-        || spent.rowsRead >= stageBudget.rowsRead
-        || spent.rowsWritten >= stageBudget.rowsWritten
-        || spent.durationMs >= stageBudget.durationMs) {
-      pausedByBudget = true;
-      break;
+// A continuation may only consume archived raw data. Never replay a provider
+// capture or result/telemetry workflow merely because live normalization lags.
+async function runMorningNormalizationContinuation(controller, env, options={}) {
+  const at=new Date(controller.scheduledTime||Date.now()),day=at.toISOString().slice(0,10);
+  if (!(await getAutomationControl(env)).enabled) return {skipped:true,reason:'automatic_workflows_paused'};
+  const row=await env.DB.prepare(`SELECT metadata_json,status FROM import_runs WHERE id=? AND source_type='scheduled_orchestrator'`)
+    .bind('cron_'+day.replaceAll('-','')).first();
+  if(!row) return {skipped:true,reason:'no_morning_checkpoint'};
+  let meta;try{meta=JSON.parse(row.metadata_json||'{}')}catch{return {skipped:true,reason:'invalid_morning_checkpoint'}};
+  // No concurrent heavy work, even if a prior invocation was interrupted.
+  const checkpoint=Date.parse(meta.checkpointAt||'');
+  if((meta.activeStage||row.status==='running') && (!Number.isFinite(checkpoint)||Date.now()-checkpoint<25*60_000)) return {skipped:true,reason:'morning_still_active'};
+  // The account check is the primary's observation from this same morning,
+  // not a new Analytics request on every scheduled continuation.
+  let allowed=meta.usagePressure?.allowExpansion===true&&meta.usagePressure?.day===day;
+  if(!allowed && ['normal','unknown'].includes(meta.usagePressure?.level)) {
+    // One recheck after early-morning analytics delay, not one call per slot.
+    await env.DB.prepare('INSERT OR IGNORE INTO morning_normalization_daily(day) VALUES(?)').bind(day).run();
+    const claimed=await env.DB.prepare('UPDATE morning_normalization_daily SET analytics_rechecked=1 WHERE day=? AND analytics_rechecked=0').bind(day).run();
+    if(Number(claimed.meta?.changes)===1) {
+      const usage=await (options.getUsage||getCloudflareUsage)(env,{now:at,includeDailyUsage:true,includeWorkersUsage:true,includeR2DailyUsage:true,includeQueryInsights:false}).catch(()=>null);
+      allowed=evaluateWorkloadPressure(usage,at).allowExpansion===true;
+      if(allowed) await env.DB.prepare('UPDATE morning_normalization_daily SET analytics_expansion_allowed=1 WHERE day=?').bind(day).run();
+    } else {
+      const cached=await env.DB.prepare('SELECT analytics_expansion_allowed FROM morning_normalization_daily WHERE day=?').bind(day).first();
+      allowed=cached?.analytics_expansion_allowed===1;
     }
   }
-  return {
-    runCount, maxRuns: DAILY_LIVE_NORMALIZE_RUNS,
-    completedSources, sourceGaps, finalStatus,
-    pausedByBudget, budgetMetrics:spent
-  };
+  if(!allowed) {
+    await env.DB.prepare('INSERT OR IGNORE INTO morning_normalization_daily(day) VALUES(?)').bind(day).run();
+    await env.DB.prepare("UPDATE morning_normalization_daily SET stop_reason='usage_expansion_not_verified' WHERE day=? AND stop_reason IS NOT 'abnormal_chunk'").bind(day).run();
+    return {skipped:true,reason:'usage_expansion_not_verified'};
+  }
+  const progress=await readMorningNormalization(env,day);
+  if(progress?.status==='idle'||(progress?.status==='paused'&&progress.reason==='daily_batch_limit')) {
+    if(progress.freshness.startPoints===progress.freshness.normalized && progress.freshness.snapshots===progress.freshness.normalized)
+      return {skipped:true,reason:'normalization_and_promotions_idle',progress};
+    return runMorningPromotions(env,at.getTime(),options.promotionOptions);
+  }
+  return runDailyLiveNormalization(env,at.getTime(),{continuation:true,...options.normalizationOptions});
 }
 
 export async function runDailyOfficialIncremental(env, scheduledTime, runBatch = runHistoricalBackfillBatch) {
@@ -1008,6 +1014,7 @@ async function runDailyXlabsIncremental(env, scheduledTime) {
 }
 
 export async function handleScheduled(controller, env, options = {}) {
+  if (controller.cron === NORMALIZATION_CONTINUATION_CRON) return runMorningNormalizationContinuation(controller,env,options);
   const recovery = controller.cron === MORNING_RECOVERY_CRON;
   if (controller.cron !== LIVE_MORNING_CRON && !recovery) {
     return { skipped:true, reason:'unsupported_cron', cron:controller.cron };
@@ -1143,7 +1150,7 @@ export async function handleScheduled(controller, env, options = {}) {
     }).catch(() => ({ available:false, reason:'usage_unavailable' }));
     pressure = evaluateWorkloadPressure(usage, controller.scheduledTime || Date.now());
     usagePressure = { level:pressure.level, reason:pressure.reason || null,
-      telemetryAvailable:pressure.telemetryAvailable };
+      telemetryAvailable:pressure.telemetryAvailable, allowExpansion:pressure.allowExpansion===true, day };
   }
 
   async function record(part) {
@@ -1195,7 +1202,7 @@ export async function handleScheduled(controller, env, options = {}) {
     const stageAction = options.stageActions?.[name] || action;
     activeStage = name;
     await checkpoint(); // Durable evidence of the exact stage if runtime terminates.
-    const outcome = await runScheduledPart(name, env, observedEnv => stageAction(observedEnv));
+    const outcome = await runScheduledPart(name, env, observedEnv => stageAction({...observedEnv,SCHEDULED_PROVIDER_GUARD:true}));
     activeStage = null;
     await record(outcome);
   }
@@ -1210,14 +1217,14 @@ export async function handleScheduled(controller, env, options = {}) {
     await runStage('manual_system_settlement', observedEnv => settleNextTravdataManualSystems(observedEnv));
     await runStage('xlabs_daily_incremental', observedEnv => runDailyXlabsIncremental(observedEnv, controller.scheduledTime));
     await runStage('live_capture_morning', observedEnv => captureUpcomingOfficialGames(observedEnv, controller.scheduledTime, {
-      includeToday:true, daysAhead: 6
+      includeToday:true, daysAhead: 6, onCapture:(gameId,captured)=>recordMorningCapture(observedEnv,day,gameId,captured)
     }));
-    await runStage('live_normalize_morning', observedEnv => runLiveNormalizationMorning(observedEnv));
+    await runStage('live_normalize_morning', observedEnv => runLiveNormalizationMorning(observedEnv, controller.scheduledTime || Date.now()));
   } else {
     await runStage('live_capture_morning', observedEnv => captureUpcomingOfficialGames(observedEnv, controller.scheduledTime, {
-      includeToday:true, daysAhead: 6
+      includeToday:true, daysAhead: 6, onCapture:(gameId,captured)=>recordMorningCapture(observedEnv,day,gameId,captured)
     }));
-    await runStage('live_normalize_morning', observedEnv => runLiveNormalizationMorning(observedEnv));
+    await runStage('live_normalize_morning', observedEnv => runLiveNormalizationMorning(observedEnv, controller.scheduledTime || Date.now()));
     await runStage('official_daily_incremental', observedEnv => runDailyOfficialIncremental(observedEnv, controller.scheduledTime));
     await runStage('post_race_settlement', observedEnv => runPostRaceSettlementBatch(observedEnv));
     await runStage('manual_system_settlement', observedEnv => settleNextTravdataManualSystems(observedEnv));
