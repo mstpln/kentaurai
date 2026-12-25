@@ -431,3 +431,35 @@ test('standalone V75 and GS75 exports contain all seven legs, including scratche
     await assert.rejects(buildRoundDataExport(env,'round_d1',{asOf:'2099-01-02T12:00:00Z'}),/round_closed/);
   }
 });
+
+test('authenticated full round export delivers an exact-byte JSON attachment through the Worker',async t=>{
+  const {db,env,d1Metrics,objects}=createTestEnv();
+  seedAsOfRound(db);
+  db.prepare("UPDATE game_rounds SET game_type='V86' WHERE id='round_d1'").run();
+  env.APP_PASSWORD='synthetic-test-secret';
+  t.mock.timers.enable({apis:['Date'],now:new Date('2099-01-02T11:30:00Z')});
+  const {createAppSessionCookie}=await import('../src/app-auth.js');
+  const {default:worker}=await import('../src/worker-v079.js');
+  const cookie=(await createAppSessionCookie(env)).split(';')[0];
+  const response=await worker.fetch(new Request('https://test.invalid/app/api/round-export?round_id=round_d1',{
+    headers:{cookie,'x-kentaurai-export':'1','sec-fetch-site':'same-origin'}
+  }),env,{});
+  assert.equal(response.status,200);
+  assert.match(response.headers.get('content-type'),/^application\/json/);
+  assert.equal(response.headers.get('content-disposition'),'attachment; filename="kentaurai-V86-2099-01-02.json"');
+  assert.match(response.headers.get('cache-control'),/no-store/);
+  const bytes=new Uint8Array(await response.arrayBuffer());
+  assert.equal(Number(response.headers.get('x-export-bytes')),bytes.byteLength);
+  const data=JSON.parse(new TextDecoder().decode(bytes));
+  assert.equal(data.sports.legs.length,8);
+  assert.equal(data.contract_version,'kentaurai-round-data-export-v1');
+  assert.equal(d1Metrics.runs||0,0);
+  assert.equal(objects.size,0);
+  assert.equal(Number(response.headers.get('x-export-rows-read'))>0,true);
+  const reads=d1Metrics.statements;
+  const duplicate=await worker.fetch(new Request('https://test.invalid/app/api/round-export?round_id=round_d1',{
+    headers:{cookie,'x-kentaurai-export':'1','sec-fetch-site':'same-origin'}
+  }),env,{});
+  assert.equal(duplicate.status,429);
+  assert.equal(d1Metrics.statements,reads);
+});

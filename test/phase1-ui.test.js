@@ -639,71 +639,133 @@ test('leg selector tabs display track name only for V86 rounds and omit it for V
   assert.doesNotMatch(gs75Html, /p1-leg-track|Boden/);
 });
 
-test('round export requires confirmation before any request, downloads once and handles errors',async()=>{
+function roundExportHarness({shareSupported=true,blockAutomatic=false}={}){
   const html=enhanceTravdataHtml(enhancePhase1Html('<html><head></head><body></body></html>'));
   const code=html.match(/const roundExportIcon=[\s\S]*?(?=function renderRound\()/)?.[0];
-  const render=html.match(/function renderRound\(\)[\s\S]*?(?=async function loadLiveLeg\()/)?.[0];
-  assert.ok(code&&render);
-  assert.match(render,/data-p1-action="back-upcoming"[\s\S]*?data-p1-action="export-round"/);
-  assert.match(render,/r\.source==='live'\?'<button/);
-  assert.match(render,/aria-haspopup="dialog"/);
-  assert.match(html,/else if\(action==='export-round'\)confirmRoundExport\(element\)/);
-  assert.match(html,/\.p1-round-export\{[^}]+background:transparent;[^}]*color:var\(--muted\);/);
-  const pending=[],downloads=[],status={textContent:'',isConnected:true};
+  const pending=[],downloads=[],shares=[],urls=[],revoked=[],timers=[],status={textContent:'',isConnected:true};
   const button={disabled:false,setAttribute(){},innerHTML:'',isConnected:true,focus(){}};
-  let activeDialog=null,dialogCount=0;
+  let activeDialog=null,dialogCount=0,automatic=true;
   function fakeDialog(){
-    const listeners={},controls={};
-    const node={open:false,innerHTML:'',setAttribute(){},
-      querySelector(selector){return{addEventListener(type,fn){controls[selector]=fn}}},
+    const listeners={},controls=new Map();
+    const node={open:false,html:'',setAttribute(){},removeAttribute(){},
+      set innerHTML(value){this.html=value;controls.clear()},get innerHTML(){return this.html},
+      querySelector(selector){
+        if(!controls.has(selector)){
+          const events={};
+          const control={textContent:'',disabled:false,focus(){},addEventListener(type,fn){events[type]=fn},
+            click(){if(selector==='[data-p1-export-retry]'){
+              if(blockAutomatic&&automatic){automatic=false;throw new Error('blocked')}
+              automatic=false;downloads.push({name:this.download,url:this.href});
+            }return events.click?.()},
+          };
+          controls.set(selector,control);
+        }
+        return controls.get(selector);
+      },
       addEventListener(type,fn){listeners[type]=fn},
-      showModal(){node.open=true},
-      close(){node.open=false;listeners.close?.()},
+      showModal(){node.open=true},close(){node.open=false;listeners.close?.()},
       remove(){if(activeDialog===node)activeDialog=null},
-      activate(selector){return controls[selector]?.()},
+      activate(selector){return node.querySelector(selector).click()},
       escape(){listeners.cancel?.({preventDefault(){}})}
     };
     return node;
   }
   const ctx={document:{querySelector:selector=>selector==='[data-p1-export-confirm]'?activeDialog:button,getElementById:()=>status,
     body:{appendChild(node){if(node.showModal){activeDialog=node;dialogCount++}}},
-    createElement:tag=>tag==='dialog'?fakeDialog():({click(){downloads.push(this.download)},remove(){}})},
+    createElement:()=>fakeDialog()},
     fetch:(path,opts)=>new Promise(resolve=>pending.push({path,opts,resolve})),
-    URL:{createObjectURL:()=> 'blob:fixture',revokeObjectURL(){}},setTimeout:()=>{},
+    URL:{createObjectURL:blob=>{urls.push(blob);return 'blob:fixture-'+urls.length},revokeObjectURL:url=>revoked.push(url)},
+    Blob,File,AbortController,
+    navigator:{canShare:({files})=>shareSupported&&files.length===1,share:async data=>{shares.push(data)}},
+    setTimeout:fn=>{timers.push(fn);return timers.length},clearTimeout(){},
     activeRound:{id:'round/1',source:'live',gameType:'V75',roundDate:'2099-12-12'},roundExportBusy:false};
-  vm.runInNewContext(code+';globalThis.openExport=confirmRoundExport;',ctx);
+  vm.runInNewContext(code+';globalThis.openExport=confirmRoundExport;globalThis.readFile=readRoundExportFile;',ctx);
+  return {html,code,ctx,pending,downloads,shares,urls,revoked,timers,status,button,get dialog(){return activeDialog},get dialogCount(){return dialogCount}};
+}
+const exportFixture='{"synthetic":true}';
+function successfulRoundExport(content=exportFixture,bytes=new TextEncoder().encode(content).byteLength){
+  return new Response(content,{headers:{'content-type':'application/json','content-disposition':'attachment; filename="kentaurai-V75-2099-12-12.json"','x-export-bytes':String(bytes)}});
+}
+test('round export confirmation, indeterminate progress, automatic download, retry and share reuse one response',async()=>{
+  const h=roundExportHarness();
+  const {html,ctx,pending,downloads,shares,urls,status,button}=h;
+  const render=html.match(/function renderRound\(\)[\s\S]*?(?=async function loadLiveLeg\()/)?.[0];
+  assert.ok(h.code&&render);
+  assert.match(render,/data-p1-action="back-upcoming"[\s\S]*?data-p1-action="export-round"/);
+  assert.match(render,/r\.source==='live'\?'<button/);
+  assert.match(render,/aria-haspopup="dialog"/);
+  assert.match(html,/else if\(action==='export-round'\)confirmRoundExport\(element\)/);
+  assert.match(html,/\.p1-round-export\{[^}]+background:transparent;[^}]*color:var\(--muted\);/);
   ctx.openExport(button);ctx.openExport(button);
-  assert.equal(dialogCount,1);assert.equal(pending.length,0);
-  assert.match(activeDialog.innerHTML,/Exportera omgång/);
-  assert.match(activeDialog.innerHTML,/data-p1-export-cancel autofocus/);
-  activeDialog.activate('[data-p1-export-cancel]');
-  assert.equal(activeDialog,null);assert.equal(pending.length,0);
-  ctx.openExport(button);activeDialog.escape();
-  assert.equal(activeDialog,null);assert.equal(pending.length,0);
-  ctx.openExport(button);const stale=activeDialog;const original=ctx.activeRound;
+  assert.equal(h.dialogCount,1);assert.equal(pending.length,0);
+  assert.match(h.dialog.innerHTML,/Exportera omgång/);
+  assert.match(h.dialog.innerHTML,/data-p1-export-cancel autofocus/);
+  h.dialog.activate('[data-p1-export-cancel]');
+  assert.equal(h.dialog,null);assert.equal(pending.length,0);
+  ctx.openExport(button);h.dialog.escape();
+  assert.equal(h.dialog,null);assert.equal(pending.length,0);
+  ctx.openExport(button);const stale=h.dialog;const original=ctx.activeRound;
   ctx.activeRound={...original,id:'new'};
   await stale.activate('[data-p1-export-submit]');
-  assert.equal(pending.length,0);assert.equal(activeDialog,null);
-  ctx.activeRound=original;
-  ctx.openExport(button);
-  const confirmed=activeDialog;
+  assert.equal(pending.length,0);assert.equal(h.dialog,null);
+  ctx.activeRound=original;ctx.openExport(button);
+  const confirmed=h.dialog;
   const first=confirmed.activate('[data-p1-export-submit]');
   await confirmed.activate('[data-p1-export-submit]');
-  ctx.openExport(button);
-  assert.equal(activeDialog,null);assert.equal(pending.length,1);assert.equal(button.disabled,true);
+  ctx.openExport(button);confirmed.escape();
+  assert.equal(h.dialog,confirmed);assert.equal(pending.length,1);assert.equal(button.disabled,true);
+  assert.match(h.dialog.innerHTML,/<progress[^>]*max="1"[^>]*>/);
+  assert.doesNotMatch(h.dialog.innerHTML,/<progress[^>]*value=/);
   assert.equal(pending[0].path,'/app/api/round-export?round_id=round%2F1');
   assert.equal(pending[0].opts.credentials,'same-origin');
   assert.equal(pending[0].opts.cache,'no-store');
   assert.equal(pending[0].opts.headers['x-kentaurai-export'],'1');
-  pending[0].resolve({ok:true,headers:{get:()=> 'application/json'},blob:async()=>({})});
+  pending[0].resolve(successfulRoundExport());
   await first;
-  assert.deepEqual(downloads,['kentaurai-V75-2099-12-12.json']);
+  assert.match(h.dialog.innerHTML,/Export klar/);
+  assert.match(h.dialog.innerHTML,/Förväntad plats: Nedladdningar/);
+  assert.equal(h.dialog.querySelector('[data-p1-export-name]').textContent,'kentaurai-V75-2099-12-12.json');
+  assert.match(h.dialog.querySelector('[data-p1-export-size]').textContent,/18 B · JSON/);
+  assert.deepEqual(downloads,[{name:'kentaurai-V75-2099-12-12.json',url:'blob:fixture-1'}]);
+  assert.equal(await urls[0].text(),exportFixture);
   assert.equal(button.disabled,false);
-  ctx.openExport(button);const second=activeDialog.activate('[data-p1-export-submit]');
-  pending[1].resolve({ok:false,json:async()=>({error:'export_cost_limit'})});
+  h.dialog.activate('[data-p1-export-retry]');
+  await h.dialog.activate('[data-p1-export-share]');
+  assert.equal(downloads.length,2);
+  assert.deepEqual(downloads[1],downloads[0]);
+  assert.equal(shares[0].files[0].name,downloads[0].name);
+  assert.equal(await shares[0].files[0].text(),exportFixture);
+  assert.equal(pending.length,1);assert.equal(urls.length,1);assert.equal(h.revoked.length,0);
+  h.dialog.activate('[data-p1-export-close]');assert.equal(h.dialog,null);
+  h.timers.at(-1)();assert.deepEqual(h.revoked,['blob:fixture-1']);
+  ctx.openExport(button);const second=h.dialog.activate('[data-p1-export-submit]');
+  pending[1].resolve(new Response(JSON.stringify({error:'export_cost_limit'}),{status:429}));
   await second;
+  assert.match(h.dialog.innerHTML,/Export misslyckades/);
   assert.match(status.textContent,/kostnadsskyddet/);
-  assert.equal(downloads.length,1);
+  assert.match(h.dialog.querySelector('#p1-export-confirm-description').textContent,/kostnadsskyddet/);
+  assert.equal(downloads.length,2);
+  h.dialog.activate('[data-p1-export-close]');
   ctx.activeRound.source='synthetic';
-  ctx.openExport(button);assert.equal(activeDialog,null);assert.equal(pending.length,2);
+  ctx.openExport(button);assert.equal(h.dialog,null);assert.equal(pending.length,2);
+});
+test('blocked Android-style automatic download keeps trusted-click fallback and unsupported sharing is explicit',async()=>{
+  const h=roundExportHarness({blockAutomatic:true,shareSupported:false});
+  h.ctx.openExport(h.button);const request=h.dialog.activate('[data-p1-export-submit]');
+  h.pending[0].resolve(successfulRoundExport());await request;
+  assert.match(h.dialog.querySelector('[data-p1-export-download-status]').textContent,/kunde inte startas automatiskt/);
+  assert.equal(h.dialog.querySelector('[data-p1-export-share]').disabled,true);
+  assert.match(h.dialog.querySelector('[data-p1-export-share-note]').textContent,/Fildelning stöds inte/);
+  assert.equal(h.downloads.length,0);
+  h.dialog.activate('[data-p1-export-retry]');
+  assert.equal(h.downloads.length,1);assert.equal(h.pending.length,1);assert.equal(h.urls.length,1);
+});
+test('round export refuses an empty, oversized or incomplete transport before exposing any download',async()=>{
+  for(const [content,bytes] of [['',1],[exportFixture,99],[exportFixture,1],[exportFixture,21*1024*1024]]){
+    const h=roundExportHarness();
+    h.ctx.openExport(h.button);const request=h.dialog.activate('[data-p1-export-submit]');
+    h.pending[0].resolve(successfulRoundExport(content,bytes));await request;
+    assert.match(h.dialog.innerHTML,/Export misslyckades/);
+    assert.equal(h.downloads.length,0);assert.equal(h.urls.length,0);assert.equal(h.pending.length,1);
+  }
 });

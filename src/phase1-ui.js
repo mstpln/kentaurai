@@ -286,6 +286,46 @@ function syncRoundExportButton(){
  btn.innerHTML=roundExportIcon+'<span>'+(roundExportBusy?'Exporterar…':'Exportera')+'</span>';
  btn.setAttribute('aria-busy',String(roundExportBusy));
 }
+const roundExportShareIcon='<svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="m8.6 10.5 6.8-4M8.6 13.5l6.8 4"/></svg>';
+const roundExportCheckIcon='<svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/></svg>';
+const roundExportMaxBytes=20*1024*1024;
+function roundExportSize(bytes){
+ const unit=bytes>=1000000?'MB':bytes>=1000?'kB':'B';
+ const size=bytes/(unit==='MB'?1000000:unit==='kB'?1000:1);
+ return new Intl.NumberFormat('sv-SE',{maximumFractionDigits:1}).format(size)+' '+unit;
+}
+function roundExportFilename(response,round){
+ const header=response.headers.get('content-disposition')||'';
+ const match=header.match(/filename="(kentaurai-(?:V75|V86|GS75)-[0-9]{4}-[0-9]{2}-[0-9]{2}[.]json)"/i);
+ return match?match[1]:'kentaurai-'+String(round.gameType||'round').replace(/[^a-zA-Z0-9-]/g,'')+'-'+String(round.roundDate||'').replace(/[^0-9-]/g,'')+'.json';
+}
+async function readRoundExportFile(response,onProgress){
+ const raw=response.headers.get('x-export-bytes');
+ const expected=raw===null?null:Number(raw);
+ if(expected!==null&&(!Number.isSafeInteger(expected)||expected<1||expected>roundExportMaxBytes))throw new Error('Exportens filstorlek är ogiltig. Ingen fil har laddats ner.');
+ let blob;
+ if(response.body&&typeof response.body.getReader==='function'){
+  const reader=response.body.getReader(),chunks=[];
+  let received=0;
+  try{
+   for(;;){
+    const part=await reader.read();
+    if(part.done)break;
+    received+=part.value.byteLength;
+    if(received>roundExportMaxBytes||(expected!==null&&received>expected)){
+     await reader.cancel().catch(()=>{});
+     throw new Error('Exportfilens storlek stämmer inte. Ingen fil har laddats ner.');
+    }
+    chunks.push(part.value);onProgress(received,expected);
+   }
+  }finally{reader.releaseLock()}
+  blob=new Blob(chunks,{type:'application/json'});
+ }else{
+  blob=await response.blob();onProgress(blob.size,expected);
+ }
+ if(!blob.size||blob.size>roundExportMaxBytes||(expected!==null&&blob.size!==expected))throw new Error('Exportfilen är tom eller ofullständig. Ingen fil har laddats ner.');
+ return blob;
+}
 function confirmRoundExport(trigger){
  const round=activeRound;if(!round||round.source!=='live'||roundExportBusy||document.querySelector('[data-p1-export-confirm]'))return;
  const dialog=document.createElement('dialog');
@@ -293,44 +333,103 @@ function confirmRoundExport(trigger){
  dialog.setAttribute('data-p1-export-confirm','');
  dialog.setAttribute('aria-labelledby','p1-export-confirm-title');
  dialog.setAttribute('aria-describedby','p1-export-confirm-description');
- dialog.innerHTML='<h2 id="p1-export-confirm-title">Exportera omgång</h2><p id="p1-export-confirm-description">Exportera all tillgänglig travdata för omgången som en JSON-fil för AI-analys.</p><div class="p1-modal-actions"><button type="button" class="p1-button" data-p1-export-cancel autofocus>Avbryt</button><button type="button" class="p1-round-export p1-export-confirm-submit" data-p1-export-submit>'+roundExportIcon+'<span>Exportera</span></button></div>';
- function finish(confirmed){
-  if(!dialog.open)return;
-  dialog.close();dialog.remove();
+ dialog.innerHTML='<h2 id="p1-export-confirm-title">Exportera omgång</h2><p id="p1-export-confirm-description">Exportera all tillgänglig travdata för omgången som en JSON-fil för AI-analys.</p><div class="p1-modal-actions"><button type="button" class="p1-round-export" data-p1-export-cancel autofocus>Avbryt</button><button type="button" class="p1-round-export p1-export-confirm-submit" data-p1-export-submit>'+roundExportIcon+'<span>Exportera</span></button></div>';
+ let phase='confirm',fileUrl=null,releaseTimer=null;
+ function close(){
+  if(!dialog.open||phase==='pending')return;
+  dialog.close();
+ }
+ // Keep the Blob URL alive while the result is open. Give the browser time
+ // to consume the last download even if the user immediately closes it.
+ function cleanup(){
+  if(fileUrl&&!releaseTimer){const url=fileUrl;fileUrl=null;releaseTimer=setTimeout(()=>URL.revokeObjectURL(url),60000)}
+  dialog.remove();
   if(trigger?.isConnected)trigger.focus();
-  if(confirmed&&activeRound===round)return exportActiveRound(round);
+ }
+ function finish(confirmed){
+  if(!dialog.open||phase!=='confirm')return;
+  if(!confirmed||activeRound!==round){close();return}
+  phase='pending';
+  return exportActiveRound(round,dialog,{
+   ready(url){fileUrl=url;phase='ready'},
+   failed(){phase='error'},
+   close
+  });
  }
  dialog.querySelector('[data-p1-export-cancel]').addEventListener('click',()=>finish(false));
  dialog.querySelector('[data-p1-export-submit]').addEventListener('click',()=>finish(true));
- dialog.addEventListener('cancel',event=>{event.preventDefault();finish(false)});
- dialog.addEventListener('close',()=>dialog.remove(),{once:true});
+ dialog.addEventListener('cancel',event=>{event.preventDefault();close()});
+ dialog.addEventListener('close',cleanup,{once:true});
  document.body.appendChild(dialog);
  try{dialog.showModal()}catch{
   dialog.remove();
   const status=document.getElementById('p1-round-export-status');if(status)status.textContent='Bekräftelserutan kunde inte öppnas. Ingen export har startats.';
  }
 }
-async function exportActiveRound(round){
- if(!round||activeRound!==round||round.source!=='live'||roundExportBusy)return;
+async function exportActiveRound(round,dialog,state){
+ if(!round||activeRound!==round||round.source!=='live'||roundExportBusy){state.failed();state.close();return}
  roundExportBusy=true;syncRoundExportButton();
  const status=document.getElementById('p1-round-export-status');if(status)status.textContent='';
+ dialog.innerHTML='<h2 id="p1-export-confirm-title">'+roundExportIcon+'Exporterar omgång</h2><p id="p1-export-confirm-description">Sammanställer data för samtliga lopp och hästar.</p><progress class="p1-export-progress" max="1" aria-label="Exportförlopp"></progress><p class="p1-export-progress-note" data-p1-export-progress-note role="status" aria-live="polite">Export pågår – vänta en stund.</p>';
+ dialog.setAttribute('aria-busy','true');
+ const progress=dialog.querySelector('progress'),note=dialog.querySelector('[data-p1-export-progress-note]');
+ const controller=new AbortController();
+ const timeout=setTimeout(()=>controller.abort(),90000);
  try{
-  const response=await fetch('/app/api/round-export?round_id='+encodeURIComponent(round.id),{method:'GET',credentials:'same-origin',cache:'no-store',headers:{'x-kentaurai-export':'1'}});
+  const response=await fetch('/app/api/round-export?round_id='+encodeURIComponent(round.id),{method:'GET',credentials:'same-origin',cache:'no-store',headers:{'x-kentaurai-export':'1'},signal:controller.signal});
   if(!response.ok){
    let code='';try{code=(await response.json()).error||''}catch{}
-   const messages={export_busy:'En export körs redan eller har precis startats. Vänta en stund.',export_cost_limit:'Exporten stoppades av kostnadsskyddet. Ingen ofullständig fil har sparats.',export_usage_unavailable:'Exporten stoppades eftersom läsusage inte kunde verifieras.',export_round_closed:'Omgången har passerat spelstopp.',export_file_too_large:'Exportfilen är för stor. Ingen ofullständig fil har sparats.',unauthorized:'Logga in igen och försök sedan.'};
-   throw new Error(messages[code]||'Exporten kunde inte slutföras. Ingen ofullständig fil har sparats.');
+   const messages={export_busy:'En export körs redan eller har precis startats. Vänta en stund.',export_cost_limit:'Exporten stoppades av kostnadsskyddet. Ingen ofullständig fil har sparats.',export_usage_unavailable:'Exporten stoppades eftersom läsusage inte kunde verifieras.',export_rate_limit_unavailable:'Exportens kostnadsskydd är inte tillgängligt just nu.',export_round_closed:'Omgången har passerat spelstopp.',export_round_not_found:'Omgången kunde inte hittas.',export_file_too_large:'Exportfilen är för stor. Ingen ofullständig fil har sparats.',export_data_unavailable:'All data kunde inte sammanställas. Ingen fil har laddats ner.',forbidden:'Exporten blockerades av säkerhetsskyddet.',unauthorized:'Logga in igen och försök sedan.'};
+   const message=messages[code]||(response.status===401?messages.unauthorized:'Exporten kunde inte slutföras (HTTP '+response.status+'). Ingen ofullständig fil har sparats.');
+   throw new Error(message);
   }
-  if(!(response.headers.get('content-type')||'').includes('application/json'))throw new Error('Exporten returnerade inte en JSON-fil.');
-  const blob=await response.blob();
+  if(!(response.headers.get('content-type')||'').toLowerCase().includes('application/json'))throw new Error('Exporten returnerade inte en JSON-fil.');
+  note.textContent='Hämtar filen…';
+  const blob=await readRoundExportFile(response,(bytes,total)=>{
+   if(total!==null){progress.max=total;progress.value=bytes;note.textContent='Hämtar '+roundExportSize(bytes)+' av '+roundExportSize(total)+'…'}
+   else note.textContent='Hämtar filen – '+roundExportSize(bytes)+' mottaget…';
+  });
+  const filename=roundExportFilename(response,round);
   const url=URL.createObjectURL(blob);
+  state.ready(url);
+  let file=null,canShare=false;
   try{
-   const link=document.createElement('a');link.href=url;
-   link.download='kentaurai-'+String(round.gameType||'round').replace(/[^a-zA-Z0-9-]/g,'')+'-'+String(round.roundDate||'').replace(/[^0-9-]/g,'')+'.json';
-   document.body.appendChild(link);link.click();link.remove();
-  }finally{setTimeout(()=>URL.revokeObjectURL(url),60000)}
- }catch(error){const currentStatus=document.getElementById('p1-round-export-status');if(activeRound===round&&currentStatus?.isConnected)currentStatus.textContent=error.message||'Exporten misslyckades.'}
- finally{roundExportBusy=false;syncRoundExportButton()}
+   file=new File([blob],filename,{type:'application/json'});
+   canShare=typeof navigator.share==='function'&&typeof navigator.canShare==='function'&&navigator.canShare({files:[file]});
+  }catch{}
+  dialog.innerHTML='<h2 id="p1-export-confirm-title"><span class="p1-export-check">'+roundExportCheckIcon+'</span>Export klar</h2><div class="p1-export-file"><span class="p1-export-file-icon">'+roundExportIcon+'</span><div><strong data-p1-export-name></strong><small data-p1-export-size></small></div></div><p id="p1-export-confirm-description" data-p1-export-download-status role="status" aria-live="polite">Startar nedladdningen…</p><p class="p1-export-location">Förväntad plats: Nedladdningar. Om filen inte visas där, använd länken nedan.</p><a class="p1-export-retry" data-p1-export-retry>Ladda ner igen</a><p class="p1-export-share-note" data-p1-export-share-note role="status" aria-live="polite"></p><div class="p1-modal-actions"><button type="button" class="p1-round-export" data-p1-export-share>'+roundExportShareIcon+'<span>Dela fil</span></button><button type="button" class="p1-round-export" data-p1-export-close>Stäng</button></div>';
+  dialog.querySelector('[data-p1-export-name]').textContent=filename;
+  dialog.querySelector('[data-p1-export-size]').textContent=roundExportSize(blob.size)+' · JSON';
+  const download=dialog.querySelector('[data-p1-export-retry]');
+  const downloadStatus=dialog.querySelector('[data-p1-export-download-status]');
+  download.href=url;download.download=filename;
+  download.addEventListener('click',()=>{downloadStatus.textContent='Nedladdning begärd. Kontrollera Nedladdningar.'});
+  const share=dialog.querySelector('[data-p1-export-share]'),shareNote=dialog.querySelector('[data-p1-export-share-note]');
+  if(!canShare){
+   share.disabled=true;
+   shareNote.textContent='Fildelning stöds inte i den här webbläsaren. Du kan ladda ner filen och bifoga den manuellt.';
+  }else share.addEventListener('click',async()=>{
+   if(share.disabled)return;
+   share.disabled=true;shareNote.textContent='';
+   try{await navigator.share({files:[file]});shareNote.textContent='Filen skickades till delningsfunktionen.'}
+   catch(error){if(error?.name!=='AbortError')shareNote.textContent='Filen kunde inte delas. Ladda ner den och bifoga den manuellt.'}
+   finally{share.disabled=false}
+  });
+  const close=dialog.querySelector('[data-p1-export-close]');
+  close.addEventListener('click',state.close);
+  // Automatic download first; the same real anchor remains available for a
+  // fresh, trusted user click on browsers that block delayed downloads.
+  // Browsers do not expose the download manager's actual save result/path.
+  try{download.click()}catch{downloadStatus.textContent='Filen är klar, men nedladdningen kunde inte startas automatiskt. Använd länken nedan.'}
+  close.focus();
+ }catch(error){
+  state.failed();
+  const message=controller.signal.aborted?'Exporten tog för lång tid. Ingen automatisk ny export har startats.':error.message||'Exporten misslyckades.';
+  dialog.innerHTML='<h2 id="p1-export-confirm-title">Export misslyckades</h2><p id="p1-export-confirm-description" role="alert"></p><div class="p1-modal-actions"><button type="button" class="p1-round-export" data-p1-export-close>Stäng</button></div>';
+  dialog.querySelector('#p1-export-confirm-description').textContent=message;
+  const close=dialog.querySelector('[data-p1-export-close]');close.addEventListener('click',state.close);close.focus();
+  const currentStatus=document.getElementById('p1-round-export-status');if(activeRound===round&&currentStatus?.isConnected)currentStatus.textContent=message;
+ }finally{clearTimeout(timeout);dialog.removeAttribute('aria-busy');roundExportBusy=false;syncRoundExportButton()}
 }
 function renderRound(){
  const r=activeRound;if(!r)return;expandedHorses.clear();
