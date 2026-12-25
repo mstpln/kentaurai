@@ -316,6 +316,18 @@ test('horse Form exact as-of cutoff excludes later same-day results', async () =
   });
   assert.equal(form.formLast.usedStarts,1);
   assert.equal(form.formLast.starts[0].raceId,'cut-early');
+  const {getCalendarYearHorseFormsBatch}=await import('../src/entity-detail-calendar-statistics.js');
+  const opts={year:2026,asOfDate:'2026-09-20',asOfInstant:'2026-09-20T12:00:00Z'};
+  const baseline=await getCalendarYearHorseFormsBatch(env,['cut-o1'],opts);
+  const cache={cutoff:new Date(opts.asOfInstant).toISOString(),fields:new Map()};
+  const original=env.DB.prepare.bind(env.DB);let fieldReads=0;
+  env.DB.prepare=(sql)=>{if(sql.includes('WITH latest_x'))fieldReads++;return original(sql);};
+  const first=await getCalendarYearHorseFormsBatch(env,['cut-h'],{...opts,exportFieldCache:cache});
+  const second=await getCalendarYearHorseFormsBatch(env,['cut-o1'],{...opts,exportFieldCache:cache});
+  assert.deepEqual(first.get('cut-h'),form.formLast);assert.deepEqual(second,baseline);
+  assert.equal(fieldReads,1,'export reuses a complete historical field across horse batches');
+  await getCalendarYearHorseFormsBatch(env,['cut-o1'],{...opts,asOfInstant:'2026-09-20T21:00:00Z',exportFieldCache:cache});
+  assert.equal(fieldReads,2,'a different cutoff cannot reuse an old field');
 });
 
 

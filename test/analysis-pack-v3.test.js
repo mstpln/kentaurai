@@ -375,6 +375,7 @@ test('standalone round export covers all 128 starters and verified history/marke
   const entries=data.sports.legs.flatMap(leg=>leg.entries);
   assert.equal(data.sports.legs.length,8);
   assert.equal(data.collection.status,'complete');
+  assert.equal(data.collection.analysis_ready,true);
   assert.deepEqual(data.collection.unavailable_sections,[]);
   assert.equal(entries.length,128);
   assert.equal(new Set(entries.map(entry=>entry.race_entry_id)).size,128);
@@ -501,6 +502,16 @@ test('standalone observation selection uses indexed recent ranges and exact fall
   assert.doesNotMatch(plan,/SCAN sr/);
   const old=await loadLatestObservations(env,'horse',ids,asOf);
   assert.deepEqual(optimized,old);
+  const {loadStandaloneRoundObservations}=await import('../src/analysis-pack-v3.js');
+  db.prepare("INSERT INTO normalized_observations(id,entity_type,entity_id,source_record_id,observed_at,fields_json) VALUES ('driver-recent','driver','recent','src-recent-a','2026-12-24T11:00:00Z','{\"name\":\"driver\"}')").run();
+  const baselineDriver=await loadLatestObservations(env,'driver',['recent','absent'],asOf);
+  captures.length=0;
+  const combined=await loadStandaloneRoundObservations(env,{horse:ids,driver:['recent','absent']},asOf);
+  assert.deepEqual(combined.horse,old);assert.deepEqual(combined.driver,baselineDriver);
+  assert.equal(captures.length,2,'typed selectors share the same two indexed reads');
+  const combinedPlan=db.prepare('EXPLAIN QUERY PLAN '+captures[0].sql).all(...captures[0].args).map(row=>row.detail).join('\n');
+  assert.match(combinedPlan,/SEARCH o USING INDEX idx_normalized_observations_entity .*observed_at/);
+  assert.doesNotMatch(combinedPlan,/SCAN sr/);
 });
 
 
@@ -510,10 +521,10 @@ test('budget-limited export preserves verified round, history and market, marks 
   db.prepare("UPDATE game_rounds SET game_type='V86' WHERE id='wide_round'").run();
   db.prepare("INSERT INTO betting_snapshots (id,game_round_id,leg_number,race_entry_id,captured_at,bet_percent,market_rank,source_record_id) VALUES ('limited-bet','wide_round',1,'wide_entry_1','2099-02-01T11:10:00Z',42,1,'wide_official')").run();
   const original=env.DB;let stopped=false,requestsAfterStop=0,formTargets=0;
-  env.DB={prepare(sql){const stmt=original.prepare(sql);function wrap(bound){return {bind(...args){return wrap(stmt.bind(...args));},async all(){if(stopped)requestsAfterStop++;const result=await bound.all();if(sql.includes('WITH distinct_candidates')&&++formTargets===2){result.meta.rows_read=1000000;stopped=true;}return result;}};}return wrap(stmt);}};
+  env.DB={prepare(sql){const stmt=original.prepare(sql);function wrap(bound){return {bind(...args){return wrap(stmt.bind(...args));},async all(){if(stopped)requestsAfterStop++;const result=await bound.all();if(sql.includes('WITH distinct_candidates')&&++formTargets===2){result.meta.rows_read=ROUND_EXPORT_LIMITS.rowsRead;stopped=true;}return result;}};}return wrap(stmt);}};
   const result=await buildRoundDataExport(env,'wide_round',{asOf:'2099-02-01T11:30:00Z',limits:ROUND_EXPORT_LIMITS});
   const data=JSON.parse(result.content);
-  assert.equal(data.collection.status,'limited');assert.match(result.filename,/-begransad[.]json$/);
+  assert.equal(data.collection.status,'limited');assert.equal(data.collection.analysis_ready,false);assert.equal(data.collection.statements,result.metrics.statements);assert.match(result.filename,/-begransad[.]json$/);
   assert.equal(data.sports.legs.length,8);assert.equal(data.sports.legs.flatMap(leg=>leg.entries).length,128);
   assert.equal(data.market.betting[0].latest.market_ownership_percent,42);
   assert.equal(data.collection.sections.current_facts.status,'complete');

@@ -22,7 +22,7 @@ html=enhanceTravdataHtml(html);
 
 
 function mocks(){
-  window.__qaErrors=[];window.__qaExportCalls=[];window.__qaShares=[];
+  window.__qaErrors=[];window.__qaExportCalls=[];window.__qaShares=[];window.__qaLimited=false;
   window.addEventListener('error',e=>window.__qaErrors.push(String(e.message||'error').slice(0,200)));
   window.addEventListener('unhandledrejection',e=>window.__qaErrors.push(String(e.reason?.message||e.reason||'unhandled').slice(0,200)));
   const round={id:'synthetic-round',gameType:'V75',roundDate:'2099-12-12',trackNames:'Synthetic Track',scheduledStartAt:'2099-12-12T12:10:00Z',betStopAt:'2099-12-12T12:00:00Z',
@@ -36,7 +36,7 @@ function mocks(){
     const url=new URL(typeof input==='string'?input:input.url,location.href),path=url.pathname;
     if(path==='/app/api/round-export'){
       window.__qaExportCalls.push({id:url.searchParams.get('round_id'),header:options.headers?.['x-kentaurai-export']});
-      return new Promise(resolve=>{window.__qaResolveExport=()=>resolve(new Response(JSON.stringify({synthetic:true}),{status:200,headers:{'content-type':'application/json','content-disposition':'attachment; filename="kentaurai-V75-2099-12-12.json"','x-export-bytes':'18'}}))});
+      return new Promise(resolve=>{window.__qaResolveExport=()=>resolve(new Response(JSON.stringify({synthetic:true}),{status:200,headers:{'content-type':'application/json','content-disposition':'attachment; filename="kentaurai-V75-2099-12-12'+(window.__qaLimited?'-begransad':'')+'.json"','x-export-bytes':'18','x-export-status':window.__qaLimited?'limited':'complete','x-export-unavailable-sections':window.__qaLimited?'relevant_history,horse_form':''}}))});
     }
     let body={items:[],total:0,limit:20,offset:0,rounds:[],games:[],summary:{}};
     if(path==='/app/api/games/upcoming')body={items:[round]};
@@ -168,7 +168,26 @@ async function runBrowser(path,width,browser){
   await waitFor('same-Blob retry download completion',()=>cdp.events.filter(e=>e.method==='Browser.downloadProgress'&&e.params.state==='completed').length===2);
   assert.equal(await evaluate('window.__qaExportCalls.length'),1);
   for(const name of readdirSync(downloads).filter(name=>name.endsWith('.json')))assert.equal(readFileSync(join(downloads,name),'utf8'),'{"synthetic":true}');
-  console.log(JSON.stringify({width,...data,automaticDownloadSaved:true,localRetrySaved:true,exportRequests:1}));
+  // An incomplete backend export is never presented as a completed analysis
+  // file or auto-saved/shared. Manual opt-in reuses the same Blob.
+  await evaluate("document.querySelector('[data-p1-export-close]').click(); window.__qaLimited=true;");
+  await waitFor('previous export dialog cleanup',()=>evaluate("!document.querySelector('[data-p1-export-confirm]')"));
+  await evaluate("document.querySelector('[data-p1-action=\"export-round\"]').click()");
+  await waitFor('limited confirmation',()=>evaluate("Boolean(document.querySelector('[data-p1-export-submit]'))"));
+  await evaluate("document.querySelector('[data-p1-export-submit]').click()");
+  await waitFor('limited request',()=>evaluate('window.__qaExportCalls.length===2'));
+  await evaluate('window.__qaResolveExport()');
+  await waitFor('limited result',()=>evaluate("document.querySelector('[data-p1-export-confirm] h2')?.textContent==='Export ofullständig'"));
+  const limited=await evaluate("(()=>{const d=document.querySelector('[data-p1-export-confirm]');return {disabled:d.querySelector('[data-p1-export-share]').disabled,text:d.querySelector('[data-p1-export-limited]').textContent,name:d.querySelector('[data-p1-export-retry]').download,link:d.querySelector('[data-p1-export-retry]').textContent}})()");
+  assert.equal(limited.disabled,true);assert.match(limited.text,/hästhistorik/);assert.match(limited.text,/hästform/);assert.match(limited.name,/-begransad[.]json$/);assert.match(limited.link,/ofullständig/);
+  await sleep(350);assert.equal(cdp.events.filter(e=>e.method==='Browser.downloadWillBegin').length,2,'limited export auto-downloaded');
+  const limitedRect=await evaluate("(()=>{const r=document.querySelector('[data-p1-export-retry]').getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()");
+  await cdp.send('Input.dispatchMouseEvent',{type:'mousePressed',x:limitedRect.x,y:limitedRect.y,button:'left',clickCount:1},sessionId);
+  await cdp.send('Input.dispatchMouseEvent',{type:'mouseReleased',x:limitedRect.x,y:limitedRect.y,button:'left',clickCount:1},sessionId);
+  await waitFor('explicit limited download',()=>cdp.events.filter(e=>e.method==='Browser.downloadProgress'&&e.params.state==='completed').length===3);
+  assert.equal(readFileSync(join(downloads,limited.name),'utf8'),'{'+'"synthetic":true}');
+  assert.equal(await evaluate('window.__qaExportCalls.length'),2);
+  console.log(JSON.stringify({width,...data,automaticDownloadSaved:true,localRetrySaved:true,limitedRequiresManualDownload:true,exportRequests:2}));
  }finally{
   // Ask Chromium to exit normally so subprocesses flush and close their
   // profile files before the temporary directory is removed.

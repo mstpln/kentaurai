@@ -8,7 +8,7 @@ import { getOfficialPersonAnnualSnapshotsAsOf } from './import/official-snapshot
 
 export const ROUND_EXPORT_PATH = '/app/api/round-export';
 export const ROUND_EXPORT_LIMITS = Object.freeze({
-  advisoryRows:250_000, rowsRead:1_000_000, statements:900, durationMs:45_000, bytes:20*1024*1024
+  advisoryRows:250_000, rowsRead:4_000_000, statements:900, durationMs:120_000, bytes:20*1024*1024
 });
 
 class ExportError extends Error {
@@ -19,9 +19,16 @@ class ExportError extends Error {
 // even Promise.all calls so a failed budget check also cancels queued reads.
 // D1 bills scanned rows, not just returned rows; each completed statement
 // reports its actual scan count. A single query may cross the ceiling.
-export function boundedExportReader(db, limits=ROUND_EXPORT_LIMITS, now=Date.now) {
+const OVERLOAD_BACKOFF_MS=Object.freeze([1000,2500,5000]);
+// D1 documents this as a queue-full rejection, before a query can run. Do
+// not retry timeout, generic HTTP 429, CPU, billing, or unknown errors: those
+// may have consumed unmetered work. Completed statements are never retried.
+function isD1QueueOverload(error){
+  return !(error instanceof ExportError)&&/\b(?:database|d1)\b[^\n]*\boverloaded\b/i.test(String(error?.message||''));
+}
+export function boundedExportReader(db, limits=ROUND_EXPORT_LIMITS, now=Date.now, delay=ms=>new Promise(resolve=>setTimeout(resolve,ms))) {
   const started=now();
-  const metrics={rowsRead:0,rowsWritten:0,statements:0,d1DurationMs:0};
+  const metrics={rowsRead:0,rowsWritten:0,statements:0,d1DurationMs:0,overloadRetries:0};
   let tail=Promise.resolve(), stopped=false;
   function stop(code='export_cost_limit') {
     stopped=true;
@@ -32,26 +39,34 @@ export function boundedExportReader(db, limits=ROUND_EXPORT_LIMITS, now=Date.now
   }
   function execute(sql,bindings,first,column) {
     const job=tail.then(async()=>{
-      check();
-      metrics.statements++;
-      try {
-        const statement=db.prepare(first?'SELECT * FROM ('+sql+') AS export_first LIMIT 1':sql);
-        const result=await (bindings.length?statement.bind(...bindings):statement).all();
-        const meta=result?.meta;
-        if(!meta||!Number.isSafeInteger(meta.rows_read)||meta.rows_read<0||!Number.isSafeInteger(meta.rows_written)||meta.rows_written<0) stop('export_usage_unavailable');
-        metrics.rowsRead+=meta.rows_read;
-        metrics.rowsWritten+=meta.rows_written;
-        metrics.d1DurationMs+=Number.isFinite(meta.duration)?meta.duration:0;
-        if(metrics.rowsWritten!==0) stop('export_read_only_violation');
-        if(metrics.rowsRead>limits.rowsRead||now()-started>=limits.durationMs) stop();
-        if(!first)return result;
-        const row=result.results?.[0]??null;
-        if(row===null||column===undefined)return row;
-        if(!Object.hasOwn(row,column))throw new Error('D1 column not found');
-        return row[column];
-      } catch(error) {
-        stopped=true;
-        throw error;
+      for(;;){
+        check();
+        metrics.statements++;
+        try {
+          const statement=db.prepare(first?'SELECT * FROM ('+sql+') AS export_first LIMIT 1':sql);
+          const result=await (bindings.length?statement.bind(...bindings):statement).all();
+          const meta=result?.meta;
+          if(!meta||!Number.isSafeInteger(meta.rows_read)||meta.rows_read<0||!Number.isSafeInteger(meta.rows_written)||meta.rows_written<0) stop('export_usage_unavailable');
+          metrics.rowsRead+=meta.rows_read;
+          metrics.rowsWritten+=meta.rows_written;
+          metrics.d1DurationMs+=Number.isFinite(meta.duration)?meta.duration:0;
+          if(metrics.rowsWritten!==0) stop('export_read_only_violation');
+          if(metrics.rowsRead>limits.rowsRead||now()-started>=limits.durationMs) stop();
+          if(!first)return result;
+          const row=result.results?.[0]??null;
+          if(row===null||column===undefined)return row;
+          if(!Object.hasOwn(row,column))throw new Error('D1 column not found');
+          return row[column];
+        } catch(error) {
+          const wait=OVERLOAD_BACKOFF_MS[metrics.overloadRetries];
+          if(!stopped&&isD1QueueOverload(error)&&wait!==undefined&&metrics.statements<limits.statements&&metrics.rowsRead<limits.rowsRead&&now()-started+wait+1500<limits.durationMs){
+            metrics.overloadRetries++;
+            await delay(wait);
+            continue;
+          }
+          stopped=true;
+          throw error;
+        }
       }
     });
     tail=job.catch(()=>{});
@@ -172,7 +187,11 @@ function exportFailureReason(error){
  if(message.includes('no verified')&&message.includes('cutoff'))return 'missing_cutoff';
  if(message.includes('too many sql variables')||message.includes('too many terms')||message.includes('too many bound'))return 'query_limit';
  if(message.includes('cpu')||message.includes('timeout')||message.includes('timed out'))return 'query_timeout';
- if(message.includes('quota')||message.includes('too many requests')||message.includes('subrequest')||message.includes('rate limit')||message.includes('overloaded')||/\b429\b/.test(message))return 'query_quota';
+ if(message.includes('too many api requests')||message.includes('subrequest'))return 'invocation_query_limit';
+ if(message.includes('overloaded'))return 'database_overloaded';
+ if(message.includes('daily')&&(message.includes('quota')||message.includes('limit')))return 'daily_query_quota';
+ if(message.includes('too many requests')||message.includes('rate limit')||/\b429\b/.test(message))return 'database_rate_limit';
+ if(message.includes('quota'))return 'query_quota';
  if(message.includes('no such index')||message.includes('no such column')||message.includes('no such table'))return 'schema';
  return 'unavailable';
 }
@@ -219,7 +238,7 @@ export async function buildRoundDataExport(env,roundId,{asOf=new Date().toISOStr
       },
       afterHistoryAndTrack:async context=>{
         const date=swedenDateKey(new Date(context.asOf));
-        const formOptions={asOfDate:date,asOfInstant:context.asOf,year:Number(date.slice(0,4)),raceScope:'all',startMethod:'all',distanceGroup:'all',formAcrossYears:true,formTargetDate:round.round_date};
+        const formOptions={asOfDate:date,asOfInstant:context.asOf,year:Number(date.slice(0,4)),raceScope:'all',startMethod:'all',distanceGroup:'all',formAcrossYears:true,formTargetDate:round.round_date,exportFieldCache:{cutoff:new Date(context.asOf).toISOString(),fields:new Map()}};
         personFormStartDate=new Date(Date.parse(context.asOf)-365*86400000).toISOString().slice(0,10);
         const personFormOptions={...formOptions,minRaceDate:personFormStartDate};
         // Score one complete leg at a time; already-scored horses survive a
@@ -274,7 +293,7 @@ export async function buildRoundDataExport(env,roundId,{asOf=new Date().toISOStr
       generated_at:asOf,
       data_mode:env.PREVIEW_DATA_MODE==='synthetic'?'synthetic_preview':'verified_stored_data',
       round:collected.round,
-      collection:{status:collectionStatus,sections,unavailable_sections:incomplete,rows_read:reader.metrics.rowsRead,rows_written:reader.metrics.rowsWritten,read_budget:limits.rowsRead},
+      collection:{status:collectionStatus,analysis_ready:collectionStatus==='complete',sections,unavailable_sections:incomplete,rows_read:reader.metrics.rowsRead,rows_written:reader.metrics.rowsWritten,statements:reader.metrics.statements,overload_retries:reader.metrics.overloadRetries,d1_duration_ms:reader.metrics.d1DurationMs,collection_duration_ms:reader.elapsed(),read_budget:limits.rowsRead,statement_budget:limits.statements,time_budget_ms:limits.durationMs},
       reading_guide:{
         sport_first:'Read sports before market. One shared file is not a technically blinded analysis.',
         joins:'race_entry_id joins sports and market; track_context_id refers to sports.track_contexts. Driver/trainer Form tables are keyed by participant ID. Driver Form with historical market expectation belongs to market; sports includes its results-only score.',
@@ -317,7 +336,7 @@ export async function buildRoundDataExport(env,roundId,{asOf=new Date().toISOStr
 
 // A per-isolate single-flight and cooldown complement the authenticated UI.
 // No distributed rate limit or database writes are introduced.
-let busy=false,lastStartedAt=0;
+let busy=false,lastStartedAt=0,lastFinishedAt=0;
 function errorResponse(code,status,detail={}) {
   return new Response(JSON.stringify({error:code,...detail}),{status,headers:{'content-type':'application/json; charset=utf-8','cache-control':'no-store','x-content-type-options':'nosniff',...(status===429?{'retry-after':'30'}:{})}});
 }
@@ -329,7 +348,7 @@ export async function handleRoundDataExport(request,env) {
   if(keys.length!==1||keys[0]!=='round_id'||!id||id.length>240||/[\x00-\x1f\x7f]/.test(id))return errorResponse('invalid_round_id',400);
   const fetchSite=request.headers.get('sec-fetch-site');
   if((fetchSite&&fetchSite!=='same-origin')||request.headers.get('x-kentaurai-export')!=='1')return errorResponse('forbidden',403);
-  if(busy||Date.now()-lastStartedAt<30_000)return errorResponse('export_busy',429);
+  if(busy||Date.now()-Math.max(lastStartedAt,lastFinishedAt)<30_000)return errorResponse('export_busy',429);
   busy=true;
   lastStartedAt=Date.now();
   try {
@@ -352,5 +371,5 @@ export async function handleRoundDataExport(request,env) {
     if(error instanceof ExportError)return errorResponse(error.code,error.status,{stage});
     console.warn('round data export unavailable',stage,reason);
     return errorResponse('export_data_unavailable',503,{stage,reason});
-  } finally {busy=false;}
+  } finally {lastFinishedAt=Date.now();busy=false;}
 }

@@ -374,7 +374,7 @@ async function exportActiveRound(round,dialog,state){
  dialog.setAttribute('aria-busy','true');
  const progress=dialog.querySelector('progress'),note=dialog.querySelector('[data-p1-export-progress-note]');
  const controller=new AbortController();
- const timeout=setTimeout(()=>controller.abort(),90000);
+ const timeout=setTimeout(()=>controller.abort(),150000);
  try{
   const response=await fetch('/app/api/round-export?round_id='+encodeURIComponent(round.id),{method:'GET',credentials:'same-origin',cache:'no-store',headers:{'x-kentaurai-export':'1'},signal:controller.signal});
   if(!response.ok){
@@ -382,7 +382,7 @@ async function exportActiveRound(round,dialog,state){
    const messages={export_busy:'En export körs redan eller har precis startats. Vänta en stund.',export_cost_limit:'Exporten stoppades av kostnadsskyddet. Ingen ofullständig fil har sparats.',export_usage_unavailable:'Exporten stoppades eftersom läsusage inte kunde verifieras.',export_rate_limit_unavailable:'Exportens kostnadsskydd är inte tillgängligt just nu.',export_round_closed:'Omgången har passerat spelstopp.',export_round_not_found:'Omgången kunde inte hittas.',export_file_too_large:'Exportfilen är för stor. Ingen ofullständig fil har sparats.',export_data_unavailable:'All data kunde inte sammanställas. Ingen fil har laddats ner.',forbidden:'Exporten blockerades av säkerhetsskyddet.',unauthorized:'Logga in igen och försök sedan.'};
    const message=messages[code]||(response.status===401?messages.unauthorized:'Exporten kunde inte slutföras (HTTP '+response.status+'). Ingen ofullständig fil har sparats.');
    const stageLabels={round_identity:'omgången',deadline:'spelstopp',current_facts:'aktuella startlistor och källdata',relevant_history:'historik',performance_features:'prestationer',equipment_response:'utrustning',person_context:'kusk- och tränarstatistik',race_priors:'loppstatistik',xlabs_profiles:'X-Labs',trajectory_trip:'loppförlopp',track_analysis:'banstatistik',horse_form:'hästform',driver_form:'kuskform',trainer_form:'tränarform',start_points:'startpoäng',conditions:'banförhållanden',sport_validation:'datavalidering',market:'odds och streck',serialization:'filgenerering',collection:'datasammanställning'};
-   const reasonLabels={missing_observation:'Verifierad källdata saknas.',missing_cutoff:'Verifierad tidsgräns saknas.',query_limit:'Databasens frågegräns nåddes.',query_timeout:'En databasfråga tog för lång tid.',query_quota:'Databasens användningsgräns nåddes.',schema:'Databasschemat kunde inte användas.'};
+   const reasonLabels={missing_observation:'Verifierad källdata saknas.',missing_cutoff:'Verifierad tidsgräns saknas.',query_limit:'Databasens frågegräns nåddes.',query_timeout:'En databasfråga tog för lång tid.',query_quota:'Databasen avbröt frågan på grund av en kvotgräns.',invocation_query_limit:'Cloudflares anropstak per Worker nåddes.',database_overloaded:'Databasen var tillfälligt överbelastad.',daily_query_quota:'Databasens dagliga kvot nåddes.',database_rate_limit:'Databasens anropsfrekvens begränsades.',schema:'Databasschemat kunde inte användas.'};
    const suffix=stageLabels[stage]?' Delsteg: '+stageLabels[stage]+'.':'';
    throw new Error(message+suffix+(reasonLabels[reason]?' '+reasonLabels[reason]:''));
   }
@@ -405,17 +405,20 @@ async function exportActiveRound(round,dialog,state){
   }catch{}
   dialog.innerHTML='<h2 id="p1-export-confirm-title"><span class="p1-export-check">'+roundExportCheckIcon+'</span>Export klar</h2><div class="p1-export-file"><span class="p1-export-file-icon">'+roundExportIcon+'</span><div><strong data-p1-export-name></strong><small data-p1-export-size></small></div></div><p data-p1-export-limited hidden role="status" class="p1-export-progress-note"></p><p id="p1-export-confirm-description" data-p1-export-download-status role="status" aria-live="polite">Startar nedladdningen…</p><p class="p1-export-location">Förväntad plats: Nedladdningar. Om filen inte visas där, använd länken nedan.</p><a class="p1-export-retry" data-p1-export-retry>Ladda ner igen</a><p class="p1-export-share-note" data-p1-export-share-note role="status" aria-live="polite"></p><div class="p1-modal-actions"><button type="button" class="p1-round-export" data-p1-export-share>'+roundExportShareIcon+'<span>Dela fil</span></button><button type="button" class="p1-round-export" data-p1-export-close>Stäng</button></div>';
   if(limited){
-   dialog.querySelector('#p1-export-confirm-title').textContent='Export klar – begränsad';
-   const warning=dialog.querySelector('[data-p1-export-limited]');warning.hidden=false;warning.textContent='En giltig fil har skapats, men all statistik kunde inte hämtas inom kostnads- eller tidsgränsen. Saknas helt eller delvis: '+(missing.join(', ')||'se täckningen i filen')+'.';
+   dialog.querySelector('#p1-export-confirm-title').textContent='Export ofullständig';
+   const warning=dialog.querySelector('[data-p1-export-limited]');warning.hidden=false;warning.textContent='All data kunde inte hämtas. Filen är inte komplett för AI-analys och sparas inte automatiskt. Saknas helt eller delvis: '+(missing.join(', ')||'se täckningen i filen')+'.';
   }
   dialog.querySelector('[data-p1-export-name]').textContent=filename;
   dialog.querySelector('[data-p1-export-size]').textContent=roundExportSize(blob.size)+' · JSON';
   const download=dialog.querySelector('[data-p1-export-retry]');
   const downloadStatus=dialog.querySelector('[data-p1-export-download-status]');
   download.href=url;download.download=filename;
+  if(limited){download.textContent='Ladda ner ofullständig fil';downloadStatus.textContent='Försök exportera igen senare eller välj att spara den ofullständiga filen.';dialog.querySelector('.p1-export-location').hidden=true;}
   download.addEventListener('click',()=>{downloadStatus.textContent='Nedladdning begärd. Kontrollera Nedladdningar.'});
   const share=dialog.querySelector('[data-p1-export-share]'),shareNote=dialog.querySelector('[data-p1-export-share-note]');
-  if(!canShare){
+  if(limited){
+   share.disabled=true;shareNote.textContent='Dela en fullständig export till Muse när alla avsnitt har hämtats.';
+  }else if(!canShare){
    share.disabled=true;
    shareNote.textContent='Fildelning stöds inte i den här webbläsaren. Du kan ladda ner filen och bifoga den manuellt.';
   }else share.addEventListener('click',async()=>{
@@ -430,7 +433,7 @@ async function exportActiveRound(round,dialog,state){
   // Automatic download first; the same real anchor remains available for a
   // fresh, trusted user click on browsers that block delayed downloads.
   // Browsers do not expose the download manager's actual save result/path.
-  try{download.click()}catch{downloadStatus.textContent='Filen är klar, men nedladdningen kunde inte startas automatiskt. Använd länken nedan.'}
+  if(!limited)try{download.click()}catch{downloadStatus.textContent='Filen är klar, men nedladdningen kunde inte startas automatiskt. Använd länken nedan.'}
   close.focus();
  }catch(error){
   state.failed();
