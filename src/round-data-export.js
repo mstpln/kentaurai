@@ -219,7 +219,7 @@ export async function buildRoundDataExport(env,roundId,{asOf=new Date().toISOStr
       },
       afterHistoryAndTrack:async context=>{
         const date=swedenDateKey(new Date(context.asOf));
-        const formOptions={asOfDate:date,asOfInstant:context.asOf,year:Number(date.slice(0,4)),raceScope:'all',startMethod:'all',distanceGroup:'all',formAcrossYears:true,formTargetDate:round.round_date};
+        const formOptions={asOfDate:date,asOfInstant:context.asOf,year:Number(date.slice(0,4)),raceScope:'all',startMethod:'all',distanceGroup:'all',formAcrossYears:true,formTargetDate:round.round_date,exportFieldCache:{cutoff:new Date(context.asOf).toISOString(),fields:new Map()}};
         personFormStartDate=new Date(Date.parse(context.asOf)-365*86400000).toISOString().slice(0,10);
         const personFormOptions={...formOptions,minRaceDate:personFormStartDate};
         // Score one complete leg at a time; already-scored horses survive a

@@ -171,7 +171,7 @@ function chunks(values,size){
   const out=[];for(let i=0;i<values.length;i+=size)out.push(values.slice(i,i+size));return out;
 }
 
-async function loadHorseFormsBatch(env,entityIds,filters,config){
+async function loadHorseFormsBatch(env,entityIds,filters,config,cache=null){
   const horseIds=[...new Set((entityIds||[]).map((value)=>String(value||'').trim()).filter(Boolean))];
   const empty=new Map(horseIds.map((id)=>[id,null]));
   if(!horseIds.length)return empty;
@@ -214,7 +214,12 @@ async function loadHorseFormsBatch(env,entityIds,filters,config){
   const raceIds=[...new Set(targets.map((row)=>row.race_id))];
   const fieldRows=[];
   const historicalCutoff=filters.asOfInstant||filters.asOfDate+'T23:59:59.999Z';
-  for(const raceGroup of chunks(raceIds,FORM_RACE_CHUNK_SIZE)){
+  // Export batches share a fixed as-of instant. Historical race fields are
+  // identical across legs; evaluate and read each race field only once.
+  const fieldCache=cache?.cutoff===historicalCutoff&&cache.fields instanceof Map?cache.fields:null;
+  const missingRaces=raceIds.filter(id=>!fieldCache?.has(id));
+  for(const id of raceIds)if(fieldCache?.has(id))fieldRows.push(...fieldCache.get(id));
+  for(const raceGroup of chunks(missingRaces,FORM_RACE_CHUNK_SIZE)){
     const racePlaceholders=raceGroup.map(()=>'?').join(',');
     const historicalResultJoin=filters.asOfInstant
       ? `LEFT JOIN race_results rr ON rr.race_entry_id=re.id AND rr.result_status='official'
@@ -277,6 +282,7 @@ async function loadHorseFormsBatch(env,entityIds,filters,config){
       ORDER BY re.race_id,re.start_number,re.id
     `).bind(...bindings).all();
     fieldRows.push(...(results||[]));
+    if(fieldCache){const byId=new Map(raceGroup.map(id=>[id,[]]));for(const row of results||[])byId.get(row.race_id)?.push(row);for(const [id,rows] of byId)fieldCache.set(id,rows);}
   }
 
   const uniqueFields=new Map();
@@ -685,7 +691,7 @@ export async function getCalendarYearHorseFormsBatch(env,horseIds,options={}){
   if(!env?.DB)throw new Error('DB is not configured');
   const filters=normalizeFilters(options);
   await validateTrack(env,filters.trackId);
-  return loadHorseFormsBatch(env,horseIds,filters,ENTITY_CONFIG.horses);
+  return loadHorseFormsBatch(env,horseIds,filters,ENTITY_CONFIG.horses,options.exportFieldCache);
 }
 
 export async function getCalendarYearDetailForm(env,entityType,entityId,options={}){

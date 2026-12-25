@@ -1,7 +1,7 @@
-name: Fixed round native Worker diagnostic (read-only)
+name: Fixed round full-coverage native Worker diagnostic (read-only)
 on:
   push:
-    branches: ['diagnostic/round-export-native-20261226']
+    branches: ['diagnostic/round-export-native-full-v2-20261226']
 permissions:
   contents: read
 jobs:
@@ -38,5 +38,5 @@ jobs:
             if ! kill -0 "$preview_pid" 2>/dev/null; then echo 'Temporary preview failed to start (no data read)'; sed -n '/ERROR/p' "$RUNNER_TEMP/round-preview.log" | cut -c1-180; exit 1; fi
             sleep 2
           done
-          curl -sS --max-time 100 -H "Authorization: Bearer $diag_token" http://127.0.0.1:8789/fixed-round > "$RUNNER_TEMP/round-summary.json"
-          node -e "const v=JSON.parse(require('fs').readFileSync(process.env.RUNNER_TEMP+'/round-summary.json','utf8')); if(!v.targetFound) throw Error('fixed target not found'); console.log(JSON.stringify({diagnostic:'native_round_export_20261226',...v})); if(v.metrics?.rowsWritten)process.exit(1);"
+          curl -sS --max-time 180 -H "Authorization: Bearer $diag_token" http://127.0.0.1:8789/fixed-round > "$RUNNER_TEMP/round-summary.json"
+          node -e "const v=JSON.parse(require('fs').readFileSync(process.env.RUNNER_TEMP+'/round-summary.json','utf8')); if(!v.targetFound) throw Error('fixed target not found'); console.log(JSON.stringify({diagnostic:'native_round_export_full_v2_20261226',...v})); if(v.metrics?.rowsWritten)process.exit(1);"
