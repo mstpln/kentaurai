@@ -32,13 +32,13 @@ test('export read-only capability denies mutations and missing metering before a
 
 test('only explicit D1 queue overload is retried with a globally bounded backoff',async()=>{
   let calls=0;const delays=[];let clock=0;
-  const db={prepare:()=>({all:async()=>{calls++;if(calls===1||calls===3||calls===4||calls===5)throw new Error('D1_ERROR: database is overloaded');return{results:[{n:1}],meta:{rows_read:3,rows_written:0}};}})};
+  const db={prepare:()=>({all:async()=>{calls++;if(calls===1||calls>=3)throw new Error('D1_ERROR: database is overloaded');return{results:[{n:1}],meta:{rows_read:3,rows_written:0}};}})};
   const reader=boundedExportReader(db,{...ROUND_EXPORT_LIMITS,rowsRead:10},()=>clock,async ms=>{delays.push(ms);clock+=ms;});
   assert.equal(await reader.env.DB.prepare('SELECT 1 AS n').first('n'),1);
   await assert.rejects(reader.env.DB.prepare('SELECT 2').all(),/overloaded/);
   await assert.rejects(reader.env.DB.prepare('SELECT 3').all(),/cost_limit/);
-  assert.deepEqual(delays,[1000,2500,5000]);assert.equal(reader.metrics.overloadRetries,3);
-  assert.equal(reader.metrics.rowsRead,3);assert.equal(reader.metrics.statements,5);assert.equal(calls,5);
+  assert.deepEqual(delays,[1000,2500,5000,8000,12000,16000]);assert.equal(reader.metrics.overloadRetries,6);
+  assert.equal(reader.metrics.rowsRead,3);assert.equal(reader.metrics.statements,8);assert.equal(calls,8);
   let ambiguous=0;
   const other=boundedExportReader({prepare:()=>({all:async()=>{ambiguous++;throw new Error('HTTP 429 query quota');}})},ROUND_EXPORT_LIMITS,()=>0,async()=>assert.fail('ambiguous quota must never retry'));
   await assert.rejects(other.env.DB.prepare('SELECT 1').all(),/429/);assert.equal(ambiguous,1);assert.equal(other.metrics.overloadRetries,0);
@@ -66,4 +66,14 @@ test('historical and missing round rejected without collecting data',async()=>{
   db.prepare("INSERT INTO game_rounds (id,game_type,round_date,status) VALUES ('old','V85','2099-01-02','upcoming')").run();
   await assert.rejects(buildRoundDataExport(env,'old',{asOf:'2099-01-01T10:00:00Z'}),/not_found/);
   await assert.rejects(buildRoundDataExport(env,'missing',{asOf:'2099-01-01T10:00:00Z'}),/not_found/);
+});
+
+test('export tolerates a late queue-full burst beyond old time and retry limits without changing cost ceilings',async()=>{
+  assert.equal(ROUND_EXPORT_LIMITS.rowsRead,4_000_000);assert.equal(ROUND_EXPORT_LIMITS.statements,900);assert.equal(ROUND_EXPORT_LIMITS.durationMs,180_000);
+  let clock=0,calls=0;
+  const db={prepare:()=>({all:async()=>{calls++;if(calls===1){clock=115_000;return {results:[{n:1}],meta:{rows_read:1234,rows_written:0}};}if(calls<=5)throw new Error('D1_ERROR: database is overloaded');return {results:[{n:2}],meta:{rows_read:4321,rows_written:0}};}})};
+  const reader=boundedExportReader(db,ROUND_EXPORT_LIMITS,()=>clock,async ms=>{clock+=ms;});
+  assert.equal(await reader.env.DB.prepare('SELECT 1 AS n').first('n'),1);
+  assert.equal(await reader.env.DB.prepare('SELECT 2 AS n').first('n'),2);
+  assert.equal(reader.metrics.overloadRetries,4);assert.equal(reader.metrics.rowsRead,5555);assert.equal(reader.metrics.statements,6);assert.ok(clock>120_000&&clock<180_000);
 });
