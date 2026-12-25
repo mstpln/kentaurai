@@ -171,7 +171,7 @@ function exportFailureReason(error){
  if(message.includes('no verified')&&message.includes('cutoff'))return 'missing_cutoff';
  if(message.includes('too many sql variables')||message.includes('too many terms')||message.includes('too many bound'))return 'query_limit';
  if(message.includes('cpu')||message.includes('timeout')||message.includes('timed out'))return 'query_timeout';
- if(message.includes('quota')||message.includes('too many requests')||message.includes('subrequest'))return 'query_quota';
+ if(message.includes('quota')||message.includes('too many requests')||message.includes('subrequest')||message.includes('rate limit')||message.includes('overloaded')||/\b429\b/.test(message))return 'query_quota';
  if(message.includes('no such index')||message.includes('no such column')||message.includes('no such table'))return 'schema';
  return 'unavailable';
 }
