@@ -30,6 +30,7 @@ export function boundedExportReader(db, limits=ROUND_EXPORT_LIMITS, now=Date.now
   const started=now();
   const metrics={rowsRead:0,rowsWritten:0,statements:0,d1DurationMs:0,overloadRetries:0};
   let tail=Promise.resolve(), stopped=false;
+  const budgetReason=()=>metrics.rowsRead>=limits.rowsRead?'read_budget':metrics.statements>=limits.statements?'statement_budget':now()-started>=limits.durationMs?'time_budget':null;
   function stop(code='export_cost_limit') {
     stopped=true;
     throw new ExportError(code,429);
@@ -86,7 +87,7 @@ export function boundedExportReader(db, limits=ROUND_EXPORT_LIMITS, now=Date.now
     }
     return bound([]);
   }
-  return {env:{DB:Object.freeze({prepare})},metrics,finish:async()=>{await tail;},stop:()=>{stopped=true;},canRead:()=>!stopped&&metrics.rowsRead<limits.rowsRead&&metrics.statements<limits.statements&&now()-started<limits.durationMs,elapsed:()=>now()-started};
+  return {env:{DB:Object.freeze({prepare})},metrics,finish:async()=>{await tail;},stop:()=>{stopped=true;},canRead:()=>!stopped&&metrics.rowsRead<limits.rowsRead&&metrics.statements<limits.statements&&now()-started<limits.durationMs,elapsed:()=>now()-started,budgetReason};
 }
 
 const PLAYER_PROFILE = Object.freeze({
@@ -215,11 +216,13 @@ export async function buildRoundDataExport(env,roundId,{asOf=new Date().toISOStr
       const state=sections[name]??={status:'unavailable',completed:0,requested:0,reason:null};
       state.requested++;
       function unavailable(reason){state.reason??=reason;state.status=state.completed?'partial':'unavailable';return fallback;}
-      if(!reader.canRead()||reader.elapsed()>=Math.max(0,limits.durationMs-1500)||(advanced&&reader.metrics.rowsRead>=Math.floor(limits.rowsRead*.85)))return unavailable('cost_or_time_guard');
+      if(!reader.canRead())return unavailable(reader.budgetReason()||'cost_or_time_guard');
+      if(reader.elapsed()>=Math.max(0,limits.durationMs-1500))return unavailable('time_budget');
+      if(advanced&&reader.metrics.rowsRead>=Math.floor(limits.rowsRead*.85))return unavailable('advanced_read_headroom');
       try{const value=await operation();state.completed++;state.status=state.completed===state.requested?'complete':'partial';return value;}
       catch(error){
         if(error instanceof ExportError&&error.code!=='export_cost_limit')throw error;
-        return unavailable(error instanceof ExportError?'cost_or_time_guard':exportFailureReason(error));
+        return unavailable(error instanceof ExportError?(reader.budgetReason()||'cost_or_time_guard'):exportFailureReason(error));
       }
     }
     let market={betting:[],odds:[]},startPoints=new Map(),conditions=new Map(),forms=new Map(),driverForms=new Map(),trainerForms=new Map();
@@ -256,6 +259,8 @@ export async function buildRoundDataExport(env,roundId,{asOf=new Date().toISOStr
     if(!personFormStartDate)personFormStartDate=new Date(Date.parse(collected.asOf)-365*86400000).toISOString().slice(0,10);
     const incomplete=Object.entries(sections).filter(([,state])=>state.status!=='complete').map(([name])=>name);
     const collectionStatus=incomplete.length?'limited':'complete';
+    const firstIncomplete=incomplete[0]??null;
+    const firstReason=firstIncomplete?sections[firstIncomplete].reason:null;
     exportStatus=collectionStatus;unavailableSections=incomplete;
     // Coverage counts cannot imply there was no source evidence when a query
     // was not completed. The per-section manifest distinguishes these cases.
@@ -293,7 +298,7 @@ export async function buildRoundDataExport(env,roundId,{asOf=new Date().toISOStr
       generated_at:asOf,
       data_mode:env.PREVIEW_DATA_MODE==='synthetic'?'synthetic_preview':'verified_stored_data',
       round:collected.round,
-      collection:{status:collectionStatus,analysis_ready:collectionStatus==='complete',sections,unavailable_sections:incomplete,rows_read:reader.metrics.rowsRead,rows_written:reader.metrics.rowsWritten,statements:reader.metrics.statements,overload_retries:reader.metrics.overloadRetries,d1_duration_ms:reader.metrics.d1DurationMs,collection_duration_ms:reader.elapsed(),read_budget:limits.rowsRead,statement_budget:limits.statements,time_budget_ms:limits.durationMs},
+      collection:{status:collectionStatus,analysis_ready:collectionStatus==='complete',first_incomplete_section:firstIncomplete,first_incomplete_reason:firstReason,sections,unavailable_sections:incomplete,rows_read:reader.metrics.rowsRead,rows_written:reader.metrics.rowsWritten,statements:reader.metrics.statements,overload_retries:reader.metrics.overloadRetries,d1_duration_ms:reader.metrics.d1DurationMs,collection_duration_ms:reader.elapsed(),read_budget:limits.rowsRead,statement_budget:limits.statements,time_budget_ms:limits.durationMs},
       reading_guide:{
         sport_first:'Read sports before market. One shared file is not a technically blinded analysis.',
         joins:'race_entry_id joins sports and market; track_context_id refers to sports.track_contexts. Driver/trainer Form tables are keyed by participant ID. Driver Form with historical market expectation belongs to market; sports includes its results-only score.',
@@ -320,7 +325,8 @@ export async function buildRoundDataExport(env,roundId,{asOf=new Date().toISOStr
     if(bytes>limits.bytes)throw new ExportError('export_file_too_large',413);
     if(collectionStatus==='complete'&&reader.elapsed()>=limits.durationMs)throw new ExportError('export_cost_limit',429);
     ok=true;
-    return {content,bytes,collectionStatus,incomplete,filename:'kentaurai-'+round.game_type+'-'+String(round.round_date).replace(/[^0-9-]/g,'')+(collectionStatus==='limited'?'-begransad':'')+'.json',metrics:{...reader.metrics}};
+    const stamp=new Date(asOf).toISOString().replace(/[-:.]/g,'');
+    return {content,bytes,collectionStatus,incomplete,firstIncomplete,firstReason,durationMs:reader.elapsed(),filename:'kentaurai-'+round.game_type+'-'+String(round.round_date).replace(/[^0-9-]/g,'')+'-'+stamp+(collectionStatus==='limited'?'-begransad':'')+'.json',metrics:{...reader.metrics}};
   } catch(error) {
     failureCode=error instanceof ExportError?error.code:'export_data_unavailable';
     failureStage=exportStage(error,stage);failureReason=error instanceof ExportError?failureCode:exportFailureReason(error);
@@ -364,7 +370,7 @@ export async function handleRoundDataExport(request,env) {
     return new Response(result.content,{headers:{
       'content-type':'application/json; charset=utf-8','content-disposition':'attachment; filename="'+result.filename+'"',
       'cache-control':'private, no-store','x-content-type-options':'nosniff',
-      'x-export-rows-read':String(result.metrics.rowsRead),'x-export-bytes':String(result.bytes),'x-export-status':result.collectionStatus,'x-export-unavailable-sections':result.incomplete.join(',')
+      'x-export-rows-read':String(result.metrics.rowsRead),'x-export-statements':String(result.metrics.statements),'x-export-duration-ms':String(result.durationMs),'x-export-overload-retries':String(result.metrics.overloadRetries),'x-export-first-incomplete':result.firstIncomplete||'','x-export-first-reason':result.firstReason||'','x-export-bytes':String(result.bytes),'x-export-status':result.collectionStatus,'x-export-unavailable-sections':result.incomplete.join(',')
     }});
   } catch(error) {
     const stage=exportStage(error), reason=error instanceof ExportError?error.code:exportFailureReason(error);

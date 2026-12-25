@@ -684,7 +684,7 @@ function roundExportHarness({shareSupported=true,blockAutomatic=false}={}){
 }
 const exportFixture='{"synthetic":true}';
 function successfulRoundExport(content=exportFixture,bytes=new TextEncoder().encode(content).byteLength){
-  return new Response(content,{headers:{'content-type':'application/json','content-disposition':'attachment; filename="kentaurai-V75-2099-12-12.json"','x-export-bytes':String(bytes)}});
+  return new Response(content,{headers:{'content-type':'application/json','content-disposition':'attachment; filename="kentaurai-V75-2099-12-12-20991211T120000000Z.json"','x-export-bytes':String(bytes)}});
 }
 test('round export confirmation, indeterminate progress, automatic download, retry and share reuse one response',async()=>{
   const h=roundExportHarness();
@@ -724,9 +724,9 @@ test('round export confirmation, indeterminate progress, automatic download, ret
   await first;
   assert.match(h.dialog.innerHTML,/Export klar/);
   assert.match(h.dialog.innerHTML,/Förväntad plats: Nedladdningar/);
-  assert.equal(h.dialog.querySelector('[data-p1-export-name]').textContent,'kentaurai-V75-2099-12-12.json');
+  assert.equal(h.dialog.querySelector('[data-p1-export-name]').textContent,'kentaurai-V75-2099-12-12-20991211T120000000Z.json');
   assert.match(h.dialog.querySelector('[data-p1-export-size]').textContent,/18 B · JSON/);
-  assert.deepEqual(downloads,[{name:'kentaurai-V75-2099-12-12.json',url:'blob:fixture-1'}]);
+  assert.deepEqual(downloads,[{name:'kentaurai-V75-2099-12-12-20991211T120000000Z.json',url:'blob:fixture-1'}]);
   assert.equal(await urls[0].text(),exportFixture);
   assert.equal(button.disabled,false);
   h.dialog.activate('[data-p1-export-retry]');
@@ -768,4 +768,23 @@ test('round export refuses an empty, oversized or incomplete transport before ex
     assert.match(h.dialog.innerHTML,/Export misslyckades/);
     assert.equal(h.downloads.length,0);assert.equal(h.urls.length,0);assert.equal(h.pending.length,1);
   }
+});
+
+test('limited exports have attempt-specific filenames and display sanitized diagnostic metadata without another request',async()=>{
+  const h=roundExportHarness();
+  h.ctx.openExport(h.button);const request=h.dialog.activate('[data-p1-export-submit]');
+  const body=JSON.stringify({limited:true,data:'x'.repeat(5100000)});
+  const name='kentaurai-V75-2099-12-12-20991211T120001000Z-begransad.json';
+  h.pending[0].resolve(new Response(body,{headers:{'content-type':'application/json','content-disposition':'attachment; filename="'+name+'"','x-export-bytes':String(body.length),'x-export-status':'limited','x-export-unavailable-sections':'horse_form,driver_form','x-export-first-incomplete':'horse_form','x-export-first-reason':'database_overloaded','x-export-rows-read':'1234567','x-export-statements':'190','x-export-duration-ms':'88888','x-export-overload-retries':'3'}}));
+  await request;
+  assert.equal(h.dialog.querySelector('[data-p1-export-name]').textContent,name);
+  assert.match(h.dialog.querySelector('[data-p1-export-size]').textContent,/5,1 MB/);
+  const diagnostic=h.dialog.querySelector('[data-p1-export-diagnostic]');
+  assert.equal(diagnostic.hidden,false);assert.match(diagnostic.textContent,/hästform – Databasen överbelastad/);
+  assert.match(diagnostic.textContent,/190 frågor · 89 s · 3 överbelastningsförsök/);
+  assert.equal(h.downloads.length,0);assert.equal(h.dialog.querySelector('[data-p1-export-share]').disabled,false);
+  assert.match(h.dialog.querySelector('[data-p1-export-share]').innerHTML,/Dela felsökningsfil/);
+  await h.dialog.activate('[data-p1-export-share]');assert.equal(h.shares[0].files[0].name,name);assert.equal(await h.shares[0].files[0].text(),body);
+  h.dialog.activate('[data-p1-export-retry]');
+  assert.equal(h.downloads[0].name,name);assert.equal(await h.urls[0].text(),body);assert.equal(h.pending.length,1);
 });

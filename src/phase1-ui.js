@@ -296,8 +296,11 @@ function roundExportSize(bytes){
 }
 function roundExportFilename(response,round){
  const header=response.headers.get('content-disposition')||'';
- const match=header.match(/filename="(kentaurai-(?:V75|V86|GS75)-[0-9]{4}-[0-9]{2}-[0-9]{2}(?:-begransad)?[.]json)"/i);
- return match?match[1]:'kentaurai-'+String(round.gameType||'round').replace(/[^a-zA-Z0-9-]/g,'')+'-'+String(round.roundDate||'').replace(/[^0-9-]/g,'')+'.json';
+ const match=header.match(/filename="(kentaurai-(?:V75|V86|GS75)-[0-9]{4}-[0-9]{2}-[0-9]{2}(?:-[0-9]{8}T[0-9]{9}Z)?(?:-begransad)?[.]json)"/i);
+ if(match&&/-[0-9]{8}T[0-9]{9}Z(?:-begransad)?[.]json$/i.test(match[1]))return match[1];
+ const base='kentaurai-'+String(round.gameType||'round').replace(/[^a-zA-Z0-9-]/g,'')+'-'+String(round.roundDate||'').replace(/[^0-9-]/g,'');
+ const stamp=new Date().toISOString().replace(/[-:.]/g,'');
+ return base+'-'+stamp+(response.headers.get('x-export-status')==='limited'?'-begransad':'')+'.json';
 }
 async function readRoundExportFile(response,onProgress){
  const raw=response.headers.get('x-export-bytes');
@@ -403,10 +406,16 @@ async function exportActiveRound(round,dialog,state){
    file=new File([blob],filename,{type:'application/json'});
    canShare=typeof navigator.share==='function'&&typeof navigator.canShare==='function'&&navigator.canShare({files:[file]});
   }catch{}
-  dialog.innerHTML='<h2 id="p1-export-confirm-title"><span class="p1-export-check">'+roundExportCheckIcon+'</span>Export klar</h2><div class="p1-export-file"><span class="p1-export-file-icon">'+roundExportIcon+'</span><div><strong data-p1-export-name></strong><small data-p1-export-size></small></div></div><p data-p1-export-limited hidden role="status" class="p1-export-progress-note"></p><p id="p1-export-confirm-description" data-p1-export-download-status role="status" aria-live="polite">Startar nedladdningen…</p><p class="p1-export-location">Förväntad plats: Nedladdningar. Om filen inte visas där, använd länken nedan.</p><a class="p1-export-retry" data-p1-export-retry>Ladda ner igen</a><p class="p1-export-share-note" data-p1-export-share-note role="status" aria-live="polite"></p><div class="p1-modal-actions"><button type="button" class="p1-round-export" data-p1-export-share>'+roundExportShareIcon+'<span>Dela fil</span></button><button type="button" class="p1-round-export" data-p1-export-close>Stäng</button></div>';
+  dialog.innerHTML='<h2 id="p1-export-confirm-title"><span class="p1-export-check">'+roundExportCheckIcon+'</span>Export klar</h2><div class="p1-export-file"><span class="p1-export-file-icon">'+roundExportIcon+'</span><div><strong data-p1-export-name></strong><small data-p1-export-size></small></div></div><p data-p1-export-limited hidden role="status" class="p1-export-progress-note"></p><p data-p1-export-diagnostic hidden class="p1-export-progress-note"></p><p id="p1-export-confirm-description" data-p1-export-download-status role="status" aria-live="polite">Startar nedladdningen…</p><p class="p1-export-location">Förväntad plats: Nedladdningar. Om filen inte visas där, använd länken nedan.</p><a class="p1-export-retry" data-p1-export-retry>Ladda ner igen</a><p class="p1-export-share-note" data-p1-export-share-note role="status" aria-live="polite"></p><div class="p1-modal-actions"><button type="button" class="p1-round-export" data-p1-export-share>'+roundExportShareIcon+'<span>Dela fil</span></button><button type="button" class="p1-round-export" data-p1-export-close>Stäng</button></div>';
   if(limited){
    dialog.querySelector('#p1-export-confirm-title').textContent='Export ofullständig';
    const warning=dialog.querySelector('[data-p1-export-limited]');warning.hidden=false;warning.textContent='All data kunde inte hämtas. Filen är inte komplett för AI-analys och sparas inte automatiskt. Saknas helt eller delvis: '+(missing.join(', ')||'se täckningen i filen')+'.';
+   const first=response.headers.get('x-export-first-incomplete'),reason=response.headers.get('x-export-first-reason');
+   const reasons={read_budget:'Läsbudgeten nåddes',statement_budget:'Frågebudgeten nåddes',time_budget:'Tidsbudgeten nåddes',advanced_read_headroom:'Reserv för läsbudgeten nåddes',cost_or_time_guard:'Tidigare läsning avbröts',database_overloaded:'Databasen överbelastad',database_rate_limit:'Databasens anropsfrekvens begränsades',invocation_query_limit:'Cloudflares anropstak nåddes',daily_query_quota:'Databasens dagliga kvot nåddes',query_quota:'Databasens kvotgräns nåddes',query_timeout:'Databasfrågan tog för lång tid',query_limit:'SQL-frågegräns nåddes',schema:'Databasschema saknas',missing_observation:'Verifierad observation saknas',missing_cutoff:'Verifierad tidsgräns saknas',unavailable:'Okänt databasfel'};
+   const metric=(key)=>{const raw=response.headers.get(key);return raw!==null&&/^[0-9]+$/.test(raw)?Number(raw):null};
+   const rows=metric('x-export-rows-read'),statements=metric('x-export-statements'),ms=metric('x-export-duration-ms'),retries=metric('x-export-overload-retries');
+   const diagnostic=dialog.querySelector('[data-p1-export-diagnostic]');
+   diagnostic.hidden=false;diagnostic.textContent='Första avbrott: '+(missingLabels[first]||missing[0]||'okänt avsnitt')+' – '+(reasons[reason]||'orsak okänd')+'. '+[rows!==null?new Intl.NumberFormat('sv-SE').format(rows)+' lästa rader':null,statements!==null?statements+' frågor':null,ms!==null?Math.round(ms/1000)+' s':null,retries!==null?retries+' överbelastningsförsök':null].filter(Boolean).join(' · ');
   }
   dialog.querySelector('[data-p1-export-name]').textContent=filename;
   dialog.querySelector('[data-p1-export-size]').textContent=roundExportSize(blob.size)+' · JSON';
@@ -414,19 +423,18 @@ async function exportActiveRound(round,dialog,state){
   const downloadStatus=dialog.querySelector('[data-p1-export-download-status]');
   download.href=url;download.download=filename;
   if(limited){download.textContent='Ladda ner ofullständig fil';downloadStatus.textContent='Försök exportera igen senare eller välj att spara den ofullständiga filen.';dialog.querySelector('.p1-export-location').hidden=true;}
-  download.addEventListener('click',()=>{downloadStatus.textContent='Nedladdning begärd. Kontrollera Nedladdningar.'});
+  download.addEventListener('click',()=>{downloadStatus.textContent='Nedladdning begärd. Kontrollera det exakta filnamnet och storleken i Nedladdningar.'});
   const share=dialog.querySelector('[data-p1-export-share]'),shareNote=dialog.querySelector('[data-p1-export-share-note]');
-  if(limited){
-   share.disabled=true;shareNote.textContent='Dela en fullständig export till Muse när alla avsnitt har hämtats.';
-  }else if(!canShare){
+  if(limited){share.innerHTML=roundExportShareIcon+'<span>Dela felsökningsfil</span>';shareNote.textContent='Endast för felsökning, inte för AI-analys.';}
+  if(!canShare){
    share.disabled=true;
-   shareNote.textContent='Fildelning stöds inte i den här webbläsaren. Du kan ladda ner filen och bifoga den manuellt.';
+   shareNote.textContent=(limited?'Endast för felsökning. ':'')+'Fildelning stöds inte i den här webbläsaren. Du kan ladda ner filen och bifoga den manuellt.';
   }else share.addEventListener('click',async()=>{
    if(share.disabled)return;
    share.disabled=true;shareNote.textContent='';
-   try{await navigator.share({files:[file]});shareNote.textContent='Filen skickades till delningsfunktionen.'}
+   try{await navigator.share({files:[file]});shareNote.textContent=limited?'Felsökningsfilen skickades till delningsfunktionen.':'Filen skickades till delningsfunktionen.'}
    catch(error){if(error?.name!=='AbortError')shareNote.textContent='Filen kunde inte delas. Ladda ner den och bifoga den manuellt.'}
-   finally{share.disabled=false}
+   finally{share.disabled=false;if(limited&&!shareNote.textContent)shareNote.textContent='Endast för felsökning, inte för AI-analys.';}
   });
   const close=dialog.querySelector('[data-p1-export-close]');
   close.addEventListener('click',state.close);
