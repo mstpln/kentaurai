@@ -506,12 +506,13 @@ export function buildXlabsEvidenceProfiles({
 }
 
 function featureRowsCte(scopeSql = '1=1', entryIndex = 'idx_entries_race') {
-  const indexedBy = entryIndex === 'idx_entries_horse' ? 'idx_entries_horse' : 'idx_entries_race';
+  const forHorse=entryIndex==='idx_entries_horse';
+  const forTrack=entryIndex==='idx_races_track_date';
+  const scopedFrom=forHorse?'race_entries re INDEXED BY idx_entries_horse CROSS JOIN races r ON r.id=re.race_id':`races r ${forTrack?'INDEXED BY idx_races_track_date':''} CROSS JOIN race_entries re INDEXED BY idx_entries_race ON re.race_id=r.id`;
   return `
     WITH scoped_entries AS MATERIALIZED (
       SELECT re.id AS race_entry_id
-      FROM races r
-      JOIN race_entries re INDEXED BY ${indexedBy} ON re.race_id=r.id
+      FROM ${scopedFrom}
       WHERE COALESCE(re.scratched,0)=0
         AND re.horse_id IS NOT NULL
         AND ${scopeSql}
@@ -523,9 +524,9 @@ function featureRowsCte(scopeSql = '1=1', entryIndex = 'idx_entries_race') {
           ORDER BY julianday(sr.fetched_at) DESC, xi.source_record_id DESC
         ) AS rn
       FROM scoped_entries se
-      JOIN xlabs_intervals xi INDEXED BY idx_xlabs_intervals_entry_source
+      CROSS JOIN xlabs_intervals xi INDEXED BY idx_xlabs_intervals_entry_source
         ON xi.race_entry_id=se.race_entry_id
-      JOIN source_records sr ON sr.id=xi.source_record_id
+      CROSS JOIN source_records sr ON sr.id=xi.source_record_id
       WHERE xi.mapper_version=?
         AND xi.eligibility_status='valid'
         AND xi.interval_start_m=0 AND xi.interval_end_m=100
@@ -539,8 +540,8 @@ function featureRowsCte(scopeSql = '1=1', entryIndex = 'idx_entries_race') {
           ORDER BY julianday(sr.fetched_at) DESC, x.source_record_id DESC
         ) AS rn
       FROM scoped_entries se
-      JOIN xlabs_data x INDEXED BY idx_xlabs_entry ON x.race_entry_id=se.race_entry_id
-      JOIN source_records sr ON sr.id=x.source_record_id
+      CROSS JOIN xlabs_data x INDEXED BY idx_xlabs_entry ON x.race_entry_id=se.race_entry_id
+      CROSS JOIN source_records sr ON sr.id=x.source_record_id
       WHERE x.quality_status='xlabs-telemetry-v1'
         AND sr.source_type='xlabs_race_json'
         AND julianday(sr.fetched_at)<=julianday(?)
@@ -582,10 +583,10 @@ function featureRowsCte(scopeSql = '1=1', entryIndex = 'idx_entries_race') {
         v1.source_record_id AS v1_source_record_id,
         v1.fetched_at AS v1_source_selected_at
       FROM scoped_entries se
-      JOIN race_entries re ON re.id=se.race_entry_id
-      JOIN races r ON r.id=re.race_id
-      JOIN race_results rr ON rr.race_entry_id=re.id
-      JOIN source_records result_sr ON result_sr.id=rr.source_record_id AND result_sr.source_type='official_provider'
+      CROSS JOIN race_entries re ON re.id=se.race_entry_id
+      CROSS JOIN races r ON r.id=re.race_id
+      CROSS JOIN race_results rr ON rr.race_entry_id=re.id
+      CROSS JOIN source_records result_sr ON result_sr.id=rr.source_record_id AND result_sr.source_type='official_provider'
       LEFT JOIN race_stl_classifications rsc ON rsc.race_id=r.id
       LEFT JOIN opening_ranked oi ON oi.race_entry_id=re.id AND oi.rn=1
       LEFT JOIN v1_ranked v1 ON v1.race_entry_id=re.id AND v1.rn=1
@@ -716,8 +717,8 @@ function populationAggregateSelect(dimension,bucketSql,{group=true}={}){
     ${group?`GROUP BY ${bucketSql}`:''}`;
 }
 
-async function loadPopulationAggregateShard(env, cutoff, startDate, endDate) {
-  const scopeSql = 'r.race_date >= ? AND r.race_date < ?';
+async function loadPopulationAggregateShard(env, cutoff, startDate, endDate, trackId=null) {
+  const scopeSql = 'r.race_date >= ? AND r.race_date < ?'+(trackId?' AND r.track_id=?':'');
   // Avoid the previous N x 9 CROSS JOIN dimensional expansion. D1 permits at
   // most five terms in one compound SELECT, so split the nine dimensions into
   // two bounded statements. Each materializes only the annual feature rows and
@@ -737,12 +738,12 @@ async function loadPopulationAggregateShard(env, cutoff, startDate, endDate) {
   for(let offset=0;offset<dimensions.length;offset+=5){
     const group=dimensions.slice(offset,offset+5);
     const selects=group.map(([dimension,bucket,grouped])=>populationAggregateSelect(dimension,bucket,{group:grouped}));
-    const sql=`${featureRowsCte(scopeSql)}
+    const sql=`${featureRowsCte(scopeSql,trackId?'idx_races_track_date':'idx_entries_race')}
       ${selects.join('\nUNION ALL\n')}
       ORDER BY dimension,bucket
     `;
     const {results}=await env.DB.prepare(sql)
-      .bind(...featureRowsBindings(cutoff,[startDate,endDate])).all();
+      .bind(...featureRowsBindings(cutoff,[startDate,endDate,...(trackId?[trackId]:[])])).all();
     rows.push(...(results||[]));
   }
   return rows.sort((a,b)=>String(a.dimension).localeCompare(String(b.dimension))||String(a.bucket).localeCompare(String(b.bucket)));
@@ -810,7 +811,8 @@ function contenderIdsForRace(frontContenderEntryIdsByRace, raceId) {
 export async function buildXlabsEvidenceProfilesForRaces(env, {
   raceIds,
   asOf,
-  frontContenderEntryIdsByRace = {}
+  frontContenderEntryIdsByRace = {},
+  standaloneRoundExport=false
 } = {}) {
   if (!env?.DB) throw new Error('DB is not configured');
   if (!Array.isArray(raceIds)) throw new Error('raceIds must be an array');
@@ -836,16 +838,23 @@ export async function buildXlabsEvidenceProfilesForRaces(env, {
     // single-threaded, so run them sequentially instead of making them compete
     // for the same database CPU budget.
     const historyRows=await loadHorseHistory(env, cutoff, horseIds);
-    const populationAggregates=await loadPopulationAggregates(env, cutoff);
+    const populationAggregates=standaloneRoundExport?null:await loadPopulationAggregates(env, cutoff);
+    const trackCache=new Map();
+    const startDate=new Date(Date.parse(cutoff)-365*86400000).toISOString().slice(0,10);
+    const endDate=new Date(Date.parse(cutoff)+86400000).toISOString().slice(0,10);
     for (const target of group) {
-      out.set(target.raceId, buildXlabsEvidenceProfiles({
+      const trackId=target.race.track_id;
+      if(standaloneRoundExport&&!trackCache.has(trackId))trackCache.set(trackId,trackId?mergePopulationAggregateShards([await loadPopulationAggregateShard(env,cutoff,startDate,endDate,trackId)]):[]);
+      const result=buildXlabsEvidenceProfiles({
         target: target.race,
         entries: target.entries,
         historyRows,
-        populationAggregates,
+        populationAggregates:standaloneRoundExport?trackCache.get(trackId):populationAggregates,
         frontContenderEntryIds: contenderIdsForRace(frontContenderEntryIdsByRace, target.raceId),
         asOf: cutoff
-      }));
+      });
+      if(standaloneRoundExport)result.population_shift.population_scope={type:'selected_track_last_365_days',track_id:trackId||null,start_date:startDate,as_of:cutoff,national_baseline:false};
+      out.set(target.raceId,result);
     }
   }
   return out;

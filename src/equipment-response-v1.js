@@ -306,10 +306,10 @@ async function loadTrainerHistory(env, trainersByCutoff, limit) {
                  r.race_date, r.scheduled_start_at, rr.placing, rr.gallop, rr.disqualified,
                  rr.source_record_id AS result_source_record_id, sr.fetched_at AS result_observed_at,
                  ROW_NUMBER() OVER (PARTITION BY re.trainer_id ORDER BY COALESCE(r.scheduled_start_at, r.race_date || 'T23:59:59.999Z') DESC, re.id DESC) AS rn
-          FROM race_entries re
-          JOIN races r ON r.id = re.race_id
-          JOIN race_results rr ON rr.race_entry_id = re.id
-          JOIN source_records sr ON sr.id = rr.source_record_id
+          FROM race_entries re INDEXED BY idx_entries_trainer
+          CROSS JOIN races r ON r.id = re.race_id
+          CROSS JOIN race_results rr ON rr.race_entry_id = re.id
+          CROSS JOIN source_records sr ON sr.id = rr.source_record_id
           WHERE re.trainer_id IN (${placeholders(group)})
             AND re.scratched = 0 AND rr.result_status = 'official'
             AND julianday(COALESCE(r.scheduled_start_at, r.race_date || 'T23:59:59.999Z')) < julianday(?)
@@ -333,7 +333,7 @@ async function loadEquipmentRows(env, entryIds) {
   for (const group of chunks(ids)) {
     const { results } = await env.DB.prepare(`
       SELECT e.*, sr.fetched_at
-      FROM equipment e JOIN source_records sr ON sr.id = e.source_record_id
+      FROM equipment e INDEXED BY idx_equipment_entry CROSS JOIN source_records sr ON sr.id = e.source_record_id
       WHERE e.race_entry_id IN (${placeholders(group)})
       ORDER BY e.race_entry_id, julianday(sr.fetched_at) DESC, e.id DESC
     `).bind(...group).all();

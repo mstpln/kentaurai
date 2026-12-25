@@ -71,8 +71,8 @@ export async function buildPersonContextV1ForEntries(env,raceEntryIds,asOf,optio
     const [drivers,trainers,driverProviders,trainerProviders]=await Promise.all([
       loadDriverHistories(env,group.map((x)=>x.driver_id),cutoffIso),
       loadTrainerHistories(env,group.map((x)=>x.trainer_id),cutoffIso),
-      loadPersonProviderFallbacks(env,'driver',group.map((x)=>x.driver_id),cutoffIso,PERSON_CONTEXT_FEATURE_VERSION),
-      loadPersonProviderFallbacks(env,'trainer',group.map((x)=>x.trainer_id),cutoffIso,PERSON_CONTEXT_FEATURE_VERSION)
+      loadPersonProviderFallbacks(env,'driver',group.map((x)=>x.driver_id),cutoffIso,PERSON_CONTEXT_FEATURE_VERSION,options.personProviderCache),
+      loadPersonProviderFallbacks(env,'trainer',group.map((x)=>x.trainer_id),cutoffIso,PERSON_CONTEXT_FEATURE_VERSION,options.personProviderCache)
     ]);
     cache.set(cutoffIso,{drivers,trainers,horses,driverProviders,trainerProviders,xlabs});
   }

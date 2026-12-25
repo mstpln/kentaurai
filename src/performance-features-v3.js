@@ -349,7 +349,7 @@ async function loadRaceContexts(env, raceIds) {
   return out;
 }
 
-async function buildSnapshotContexts(env,histories,raceContexts){
+async function buildSnapshotContexts(env,histories,raceContexts,cache){
   const groups=new Map();
   for(const history of histories.values()){
     const cutoff=history.targetCutoff;
@@ -363,7 +363,7 @@ async function buildSnapshotContexts(env,histories,raceContexts){
   for(const [cutoff,horseIds] of groups){
     snapshotsByCutoff.set(
       cutoff,
-      horseIds.size?await getOfficialHorseSnapshotsAsOf(env,[...horseIds],cutoff):new Map()
+      horseIds.size?(cache?.asOf===cutoff&&[...horseIds].every(id=>cache.snapshots.has(id))?cache.snapshots:await getOfficialHorseSnapshotsAsOf(env,[...horseIds],cutoff)):new Map()
     );
   }
   const out=new Map();
@@ -762,7 +762,7 @@ export async function buildPerformanceFeaturesV3ForEntries(env, raceEntryIds, as
   // All current Step 1 entries normally share the same pre-market cutoff.
   // Load the union of opponent snapshots once per cutoff instead of repeating
   // the four snapshot families for every target race.
-  const snapshotContexts = await buildSnapshotContexts(env,histories,raceContexts);
+  const snapshotContexts = await buildSnapshotContexts(env,histories,raceContexts,options.snapshotCache);
   const out = new Map();
 
   for (const entryId of entryIds) {

@@ -345,31 +345,52 @@ function resolveCutoff(round, requestedAsOf) {
   };
 }
 
-async function loadLatestObservations(env, entityType, entityIds, asOf) {
+// Keep the join anchored on the requested entity IDs; D1's production
+// statistics may otherwise choose the national source-record population first.
+// For standalone exports, official observations carry ISO calendar timestamps.
+// Query a recent indexed slice first and fall back to the full as-of selector
+// for every entity whose recent winner is absent or close to the lower edge.
+// The two-day overlap protects offset-bearing timestamps and same-day ties.
+export async function loadLatestObservations(env, entityType, entityIds, asOf, {standaloneRoundExport=false}={}) {
   const ids = [...new Set(entityIds.filter(Boolean).map(String))];
   const out = new Map();
   const sourceFilter = env?.PREVIEW_DATA_MODE === 'synthetic'
     ? "sr.source_type IN ('official_provider','synthetic_preview_observation')"
     : "sr.source_type='official_provider'";
-  for (const group of chunks(ids)) {
+  const lower = new Date(Date.parse(asOf)-8*86400000).toISOString().slice(0,10);
+  const safeAfter = Date.parse(lower+'T00:00:00Z')+2*86400000;
+  const upper = new Date(Date.parse(asOf)+2*86400000).toISOString().slice(0,10);
+  async function select(group, recent) {
     const { results } = await env.DB.prepare(`
       WITH ranked AS (
         SELECT o.*,ROW_NUMBER() OVER (PARTITION BY o.entity_id ORDER BY julianday(o.observed_at) DESC,o.id DESC) AS rn
-        FROM normalized_observations o
-        JOIN source_records sr ON sr.id=o.source_record_id
+        FROM normalized_observations o INDEXED BY idx_normalized_observations_entity
+        CROSS JOIN source_records sr ON sr.id=o.source_record_id
         WHERE o.entity_type=? AND o.entity_id IN (${placeholders(group)})
           AND ${sourceFilter}
+          ${recent?'AND o.observed_at>=? AND o.observed_at<?':''}
           AND julianday(o.observed_at)<=julianday(?)
           AND julianday(sr.fetched_at)<=julianday(?)
       )
       SELECT * FROM ranked WHERE rn=1
-    `).bind(entityType, ...group, asOf, asOf).all();
-    for (const row of results) out.set(String(row.entity_id), {
-      fields: parseJson(row.fields_json, {}),
-      observedAt: row.observed_at,
-      sourceRecordId: row.source_record_id,
-      qualityStatus: row.quality_status
+    `).bind(entityType, ...group, ...(recent?[lower,upper]:[]), asOf, asOf).all();
+    return results||[];
+  }
+  function remember(row) {
+    out.set(String(row.entity_id), {
+      fields: parseJson(row.fields_json, {}), observedAt: row.observed_at,
+      sourceRecordId: row.source_record_id, qualityStatus: row.quality_status
     });
+  }
+  for (const group of chunks(ids)) {
+    if(!standaloneRoundExport){for(const row of await select(group,false))remember(row);continue;}
+    const recent = await select(group,true);
+    const safeIds=new Set();
+    for(const row of recent){
+      if(Date.parse(row.observed_at)>=safeAfter){remember(row);safeIds.add(String(row.entity_id));}
+    }
+    const unresolved=group.filter(id=>!safeIds.has(id));
+    if(unresolved.length)for(const row of await select(unresolved,false))remember(row);
   }
   return out;
 }
@@ -381,8 +402,8 @@ async function loadFirstPrizeAsOf(env, raceIds, asOf) {
       WITH ranked AS (
         SELECT c.*,sr.fetched_at,ROW_NUMBER() OVER (PARTITION BY c.race_id ORDER BY julianday(c.observed_at) DESC,c.observation_id DESC) AS rn
         FROM official_race_first_prize_candidates c
-        JOIN normalized_observations o ON o.id=c.observation_id
-        JOIN source_records sr ON sr.id=o.source_record_id
+        CROSS JOIN normalized_observations o ON o.id=c.observation_id
+        CROSS JOIN source_records sr ON sr.id=o.source_record_id
         WHERE c.race_id IN (${placeholders(group)})
           AND julianday(c.observed_at)<=julianday(?)
           AND julianday(sr.fetched_at)<=julianday(?)
@@ -401,8 +422,8 @@ async function loadPropositionsAsOf(env, raceIds, asOf) {
     const { results } = await env.DB.prepare(`
       WITH ranked AS (
         SELECT p.*,sr.fetched_at,ROW_NUMBER() OVER (PARTITION BY p.race_id ORDER BY julianday(p.observed_at) DESC,p.id DESC) AS rn
-        FROM race_proposition_facts p
-        JOIN source_records sr ON sr.id=p.source_record_id
+        FROM race_proposition_facts p INDEXED BY idx_race_proposition_facts_asof
+        CROSS JOIN source_records sr ON sr.id=p.source_record_id
         WHERE p.race_id IN (${placeholders(group)})
           AND p.parser_version=?
           AND julianday(p.observed_at)<=julianday(?)
@@ -484,8 +505,8 @@ async function loadTrajectories(env, entryIds, asOf, { targeted = false } = {}) 
       WITH ranked AS (
         SELECT s.*,sr.fetched_at,
           ROW_NUMBER() OVER (PARTITION BY s.race_entry_id ORDER BY julianday(sr.fetched_at) DESC,s.source_record_id DESC) AS rn
-        FROM race_trajectory_summaries s
-        JOIN source_records sr ON sr.id=s.source_record_id
+        FROM race_trajectory_summaries s INDEXED BY idx_trajectory_summaries_entry_source
+        CROSS JOIN source_records sr ON sr.id=s.source_record_id
         WHERE s.race_entry_id IN (${placeholders(group)}) AND s.reconstruction_version=?
           AND julianday(sr.fetched_at)<=julianday(?)
       ) SELECT * FROM ranked WHERE rn=1
@@ -500,17 +521,11 @@ async function loadTrajectories(env, entryIds, asOf, { targeted = false } = {}) 
   const lookupIds = targeted ? [...new Set(selected.map(row => row.race_entry_id))] : sourceIds;
   const lookupColumn = targeted ? 'race_entry_id' : 'source_record_id';
   for (const group of chunks(lookupIds)) {
-    const cp = await env.DB.prepare(`
-      SELECT * FROM race_position_checkpoints
-      WHERE ${lookupColumn} IN (${placeholders(group)}) AND reconstruction_version=?
-      ORDER BY race_entry_id,frame_index,checkpoint_key
-    `).bind(...group, XLABS_POSITION_RECONSTRUCTION_VERSION).all();
+    const pairs=targeted?JSON.stringify(selected.filter(row=>group.includes(row.race_entry_id)).map(row=>[row.race_entry_id,row.source_record_id])):null;
+    const pairSql=(table,index,order)=>`SELECT t.* FROM json_each(?) j CROSS JOIN ${table} t INDEXED BY ${index} ON t.race_entry_id=json_extract(j.value,'$[0]') AND t.source_record_id=json_extract(j.value,'$[1]') WHERE t.reconstruction_version=? ORDER BY ${order}`;
+    const cp=await (targeted?env.DB.prepare(pairSql('race_position_checkpoints','idx_position_checkpoints_entry_source','t.race_entry_id,t.frame_index,t.checkpoint_key')).bind(pairs,XLABS_POSITION_RECONSTRUCTION_VERSION):env.DB.prepare(`SELECT * FROM race_position_checkpoints WHERE ${lookupColumn} IN (${placeholders(group)}) AND reconstruction_version=? ORDER BY race_entry_id,frame_index,checkpoint_key`).bind(...group,XLABS_POSITION_RECONSTRUCTION_VERSION)).all();
     checkpoints.push(...cp.results);
-    const ep = await env.DB.prepare(`
-      SELECT * FROM race_trajectory_episodes
-      WHERE ${lookupColumn} IN (${placeholders(group)}) AND reconstruction_version=?
-      ORDER BY race_entry_id,start_frame_index,episode_type,id
-    `).bind(...group, XLABS_POSITION_RECONSTRUCTION_VERSION).all();
+    const ep=await (targeted?env.DB.prepare(pairSql('race_trajectory_episodes','idx_trajectory_episodes_entry_source','t.race_entry_id,t.start_frame_index,t.episode_type,t.id')).bind(pairs,XLABS_POSITION_RECONSTRUCTION_VERSION):env.DB.prepare(`SELECT * FROM race_trajectory_episodes WHERE ${lookupColumn} IN (${placeholders(group)}) AND reconstruction_version=? ORDER BY race_entry_id,start_frame_index,episode_type,id`).bind(...group,XLABS_POSITION_RECONSTRUCTION_VERSION)).all();
     episodes.push(...ep.results);
   }
   for (const summary of selected) {
@@ -768,10 +783,11 @@ export async function collectPreMarketAnalysisDataV3(env, roundId, options = {})
   const trainerIds = [...new Set(rows.map((row) => row.trainer_id).filter(Boolean))];
   const trackIds = [...new Set(rows.map((row) => row.track_id).filter(Boolean))];
 
+  const observationOptions = {standaloneRoundExport:options.standaloneRoundExport===true};
   const [raceObs,entryObs,horseObs,driverObs,trainerObs,trackObs,firstPrizes,propositions,snapshots] = await stage('current_facts',()=>Promise.all([
-    loadLatestObservations(env,'race',raceIds,asOf),loadLatestObservations(env,'race_entry',entryIds,asOf),
-    loadLatestObservations(env,'horse',horseIds,asOf),loadLatestObservations(env,'driver',driverIds,asOf),
-    loadLatestObservations(env,'trainer',trainerIds,asOf),loadLatestObservations(env,'track',trackIds,asOf),
+    loadLatestObservations(env,'race',raceIds,asOf,observationOptions),loadLatestObservations(env,'race_entry',entryIds,asOf,observationOptions),
+    loadLatestObservations(env,'horse',horseIds,asOf,observationOptions),loadLatestObservations(env,'driver',driverIds,asOf,observationOptions),
+    loadLatestObservations(env,'trainer',trainerIds,asOf,observationOptions),loadLatestObservations(env,'track',trackIds,asOf,observationOptions),
     loadFirstPrizeAsOf(env,raceIds,asOf),loadPropositionsAsOf(env,raceIds,asOf),getOfficialHorseSnapshotsAsOf(env,horseIds,asOf,options.standaloneRoundExport===true?{includePreviousYear:true,targetYear:Number(round.round_date.slice(0,4))}:{})
   ]));
   const missingRaceObs = raceIds.filter((id) => !raceObs.has(id));
@@ -783,24 +799,12 @@ export async function collectPreMarketAnalysisDataV3(env, roundId, options = {})
     const fields = entryObs.get(id)?.fields || {};
     return !(fields.scratchSemanticsVerified === true && boolOrNull(fields.scratched) === true);
   });
-  const history = await stage('relevant_history',()=>buildRelevantHistoryForEntries(env,eligibleIds,asOf));
-  // D1 executes on one database thread. Keep the heavy feature families
-  // sequential and report them separately so a production CPU reset identifies
-  // the exact deterministic family without exposing racing payloads.
-  const performance=await stage('performance_features',()=>buildPerformanceFeaturesV3ForEntries(env,eligibleIds,asOf,{relevantHistory:history}));
-  const equipment=await stage('equipment_response',()=>buildEquipmentResponseV1ForEntries(env,eligibleIds,asOf,{relevantHistory:history}));
-  const personContext=await stage('person_context',()=>buildPersonContextV1ForEntries(env,eligibleIds,asOf,{relevantHistory:history}));
-  const racePriors=await stage('race_priors',()=>buildRacePriorsV1ForEntries(env,eligibleIds,asOf,{standaloneRoundExport:options.standaloneRoundExport===true}));
-  const xlabsByRace = await stage('xlabs_profiles',()=>buildXlabsEvidenceProfilesForRaces(env,{
-    raceIds,
-    asOf,
-    frontContenderEntryIdsByRace:{}
-  }));
-  const historyIds = [...new Set([...history.values()].flatMap((item) => item.relevantHistoryUnion.map((start) => start.raceEntryId)))];
-  const [trajectories,tripScenarios] = await stage('trajectory_trip',()=>Promise.all([
-    loadTrajectories(env,historyIds,asOf,{targeted:options.standaloneRoundExport===true}),
-    loadTripScenariosForEntries(env,historyIds,asOf)
-  ]));
+  const snapshotCache = options.standaloneRoundExport===true && Number(round.round_date.slice(0,4))===new Date(asOf).getUTCFullYear() ? {asOf:new Date(asOf).toISOString(),snapshots} : null;
+  const standalone=options.standaloneRoundExport===true;
+  const exportStage=(name,action,fallback,advanced=false)=>standalone&&typeof options.runExportStage==='function'?options.runExportStage(name,()=>stage(name,action),fallback,{advanced}):stage(name,action);
+  const priorityContext={asOf,roundDate:round.round_date,rows:rows.filter(row=>eligibleIds.includes(row.race_entry_id)),horseIds,driverIds,trainerIds};
+  if(standalone)await options.afterCurrentFacts?.(priorityContext);
+  const history = await exportStage('relevant_history',()=>buildRelevantHistoryForEntries(env,eligibleIds,asOf,{snapshotCache}),new Map());
   const trackAnalysisCache = new Map();
   const trackPopulationCache = new Map();
   async function trackAnalysisForRace(raceRow, observation) {
@@ -823,12 +827,37 @@ export async function collectPreMarketAnalysisDataV3(env, roundId, options = {})
   }
 
   const trackAnalysisByRace = new Map();
-  await stage('track_analysis',async()=>{
+  async function loadTrackAnalysis(){await exportStage('track_analysis',async()=>{
     for(const raceId of raceIds){
       const raceRow=rows.find((row)=>row.race_id===raceId);
       trackAnalysisByRace.set(raceId,await trackAnalysisForRace(raceRow,raceObs.get(raceId)));
     }
-  });
+  },null);}
+
+  if(standalone)await loadTrackAnalysis();
+  const loadRacePriors=()=>exportStage('race_priors',()=>buildRacePriorsV1ForEntries(env,eligibleIds,asOf,{standaloneRoundExport:standalone}),new Map());
+  const priorityPriors=standalone?await loadRacePriors():null;
+  // D1 executes on one database thread. Keep the heavy feature families
+  // sequential and report them separately so a production CPU reset identifies
+  // the exact deterministic family without exposing racing payloads.
+  const performance=await exportStage('performance_features',()=>history.size===eligibleIds.length?buildPerformanceFeaturesV3ForEntries(env,eligibleIds,asOf,{relevantHistory:history,snapshotCache}):Promise.reject(new Error('history unavailable')),new Map(),true);
+  if(standalone)await options.afterHistoryAndTrack?.(priorityContext);
+  const equipment=await exportStage('equipment_response',()=>history.size===eligibleIds.length?buildEquipmentResponseV1ForEntries(env,eligibleIds,asOf,{relevantHistory:history}):Promise.reject(new Error('history unavailable')),new Map(),true);
+  const personContext=await exportStage('person_context',()=>history.size===eligibleIds.length?buildPersonContextV1ForEntries(env,eligibleIds,asOf,{relevantHistory:history,personProviderCache:options.personProviderCache}):Promise.reject(new Error('history unavailable')),new Map(),true);
+  const racePriors=standalone?priorityPriors:await loadRacePriors();
+  const xlabsByRace = await exportStage('xlabs_profiles',()=>buildXlabsEvidenceProfilesForRaces(env,{
+    raceIds,
+    asOf,
+    frontContenderEntryIdsByRace:{},
+    standaloneRoundExport:options.standaloneRoundExport===true
+  }),new Map(),true);
+  const historyIds = [...new Set([...history.values()].flatMap((item) => item.relevantHistoryUnion.map((start) => start.raceEntryId)))];
+  const [trajectories,tripScenarios] = await exportStage('trajectory_trip',()=>Promise.all([
+    loadTrajectories(env,historyIds,asOf,{targeted:options.standaloneRoundExport===true}),
+    loadTripScenariosForEntries(env,historyIds,asOf)
+  ]),[new Map(),new Map()],true);
+  if(!standalone)await loadTrackAnalysis();
+
 
   const warnings = [];
   if (cutoff.clamped) warnings.push({ code: 'as_of_clamped_to_pre_market_cutoff', requested_as_of: cutoff.requestedAsOf, effective_as_of: asOf, cutoff_source: cutoff.cutoffSource });
@@ -852,6 +881,7 @@ export async function collectPreMarketAnalysisDataV3(env, roundId, options = {})
       const id = row.race_entry_id;
       const eq = equipment.get(id) || null;
       const facts = currentFacts(row,entryObs.get(id),horseObs.get(row.horse_id),driverObs.get(row.driver_id),trainerObs.get(row.trainer_id),snapshots.get(row.horse_id),eq);
+      if(standalone)facts.equipment_observation=history.get(id)?.target?.equipment||null;
       if (!facts.analysis_eligible) return {
         race_entry_id:id,horse_id:row.horse_id,current_facts:facts,features:null,xlabs:null,history_aggregates:null,relevant_history:[],history_selection:null,current_signals:[]
       };

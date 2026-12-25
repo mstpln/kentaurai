@@ -742,11 +742,14 @@ export async function getOfficialHorseSnapshotsAsOf(env, horseIds, asOf, {includ
     coverage: { ownKnownStarts: 0, officialLifeStarts: null, gap: null, ratio: null, status: 'no_official_life' }
   }]));
 
+  // Materialize the requested horse IDs before joining retained observations.
+  // CROSS JOIN fixes the lookup direction, preventing production statistics
+  // from preferring a national scan of source sync or observation tables.
   for (const group of chunks(ids)) {
     const { results: profiles } = await env.DB.prepare(`
-      WITH base AS (
+      WITH base AS MATERIALIZED (
         SELECT hps.*
-        FROM horse_profile_snapshots hps
+        FROM horse_profile_snapshots hps INDEXED BY idx_horse_profile_snapshots_asof
         WHERE hps.horse_id IN (${placeholders(group)})
       ), events AS (
         SELECT base.*, base.observed_at AS effective_observed_at, base.source_record_id AS effective_source_record_id
@@ -754,15 +757,15 @@ export async function getOfficialHorseSnapshotsAsOf(env, horseIds, asOf, {includ
         UNION ALL
         SELECT base.*, oso.observed_at AS effective_observed_at, oso.source_record_id AS effective_source_record_id
         FROM base
-        JOIN official_snapshot_observations oso
+        CROSS JOIN official_snapshot_observations oso INDEXED BY idx_official_snapshot_observations_snapshot_lookup
           ON oso.snapshot_family='horse_profile' AND oso.snapshot_id=base.id
         WHERE NOT (oso.source_record_id=base.source_record_id AND oso.observed_at=base.observed_at)
       ), ranked AS (
         SELECT events.*,
           ROW_NUMBER() OVER (PARTITION BY events.horse_id ORDER BY julianday(events.effective_observed_at) DESC, events.effective_source_record_id DESC, events.id DESC) AS rn
         FROM events
-        JOIN official_snapshot_source_sync os ON os.source_record_id=events.effective_source_record_id AND os.status='complete'
-        JOIN source_records sr ON sr.id=events.effective_source_record_id
+        CROSS JOIN official_snapshot_source_sync os ON os.source_record_id=events.effective_source_record_id AND os.status='complete'
+        CROSS JOIN source_records sr ON sr.id=events.effective_source_record_id
         WHERE julianday(events.effective_observed_at) <= julianday(?)
           AND julianday(sr.fetched_at) <= julianday(?)
       ) SELECT * FROM ranked WHERE rn = 1
@@ -776,9 +779,9 @@ export async function getOfficialHorseSnapshotsAsOf(env, horseIds, asOf, {includ
   const scope = `year:${year}`;
   for (const group of chunks(ids)) {
     const { results: stats } = await env.DB.prepare(`
-      WITH base AS (
+      WITH base AS MATERIALIZED (
         SELECT hss.*
-        FROM horse_stat_snapshots hss
+        FROM horse_stat_snapshots hss INDEXED BY idx_horse_stat_snapshots_asof
         WHERE hss.horse_id IN (${placeholders(group)}) AND hss.snapshot_scope IN ('life', ?${includePreviousYear?', ?':''})
       ), events AS (
         SELECT base.*, base.observed_at AS effective_observed_at, base.source_record_id AS effective_source_record_id
@@ -786,15 +789,15 @@ export async function getOfficialHorseSnapshotsAsOf(env, horseIds, asOf, {includ
         UNION ALL
         SELECT base.*, oso.observed_at AS effective_observed_at, oso.source_record_id AS effective_source_record_id
         FROM base
-        JOIN official_snapshot_observations oso
+        CROSS JOIN official_snapshot_observations oso INDEXED BY idx_official_snapshot_observations_snapshot_lookup
           ON oso.snapshot_family='horse_stat' AND oso.snapshot_id=base.id
         WHERE NOT (oso.source_record_id=base.source_record_id AND oso.observed_at=base.observed_at)
       ), ranked AS (
         SELECT events.*,
           ROW_NUMBER() OVER (PARTITION BY events.horse_id,events.snapshot_scope ORDER BY julianday(events.effective_observed_at) DESC, events.effective_source_record_id DESC, events.id DESC) AS rn
         FROM events
-        JOIN official_snapshot_source_sync os ON os.source_record_id=events.effective_source_record_id AND os.status='complete'
-        JOIN source_records sr ON sr.id=events.effective_source_record_id
+        CROSS JOIN official_snapshot_source_sync os ON os.source_record_id=events.effective_source_record_id AND os.status='complete'
+        CROSS JOIN source_records sr ON sr.id=events.effective_source_record_id
         WHERE julianday(events.effective_observed_at) <= julianday(?)
           AND julianday(sr.fetched_at) <= julianday(?)
       ) SELECT * FROM ranked WHERE rn = 1
@@ -808,9 +811,9 @@ export async function getOfficialHorseSnapshotsAsOf(env, horseIds, asOf, {includ
 
   for (const group of chunks(ids)) {
     const { results: records } = await env.DB.prepare(`
-      WITH base AS (
+      WITH base AS MATERIALIZED (
         SELECT hrs.*
-        FROM horse_record_snapshots hrs
+        FROM horse_record_snapshots hrs INDEXED BY idx_horse_record_snapshots_asof
         WHERE hrs.horse_id IN (${placeholders(group)}) AND hrs.record_scope='current'
       ), events AS (
         SELECT base.*, base.observed_at AS effective_observed_at, base.source_record_id AS effective_source_record_id
@@ -818,15 +821,15 @@ export async function getOfficialHorseSnapshotsAsOf(env, horseIds, asOf, {includ
         UNION ALL
         SELECT base.*, oso.observed_at AS effective_observed_at, oso.source_record_id AS effective_source_record_id
         FROM base
-        JOIN official_snapshot_observations oso
+        CROSS JOIN official_snapshot_observations oso INDEXED BY idx_official_snapshot_observations_snapshot_lookup
           ON oso.snapshot_family='horse_record' AND oso.snapshot_id=base.id
         WHERE NOT (oso.source_record_id=base.source_record_id AND oso.observed_at=base.observed_at)
       ), ranked AS (
         SELECT events.*,
           ROW_NUMBER() OVER (PARTITION BY events.horse_id ORDER BY julianday(events.effective_observed_at) DESC, events.effective_source_record_id DESC, events.id DESC) AS rn
         FROM events
-        JOIN official_snapshot_source_sync os ON os.source_record_id=events.effective_source_record_id AND os.status='complete'
-        JOIN source_records sr ON sr.id=events.effective_source_record_id
+        CROSS JOIN official_snapshot_source_sync os ON os.source_record_id=events.effective_source_record_id AND os.status='complete'
+        CROSS JOIN source_records sr ON sr.id=events.effective_source_record_id
         WHERE julianday(events.effective_observed_at) <= julianday(?)
           AND julianday(sr.fetched_at) <= julianday(?)
       ) SELECT * FROM ranked WHERE rn = 1
@@ -842,9 +845,9 @@ export async function getOfficialHorseSnapshotsAsOf(env, horseIds, asOf, {includ
   for (const group of chunks(ids)) {
     const { results: own } = await env.DB.prepare(`
       SELECT re.horse_id, COUNT(*) AS n
-      FROM race_entries re
-      JOIN race_results rr ON rr.race_entry_id = re.id
-      JOIN source_records sr ON sr.id = rr.source_record_id
+      FROM race_entries re INDEXED BY idx_entries_horse
+      CROSS JOIN race_results rr ON rr.race_entry_id = re.id
+      CROSS JOIN source_records sr ON sr.id = rr.source_record_id
       WHERE re.horse_id IN (${placeholders(group)})
         AND re.scratched = 0
         AND rr.result_status = 'official'
@@ -875,9 +878,9 @@ export async function getOfficialPersonAnnualSnapshotsAsOf(env, personType, pers
   const out = new Map(ids.map((id) => [id, null]));
   for (const group of chunks(ids)) {
     const { results } = await env.DB.prepare(`
-      WITH base AS (
+      WITH base AS MATERIALIZED (
         SELECT pss.*
-        FROM person_stat_snapshots pss
+        FROM person_stat_snapshots pss INDEXED BY idx_person_stat_snapshots_asof
         WHERE pss.person_type=? AND pss.person_id IN (${placeholders(group)}) AND pss.stat_year=?
       ), events AS (
         SELECT base.*, base.observed_at AS effective_observed_at, base.source_record_id AS effective_source_record_id
@@ -885,15 +888,15 @@ export async function getOfficialPersonAnnualSnapshotsAsOf(env, personType, pers
         UNION ALL
         SELECT base.*, oso.observed_at AS effective_observed_at, oso.source_record_id AS effective_source_record_id
         FROM base
-        JOIN official_snapshot_observations oso
+        CROSS JOIN official_snapshot_observations oso INDEXED BY idx_official_snapshot_observations_snapshot_lookup
           ON oso.snapshot_family='person_stat' AND oso.snapshot_id=base.id
         WHERE NOT (oso.source_record_id=base.source_record_id AND oso.observed_at=base.observed_at)
       ), ranked AS (
         SELECT events.*,
           ROW_NUMBER() OVER (PARTITION BY events.person_id ORDER BY julianday(events.effective_observed_at) DESC, events.effective_source_record_id DESC, events.id DESC) AS rn
         FROM events
-        JOIN official_snapshot_source_sync os ON os.source_record_id=events.effective_source_record_id AND os.status='complete'
-        JOIN source_records sr ON sr.id=events.effective_source_record_id
+        CROSS JOIN official_snapshot_source_sync os ON os.source_record_id=events.effective_source_record_id AND os.status='complete'
+        CROSS JOIN source_records sr ON sr.id=events.effective_source_record_id
         WHERE julianday(events.effective_observed_at) <= julianday(?)
           AND julianday(sr.fetched_at) <= julianday(?)
       ) SELECT * FROM ranked WHERE rn = 1

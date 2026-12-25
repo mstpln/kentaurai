@@ -19,7 +19,7 @@ Form, and contextual track and position statistics. Track context is shared
 by `track_context_id`. Prior-year official snapshot statistics and actual
 start points are included where available. Unknown values remain null.
 Prior-year stored-history aggregates are not official complete career
-totals. Track and race-prior comparison populations are deliberately bounded to the selected track and the last 365 days, with no national comparison scan. Driver/trainer Form uses at most 30 starts within the same 365-day window. Horse-specific stored history remains unrestricted by this population window. The directly comparable lane-ladder group is explicitly separated
+totals. Track, race-prior and X-Labs comparison populations are deliberately bounded to the selected track and the last 365 days, with no national comparison scan. X-Labs population diagnostics and backoff are labelled as track-local, not national; full horse-specific telemetry remains available. Driver/trainer Form uses at most 30 starts within the same 365-day window. Horse-specific stored history remains unrestricted by this population window. The directly comparable lane-ladder group is explicitly separated
 from other/unclassified races, which can include unrecognized ladder races.
 The driver's historical-market-adjusted Form is in `market`; the
 result-only driver Form is in `sports`. Market snapshots are linked via
@@ -49,10 +49,19 @@ per-request safeguards, not an account-wide spending cap. The existing
 rate-limit binding is reused with a separate constant key (8/minute under
 the current configured binding), in addition to isolate-local single-flight
 and 30-second start cooldown. Neither is a global distributed hard cap.
-No partially generated file is returned on errors. Logs report counts,
+The verified current race and start-list observations are mandatory. The standalone export collects market data, official horse and person statistics, history, track/position comparisons and Form before optional advanced models. If later reads cannot complete within the cost or time budget, a valid JSON file is returned with `collection.status=limited`, each section status, and a `-begransad.json` filename. No truncated JSON or silent missing data is returned. Read-only and missing usage metadata failures remain fail-closed. Logs report counts,
 duration and status, not racing payloads. The production cost must still
 be confirmed by an explicitly approved controlled export; local SQLite
 reports returned rows, not Cloudflare's actual scanned rows.
+
+Official observations are read through the entity index. Standalone exports
+try a recent, timezone-safe indexed slice and fall back to the exact full
+as-of lookup for unresolved entities. Horse Form field queries are divided
+into smaller race batches. Official horse snapshots and related ID-scoped
+queries materialize the requested entities first and use existing lookup
+indexes to avoid national scans; no scoring or historical evidence is omitted.
+Failures report a sanitized collection stage and reason without raw SQL or
+source records.
 
 Large files should be read programmatically and analyzed one leg at a time
 by the receiving assistant. The exact file size depends on stored evidence

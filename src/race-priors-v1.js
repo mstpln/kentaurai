@@ -232,8 +232,8 @@ async function loadTargets(env, entryIds) {
 async function latestProposition(env, raceId, cutoff) {
   const row = await env.DB.prepare(`
     SELECT rpf.parse_status, rpf.facts_json, rpf.observed_at, rpf.source_record_id, sr.fetched_at AS source_fetched_at
-    FROM race_proposition_facts rpf
-    JOIN source_records sr ON sr.id = rpf.source_record_id
+    FROM race_proposition_facts rpf INDEXED BY idx_race_proposition_facts_asof
+    CROSS JOIN source_records sr ON sr.id = rpf.source_record_id
     WHERE rpf.race_id = ? AND rpf.parser_version = ?
       AND julianday(rpf.observed_at) <= julianday(?)
       AND julianday(sr.fetched_at) <= julianday(?)
@@ -298,7 +298,7 @@ async function loadRaceFieldSizesShard(env, shard, trackIds=null) {
     SELECT r.id AS race_id,
       SUM(CASE WHEN re.scratched = 0 THEN 1 ELSE 0 END) AS active_field_size
     FROM races r INDEXED BY ${trackIds?'idx_races_track_date':'idx_races_date'}
-    JOIN race_entries re INDEXED BY idx_entries_race ON re.race_id = r.id
+    CROSS JOIN race_entries re INDEXED BY idx_entries_race ON re.race_id = r.id
     WHERE r.race_date >= ? AND r.race_date < ?
       ${trackIds?'AND r.track_id IN ('+placeholders(trackIds)+')':''}
     GROUP BY r.id
@@ -314,9 +314,9 @@ async function loadRacePriorRowsShard(env, shard, cutoff, fieldSizes, trackIds=n
       re.id AS race_entry_id, re.actual_lane, re.start_tier, re.handicap_m,
       rr.placing, rr.gallop, rr.source_record_id, sr.fetched_at AS source_observed_at
     FROM races r INDEXED BY ${trackIds?'idx_races_track_date':'idx_races_date'}
-    JOIN race_entries re INDEXED BY idx_entries_race ON re.race_id = r.id
-    JOIN race_results rr ON rr.race_entry_id = re.id
-    JOIN source_records sr ON sr.id = rr.source_record_id
+    CROSS JOIN race_entries re INDEXED BY idx_entries_race ON re.race_id = r.id
+    CROSS JOIN race_results rr ON rr.race_entry_id = re.id
+    CROSS JOIN source_records sr ON sr.id = rr.source_record_id
     WHERE r.race_date >= ? AND r.race_date < ?
       ${trackIds?'AND r.track_id IN ('+placeholders(trackIds)+')':''}
       AND re.scratched = 0
@@ -347,8 +347,8 @@ async function loadRacePropositionsShard(env, shard, cutoff, trackIds=null) {
   const { results } = await env.DB.prepare(`
     SELECT rpf.id, rpf.race_id, rpf.parse_status, rpf.facts_json, rpf.observed_at
     FROM races r INDEXED BY ${trackIds?'idx_races_track_date':'idx_races_date'}
-    JOIN race_proposition_facts rpf ON rpf.race_id = r.id
-    JOIN source_records sr ON sr.id = rpf.source_record_id
+    CROSS JOIN race_proposition_facts rpf INDEXED BY idx_race_proposition_facts_asof ON rpf.race_id = r.id
+    CROSS JOIN source_records sr ON sr.id = rpf.source_record_id
     WHERE r.race_date >= ? AND r.race_date < ?
       ${trackIds?'AND r.track_id IN ('+placeholders(trackIds)+')':''}
       AND rpf.parser_version = ?

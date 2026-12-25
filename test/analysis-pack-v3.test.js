@@ -374,6 +374,8 @@ test('standalone round export covers all 128 starters and verified history/marke
   const data=JSON.parse(result.content);
   const entries=data.sports.legs.flatMap(leg=>leg.entries);
   assert.equal(data.sports.legs.length,8);
+  assert.equal(data.collection.status,'complete');
+  assert.deepEqual(data.collection.unavailable_sections,[]);
   assert.equal(entries.length,128);
   assert.equal(new Set(entries.map(entry=>entry.race_entry_id)).size,128);
   assert.ok(entries.every(entry=>entry.current_facts.horse.name&&entry.relevant_history.length===1&&entry.horse_form_index&&entry.stored_history_context.last_12_months.starts===1));
@@ -391,6 +393,12 @@ test('standalone round export covers all 128 starters and verified history/marke
   assert.ok(sourceIndices.length>0&&sourceIndices.every(index=>data.source_ref_catalog[index].source_record_id));
   assert.equal(data.sports.person_form_scope.start_date,'2098-02-01');
   assert.equal(Object.values(data.sports.track_contexts)[0].population_scope.national_baseline_included,false);
+  for(const leg of data.sports.legs){
+    const scope=leg.xlabs_diagnostics.population_shift.population_scope;
+    assert.equal(scope.type,'selected_track_last_365_days');
+    assert.equal(scope.national_baseline,false);
+    assert.equal(scope.track_id,leg.race.track.id);
+  }
   assert.equal(Object.keys(data.sports.driver_form_sport).length,128);
   assert.equal(Object.keys(data.sports.trainer_form).length,128);
   assert.equal(Object.keys(data.market.driver_form_with_historical_market).length,128);
@@ -462,4 +470,60 @@ test('authenticated full round export delivers an exact-byte JSON attachment thr
   }),env,{});
   assert.equal(duplicate.status,429);
   assert.equal(d1Metrics.statements,reads);
+});
+
+test('standalone observation selection uses indexed recent ranges and exact fallback without changing as-of evidence',async()=>{
+  const {loadLatestObservations}=await import('../src/analysis-pack-v3.js');
+  const {db,env}=createTestEnv();
+  const insertSource=db.prepare("INSERT INTO source_records(id,source_type,external_id,fetched_at,quality_status) VALUES (?,'official_provider',?,?,'normalized_verified_subset')");
+  const insertObs=db.prepare("INSERT INTO normalized_observations(id,entity_type,entity_id,source_record_id,observed_at,fields_json) VALUES (?,'horse',?,?,?,?)");
+  const add=(id,horse,date,fetched=date)=>{insertSource.run('src-'+id,'fixture:'+id,fetched);insertObs.run(id,horse,'src-'+id,date,JSON.stringify({name:id}));};
+  add('old','recent','2026-01-01T10:00:00Z');
+  add('recent-a','recent','2026-12-24T11:00:00Z');
+  add('recent-z','recent','2026-12-24T12:00:00+01:00');
+  add('future','recent','2026-12-25T13:00:00Z');
+  add('late-fetch','recent','2026-12-25T11:00:00Z','2026-12-25T13:00:00Z');
+  add('old-only','fallback','2026-01-02T10:00:00Z');
+  add('boundary','boundary','2026-12-17T01:00:00+01:00');
+  const captures=[];const prepare=env.DB.prepare.bind(env.DB);
+  env.DB.prepare=sql=>{const statement=prepare(sql),bind=statement.bind.bind(statement);statement.bind=(...args)=>{captures.push({sql,args});return bind(...args)};return statement};
+  const ids=['recent','fallback','boundary','absent'],asOf='2026-12-25T12:30:00Z';
+  const optimized=await loadLatestObservations(env,'horse',ids,asOf,{standaloneRoundExport:true});
+  assert.equal(optimized.get('recent').fields.name,'recent-z');
+  assert.equal(optimized.get('fallback').fields.name,'old-only');
+  assert.equal(optimized.get('boundary').fields.name,'boundary');
+  assert.equal(optimized.has('absent'),false);
+  assert.equal(captures.length,2);
+  assert.deepEqual(captures[1].args.slice(1,-2),['fallback','boundary','absent']);
+  const plan=db.prepare('EXPLAIN QUERY PLAN '+captures[0].sql).all(...captures[0].args).map(row=>row.detail).join('\n');
+  assert.match(plan,/SEARCH o USING INDEX idx_normalized_observations_entity .*observed_at/);
+  assert.match(plan,/SEARCH sr USING INDEX .*source_records.*\(id=\?\)/);
+  assert.doesNotMatch(plan,/SCAN sr/);
+  const old=await loadLatestObservations(env,'horse',ids,asOf);
+  assert.deepEqual(optimized,old);
+});
+
+
+test('budget-limited export preserves verified round, history and market, marks unfinished Form and never reads again',async()=>{
+  const { buildRoundDataExport, ROUND_EXPORT_LIMITS } = await import('../src/round-data-export.js');
+  const {env,db}=createTestEnv();seedWideStep1Round(db);
+  db.prepare("UPDATE game_rounds SET game_type='V86' WHERE id='wide_round'").run();
+  db.prepare("INSERT INTO betting_snapshots (id,game_round_id,leg_number,race_entry_id,captured_at,bet_percent,market_rank,source_record_id) VALUES ('limited-bet','wide_round',1,'wide_entry_1','2099-02-01T11:10:00Z',42,1,'wide_official')").run();
+  const original=env.DB;let stopped=false,requestsAfterStop=0,formTargets=0;
+  env.DB={prepare(sql){const stmt=original.prepare(sql);function wrap(bound){return {bind(...args){return wrap(stmt.bind(...args));},async all(){if(stopped)requestsAfterStop++;const result=await bound.all();if(sql.includes('WITH distinct_candidates')&&++formTargets===2){result.meta.rows_read=1000000;stopped=true;}return result;}};}return wrap(stmt);}};
+  const result=await buildRoundDataExport(env,'wide_round',{asOf:'2099-02-01T11:30:00Z',limits:ROUND_EXPORT_LIMITS});
+  const data=JSON.parse(result.content);
+  assert.equal(data.collection.status,'limited');assert.match(result.filename,/-begransad[.]json$/);
+  assert.equal(data.sports.legs.length,8);assert.equal(data.sports.legs.flatMap(leg=>leg.entries).length,128);
+  assert.equal(data.market.betting[0].latest.market_ownership_percent,42);
+  assert.equal(data.collection.sections.current_facts.status,'complete');
+  assert.equal(data.collection.sections.relevant_history.status,'complete');
+  assert.equal(data.collection.sections.market.status,'complete');
+  assert.equal(data.collection.sections.horse_form.status,'partial');
+  assert.equal(data.collection.sections.horse_form.completed,1);
+  assert.ok(data.sports.legs[0].entries.every(entry=>entry.horse_form_index));
+  assert.ok(data.sports.legs[1].entries.every(entry=>entry.horse_form_index===null));
+  assert.equal(data.coverage.source_families.xlabs_measured_history,null);
+  assert.equal(requestsAfterStop,0);assert.equal(result.metrics.rowsWritten,0);
+  assert.equal(data.collection.rows_read,result.metrics.rowsRead);
 });

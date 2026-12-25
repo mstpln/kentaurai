@@ -232,10 +232,10 @@ async function loadHistory(env, horseIds) {
              d.canonical_name AS driver_name, tr.canonical_name AS trainer_name,
              rr.placing, rr.placing_text, rr.finish_time, rr.km_time, rr.prize_sek, rr.gallop, rr.disqualified,
              rr.source_record_id AS result_source_record_id, sr.fetched_at AS result_observed_at
-      FROM race_entries re
-      JOIN races r ON r.id = re.race_id
-      JOIN race_results rr ON rr.race_entry_id = re.id
-      JOIN source_records sr ON sr.id = rr.source_record_id
+      FROM race_entries re INDEXED BY idx_entries_horse_race
+      CROSS JOIN races r ON r.id = re.race_id
+      CROSS JOIN race_results rr ON rr.race_entry_id = re.id
+      CROSS JOIN source_records sr ON sr.id = rr.source_record_id
       LEFT JOIN tracks t ON t.id = r.track_id
       LEFT JOIN drivers d ON d.id = re.driver_id
       LEFT JOIN trainers tr ON tr.id = re.trainer_id
@@ -255,8 +255,8 @@ async function loadEquipmentRows(env, horseIds) {
     const { results } = await env.DB.prepare(`
       SELECT e.*, sr.fetched_at
       FROM race_entries re INDEXED BY idx_entries_horse_race
-      JOIN equipment e ON e.race_entry_id = re.id
-      JOIN source_records sr ON sr.id = e.source_record_id
+      CROSS JOIN equipment e INDEXED BY idx_equipment_entry ON e.race_entry_id = re.id
+      CROSS JOIN source_records sr ON sr.id = e.source_record_id
       WHERE re.horse_id IN (${placeholders(group)})
       ORDER BY e.race_entry_id, julianday(sr.fetched_at) DESC, e.id DESC
     `).bind(...group).all();
@@ -274,8 +274,8 @@ async function loadXlabsRows(env, horseIds) {
     const { results } = await env.DB.prepare(`
       SELECT x.*, sr.fetched_at
       FROM race_entries re INDEXED BY idx_entries_horse_race
-      JOIN xlabs_data x ON x.race_entry_id = re.id
-      JOIN source_records sr ON sr.id = x.source_record_id
+      CROSS JOIN xlabs_data x INDEXED BY idx_xlabs_entry ON x.race_entry_id = re.id
+      CROSS JOIN source_records sr ON sr.id = x.source_record_id
       WHERE re.horse_id IN (${placeholders(group)})
       ORDER BY x.race_entry_id, julianday(sr.fetched_at) DESC, x.id DESC
     `).bind(...group).all();
@@ -298,8 +298,8 @@ async function loadPropositionRows(env, horseIds) {
       )
       SELECT rpf.*, sr.fetched_at AS source_fetched_at
       FROM relevant_races rr
-      JOIN race_proposition_facts rpf ON rpf.race_id = rr.race_id
-      JOIN source_records sr ON sr.id = rpf.source_record_id
+      CROSS JOIN race_proposition_facts rpf INDEXED BY idx_race_proposition_facts_asof ON rpf.race_id = rr.race_id
+      CROSS JOIN source_records sr ON sr.id = rpf.source_record_id
       WHERE rpf.parser_version = ?
       ORDER BY rpf.race_id, julianday(rpf.observed_at) DESC, julianday(sr.fetched_at) DESC, rpf.id DESC
     `).bind(...group, RACE_PROPOSITION_PARSER_VERSION).all();
@@ -311,7 +311,7 @@ async function loadPropositionRows(env, horseIds) {
   return out;
 }
 
-async function loadOfficialReferences(env, targets, cutoffByEntry) {
+async function loadOfficialReferences(env, targets, cutoffByEntry, cache) {
   const groups = new Map();
   for (const target of targets) {
     const cutoff = cutoffByEntry.get(target.race_entry_id);
@@ -322,7 +322,7 @@ async function loadOfficialReferences(env, targets, cutoffByEntry) {
   const byEntry = new Map();
   for (const [cutoff, group] of [...groups.entries()].sort(([a], [b]) => a.localeCompare(b))) {
     const horseIds = [...new Set(group.map((target) => target.horse_id).filter(Boolean))];
-    const snapshots = await getOfficialHorseSnapshotsAsOf(env, horseIds, cutoff);
+    const snapshots = cache?.asOf===cutoff && horseIds.every(id=>cache.snapshots.has(id)) ? cache.snapshots : await getOfficialHorseSnapshotsAsOf(env, horseIds, cutoff);
     for (const target of group) byEntry.set(target.race_entry_id, snapshots.get(target.horse_id) || null);
   }
   return byEntry;
@@ -535,7 +535,7 @@ export async function buildRelevantHistoryForEntries(env, raceEntryIds, asOf, op
     loadEquipmentRows(env, horseIds),
     loadXlabsRows(env, horseIds),
     loadPropositionRows(env, horseIds),
-    loadOfficialReferences(env, targets, cutoffByEntry)
+    loadOfficialReferences(env, targets, cutoffByEntry, options.snapshotCache)
   ]);
 
   const out = new Map();
