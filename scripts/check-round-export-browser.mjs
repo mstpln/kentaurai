@@ -123,12 +123,12 @@ async function connectCdp(url){
  });
  return {events,send(method,params={},sessionId){
   return new Promise((resolve,reject)=>{const seq=++id;const timer=setTimeout(()=>{pending.delete(seq);reject(new Error('CDP timeout: '+method))},15000);pending.set(seq,{resolve,reject,timer});ws.send(JSON.stringify({id:seq,method,params,...(sessionId?{sessionId}:{})}));});
- },close(){ws.close()}};
+ },close(){for(const {reject,timer} of pending.values()){clearTimeout(timer);reject(new Error('CDP connection closed'))}pending.clear();ws.close()}};
 }
 async function runBrowser(path,width,browser){
  const profile=join(dir,'chrome-'+width),downloads=join(dir,'downloads-'+width);
  mkdirSync(profile);mkdirSync(downloads);
- const chrome=spawn(browser,['--headless','--disable-gpu','--no-sandbox','--disable-dev-shm-usage','--allow-file-access-from-files','--disable-background-networking','--no-first-run','--remote-debugging-port=0','--user-data-dir='+profile,'--window-size='+width+',900','about:blank'],{stdio:['ignore','ignore','pipe']});
+ const chrome=spawn(browser,['--headless','--disable-gpu','--no-sandbox','--disable-dev-shm-usage','--allow-file-access-from-files','--disable-background-networking','--no-first-run','--remote-debugging-port=0','--user-data-dir='+profile,'--window-size='+width+',900','about:blank'],{stdio:['ignore','ignore','pipe'],detached:process.platform!=='win32'});
  let stderr='',launchError;
  chrome.on('error',error=>{launchError=error});
  chrome.stderr.on('data',data=>{stderr=(stderr+data.toString()).slice(-4000)});
@@ -175,10 +175,20 @@ async function runBrowser(path,width,browser){
   if(cdp){try{await Promise.race([cdp.send('Browser.close'),sleep(1500)])}catch{}cdp.close()}
   if(chrome.exitCode===null&&!launchError)chrome.kill();
   await new Promise(resolve=>{if(chrome.exitCode!==null||launchError)resolve();else{chrome.once('exit',resolve);setTimeout(resolve,3000).unref()}});
+  // Chromium helpers may outlive the wrapper. Only signal this test's own
+  // detached process group, never other Chrome sessions.
+  if(process.platform!=='win32'&&chrome.pid){try{process.kill(-chrome.pid,'SIGTERM')}catch(error){if(error.code!=='ESRCH')console.warn('Synthetic browser cleanup: '+error.code)}}
+  await sleep(200);
  }
 }
 try{
  const path=join(dir,'index.html');writeFileSync(path,html);
  const browser=process.env.CHROME_BIN||'google-chrome';
  for(const width of [375,1280])await runBrowser(path,width,browser);
-}finally{rmSync(dir,{recursive:true,force:true,maxRetries:12,retryDelay:200});}
+}finally{
+ // The test asserts real file contents above. The profile contains only
+ // synthetic data and lives in OS temp; GitHub also cleans its runner. A
+ // busy Chrome helper must not turn a verified download into a false FAIL.
+ try{rmSync(dir,{recursive:true,force:true,maxRetries:3,retryDelay:200})}
+ catch(error){if(!['ENOTEMPTY','EBUSY','EPERM'].includes(error.code))throw error;console.warn('Synthetic browser temp cleanup deferred to runner: '+error.code)}
+}
