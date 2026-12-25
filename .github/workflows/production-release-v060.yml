@@ -373,7 +373,9 @@ jobs:
           trap 'rm -f "$runtime_secrets_file"' EXIT
           HORSE_CARD_VERIFY_REQUIRED=false
           if grep -Fxq 'horse_card_verify=required' .github/production-release-v060.trigger; then HORSE_CARD_VERIFY_REQUIRED=true; fi
-          RUNTIME_SECRETS_FILE="$runtime_secrets_file" HORSE_CARD_VERIFY_REQUIRED="$HORSE_CARD_VERIFY_REQUIRED" node --input-type=module <<'NODE'
+          ROUND_EXPORT_VERIFY_REQUIRED=false
+          if grep -Fxq 'round_export_verify=required' .github/production-release-v060.trigger; then ROUND_EXPORT_VERIFY_REQUIRED=true; fi
+          RUNTIME_SECRETS_FILE="$runtime_secrets_file" HORSE_CARD_VERIFY_REQUIRED="$HORSE_CARD_VERIFY_REQUIRED" ROUND_EXPORT_VERIFY_REQUIRED="$ROUND_EXPORT_VERIFY_REQUIRED" node --input-type=module <<'NODE'
           import { writeFileSync } from 'node:fs';
           import { randomBytes } from 'node:crypto';
           const values={CLOUDFLARE_ACCOUNT_ID:process.env.CLOUDFLARE_ACCOUNT_ID,CLOUDFLARE_USAGE_API_TOKEN:process.env.CLOUDFLARE_USAGE_API_TOKEN,KENTAURAI_DEPLOY_SHA:process.env.GITHUB_SHA};
@@ -383,6 +385,12 @@ jobs:
             console.log('::add-mask::'+token);
             values.HORSE_CARD_VERIFY_CAPABILITY=JSON.stringify({token,issued_at,expires_at:issued_at+30*60_000,deployment_sha:process.env.GITHUB_SHA});
             writeFileSync(process.env.RUNNER_TEMP+'/kentaurai-horse-card-verify-token',token,{mode:0o600});
+          }
+          if(process.env.ROUND_EXPORT_VERIFY_REQUIRED==='true'){
+            const token=randomBytes(32).toString('hex'),issued_at=Date.now();
+            console.log('::add-mask::'+token);
+            values.ROUND_EXPORT_VERIFY_CAPABILITY=JSON.stringify({token,issued_at,expires_at:issued_at+15*60_000,deployment_sha:process.env.GITHUB_SHA});
+            writeFileSync(process.env.RUNNER_TEMP+'/kentaurai-round-export-verify-token',token,{mode:0o600});
           }
           writeFileSync(process.env.RUNTIME_SECRETS_FILE,JSON.stringify(values),{mode:0o600});
           NODE
@@ -459,6 +467,23 @@ jobs:
           node -e "const fs=require('fs');try{const h=JSON.parse(fs.readFileSync('/tmp/health.json','utf8'));const e={deploymentSha:process.env.GITHUB_SHA,ok:true,service:'kentaurai-api',version:'0.6.0',analysisWorkflow:'v3',analysisCutoverVersion:'analysis-v3-default-f4',analysisUiVersion:'external-analysis-canonical-v1',legacyAnalysisCreationEnabled:false};console.error('Health contract mismatch keys: '+Object.keys(e).filter(k=>h[k]!==e[k]).join(', '));}catch{console.error('Health response was unavailable or not JSON');}process.exit(1);"
           echo "::error::Production health/version verification failed closed."
           exit 1
+
+      - name: Verify complete production round export when required
+        shell: bash
+        env:
+          WORKER_URL: ${{ steps.deploy.outputs.worker_url }}
+        run: |
+          set -euo pipefail
+          if ! grep -Fxq 'round_export_verify=required' .github/production-release-v060.trigger; then exit 0; fi
+          token_file="$RUNNER_TEMP/kentaurai-round-export-verify-token"
+          report="$RUNNER_TEMP/kentaurai-round-export-report.json"
+          trap 'rm -f "$token_file" "$report"' EXIT
+          test -s "$token_file"
+          denied="$(curl --silent --show-error --max-time 10 --output /dev/null --write-out '%{http_code}' "$WORKER_URL/v1/diagnostics/round-export")"
+          test "$denied" = 401
+          # One invocation only. No automatic retry of this metered DB operation.
+          status="$(curl --silent --show-error --max-time 150 --output "$report" --write-out '%{http_code}' -H "Authorization: Bearer $(<"$token_file")" "$WORKER_URL/v1/diagnostics/round-export")"
+          REPORT_FILE="$report" REPORT_STATUS="$status" node scripts/verify-production-round-export-report.mjs
 
       - name: Verify private horse-card raw source parity when required
         shell: bash

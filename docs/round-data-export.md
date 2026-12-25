@@ -62,3 +62,5 @@ Standalone collection combines typed entity observation selectors into indexed J
 Large files should be read programmatically and analyzed one leg at a time
 by the receiving assistant. The exact file size depends on stored evidence
 and market snapshot coverage.
+
+A release explicitly marked `round_export_verify=required` temporarily enables a deployment-bound, 15-minute aggregate-only verification of the fixed Solvalla V75 round on 2026-12-26. It exercises normal app authentication and the real deployed export handler; the internal session never leaves the Worker. It uses exactly one export invocation, the unchanged export meter, and one indexed round lookup. It verifies all 17 sections, coverage counts, zero writes and the complete byte stream, and fails release verification if any section is incomplete. No raw file or credential is returned or logged. An unmarked release or expired capability cannot authorize verification.

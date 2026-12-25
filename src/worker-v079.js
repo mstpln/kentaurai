@@ -6,6 +6,7 @@ import { enhanceTravdataHtml, travdataAssetResponse } from './travdata-brand.js'
 import { getAutomationControl, getDriftOverview, setAutomationControl } from './settings-drift.js';
 import { getTravdataPersonal, syncTravdataPersonal } from './travdata-personal.js';
 import { ROUND_EXPORT_PATH, handleRoundDataExport } from './round-data-export.js';
+import { ROUND_EXPORT_VERIFY_PATH, handleRoundExportVerification } from './round-export-verification-capability.js';
 import { HORSE_CARD_VERIFY_PATH, handleHorseCardVerification } from './horse-card-verification-capability.js';
 
 function json(data, status = 200) {
@@ -56,15 +57,17 @@ async function readBooleanBody(request) {
   return data.enabled;
 }
 
+async function authenticatedRoundExport(request,env){
+  const denied=await requireSession(request,env);
+  return denied||handleRoundDataExport(request,env);
+}
+
 export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
     const path = url.pathname;
-    if (path===ROUND_EXPORT_PATH) {
-      const denied=await requireSession(request,env);
-      if(denied)return denied;
-      return handleRoundDataExport(request,env);
-    }
+    if (path===ROUND_EXPORT_PATH) return authenticatedRoundExport(request,env);
+    if (path===ROUND_EXPORT_VERIFY_PATH) return handleRoundExportVerification(request,env,authenticatedRoundExport);
     if (path===HORSE_CARD_VERIFY_PATH) return handleHorseCardVerification(request,env);
     const brandAsset = travdataAssetResponse(request);
     if (brandAsset) return brandAsset;

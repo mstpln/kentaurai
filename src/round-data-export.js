@@ -326,7 +326,7 @@ export async function buildRoundDataExport(env,roundId,{asOf=new Date().toISOStr
     if(collectionStatus==='complete'&&reader.elapsed()>=limits.durationMs)throw new ExportError('export_cost_limit',429);
     ok=true;
     const stamp=new Date(asOf).toISOString().replace(/[-:.]/g,'');
-    return {content,bytes,collectionStatus,incomplete,firstIncomplete,firstReason,durationMs:reader.elapsed(),filename:'kentaurai-'+round.game_type+'-'+String(round.round_date).replace(/[^0-9-]/g,'')+'-'+stamp+(collectionStatus==='limited'?'-begransad':'')+'.json',metrics:{...reader.metrics}};
+    return {content,bytes,collectionStatus,incomplete,firstIncomplete,firstReason,durationMs:reader.elapsed(),coverageSummary:{legs:legs.length,entries:seen.size,horseForm:legs.flatMap(leg=>leg.entries).filter(entry=>entry.horse_form_index?.score!=null).length,driverForm:[...driverForms.values()].filter(form=>form.score!=null).length,trainerForm:[...trainerForms.values()].filter(form=>form.score!=null).length,sections:Object.keys(sections).length},filename:'kentaurai-'+round.game_type+'-'+String(round.round_date).replace(/[^0-9-]/g,'')+'-'+stamp+(collectionStatus==='limited'?'-begransad':'')+'.json',metrics:{...reader.metrics}};
   } catch(error) {
     failureCode=error instanceof ExportError?error.code:'export_data_unavailable';
     failureStage=exportStage(error,stage);failureReason=error instanceof ExportError?failureCode:exportFailureReason(error);
@@ -370,7 +370,7 @@ export async function handleRoundDataExport(request,env) {
     return new Response(result.content,{headers:{
       'content-type':'application/json; charset=utf-8','content-disposition':'attachment; filename="'+result.filename+'"',
       'cache-control':'private, no-store','x-content-type-options':'nosniff',
-      'x-export-rows-read':String(result.metrics.rowsRead),'x-export-statements':String(result.metrics.statements),'x-export-duration-ms':String(result.durationMs),'x-export-overload-retries':String(result.metrics.overloadRetries),'x-export-first-incomplete':result.firstIncomplete||'','x-export-first-reason':result.firstReason||'','x-export-bytes':String(result.bytes),'x-export-status':result.collectionStatus,'x-export-unavailable-sections':result.incomplete.join(',')
+      'x-export-rows-read':String(result.metrics.rowsRead),'x-export-rows-written':String(result.metrics.rowsWritten),'x-export-legs':String(result.coverageSummary.legs),'x-export-entries':String(result.coverageSummary.entries),'x-export-horse-form':String(result.coverageSummary.horseForm),'x-export-driver-form':String(result.coverageSummary.driverForm),'x-export-trainer-form':String(result.coverageSummary.trainerForm),'x-export-sections':String(result.coverageSummary.sections),'x-export-statements':String(result.metrics.statements),'x-export-duration-ms':String(result.durationMs),'x-export-overload-retries':String(result.metrics.overloadRetries),'x-export-first-incomplete':result.firstIncomplete||'','x-export-first-reason':result.firstReason||'','x-export-bytes':String(result.bytes),'x-export-status':result.collectionStatus,'x-export-unavailable-sections':result.incomplete.join(',')
     }});
   } catch(error) {
     const stage=exportStage(error), reason=error instanceof ExportError?error.code:exportFailureReason(error);
