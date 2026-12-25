@@ -523,9 +523,9 @@ function featureRowsCte(scopeSql = '1=1', entryIndex = 'idx_entries_race') {
           ORDER BY julianday(sr.fetched_at) DESC, xi.source_record_id DESC
         ) AS rn
       FROM scoped_entries se
-      JOIN xlabs_intervals xi INDEXED BY idx_xlabs_intervals_entry_source
+      CROSS JOIN xlabs_intervals xi INDEXED BY idx_xlabs_intervals_entry_source
         ON xi.race_entry_id=se.race_entry_id
-      JOIN source_records sr ON sr.id=xi.source_record_id
+      CROSS JOIN source_records sr ON sr.id=xi.source_record_id
       WHERE xi.mapper_version=?
         AND xi.eligibility_status='valid'
         AND xi.interval_start_m=0 AND xi.interval_end_m=100
@@ -539,8 +539,8 @@ function featureRowsCte(scopeSql = '1=1', entryIndex = 'idx_entries_race') {
           ORDER BY julianday(sr.fetched_at) DESC, x.source_record_id DESC
         ) AS rn
       FROM scoped_entries se
-      JOIN xlabs_data x INDEXED BY idx_xlabs_entry ON x.race_entry_id=se.race_entry_id
-      JOIN source_records sr ON sr.id=x.source_record_id
+      CROSS JOIN xlabs_data x INDEXED BY idx_xlabs_entry ON x.race_entry_id=se.race_entry_id
+      CROSS JOIN source_records sr ON sr.id=x.source_record_id
       WHERE x.quality_status='xlabs-telemetry-v1'
         AND sr.source_type='xlabs_race_json'
         AND julianday(sr.fetched_at)<=julianday(?)
@@ -582,10 +582,10 @@ function featureRowsCte(scopeSql = '1=1', entryIndex = 'idx_entries_race') {
         v1.source_record_id AS v1_source_record_id,
         v1.fetched_at AS v1_source_selected_at
       FROM scoped_entries se
-      JOIN race_entries re ON re.id=se.race_entry_id
-      JOIN races r ON r.id=re.race_id
-      JOIN race_results rr ON rr.race_entry_id=re.id
-      JOIN source_records result_sr ON result_sr.id=rr.source_record_id AND result_sr.source_type='official_provider'
+      CROSS JOIN race_entries re ON re.id=se.race_entry_id
+      CROSS JOIN races r ON r.id=re.race_id
+      CROSS JOIN race_results rr ON rr.race_entry_id=re.id
+      CROSS JOIN source_records result_sr ON result_sr.id=rr.source_record_id AND result_sr.source_type='official_provider'
       LEFT JOIN race_stl_classifications rsc ON rsc.race_id=r.id
       LEFT JOIN opening_ranked oi ON oi.race_entry_id=re.id AND oi.rn=1
       LEFT JOIN v1_ranked v1 ON v1.race_entry_id=re.id AND v1.rn=1

@@ -320,10 +320,10 @@ export async function loadVerifiedMarketRowsV3(env, roundId, cutoff) {
   const marketCutoff = exactIso(cutoff, 'cutoff');
   const { results: betting } = await env.DB.prepare(`
     SELECT bs.race_entry_id,bs.leg_number,bs.bet_percent,bs.market_rank,bs.captured_at
-    FROM betting_snapshots bs
-    JOIN source_records sr ON sr.id=bs.source_record_id
-    JOIN game_legs gl ON gl.game_round_id=bs.game_round_id AND gl.leg_number=bs.leg_number
-    JOIN race_entries re ON re.id=bs.race_entry_id AND re.race_id=gl.race_id
+    FROM betting_snapshots bs INDEXED BY idx_betting_snapshots_round_time
+    CROSS JOIN source_records sr ON sr.id=bs.source_record_id
+    CROSS JOIN game_legs gl ON gl.game_round_id=bs.game_round_id AND gl.leg_number=bs.leg_number
+    CROSS JOIN race_entries re ON re.id=bs.race_entry_id AND re.race_id=gl.race_id
     WHERE bs.game_round_id=?
       AND sr.source_type='official_provider'
       AND sr.quality_status=?
@@ -334,10 +334,10 @@ export async function loadVerifiedMarketRowsV3(env, roundId, cutoff) {
 
   const { results: odds } = await env.DB.prepare(`
     SELECT os.race_entry_id,gl.leg_number,lower(os.market_type) AS market_type,os.odds,os.captured_at
-    FROM odds_snapshots os
-    JOIN source_records sr ON sr.id=os.source_record_id
-    JOIN race_entries re ON re.id=os.race_entry_id
-    JOIN game_legs gl ON gl.race_id=re.race_id
+    FROM game_legs gl
+    CROSS JOIN race_entries re INDEXED BY idx_entries_race ON re.race_id=gl.race_id
+    CROSS JOIN odds_snapshots os INDEXED BY idx_odds_entry_time ON os.race_entry_id=re.id
+    CROSS JOIN source_records sr ON sr.id=os.source_record_id
     WHERE gl.game_round_id=?
       AND sr.source_type='official_provider'
       AND sr.quality_status=?

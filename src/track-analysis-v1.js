@@ -198,9 +198,9 @@ async function loadScenarioRows(env, { trackId = null, countryCode = null, exclu
       SELECT re.id AS race_entry_id,re.actual_lane,r.id AS race_id,r.track_id,r.race_date,
         ${canonicalStartMethodSql()} AS start_method,r.distance_m,rr.placing
       FROM tracks t
-      JOIN races r ${trackId&&startDate?'INDEXED BY idx_races_track_date':''} ON r.track_id=t.id
-      JOIN race_entries re INDEXED BY idx_entries_race ON re.race_id=r.id
-      JOIN race_results rr ON rr.race_entry_id=re.id
+      CROSS JOIN races r ${trackId&&startDate?'INDEXED BY idx_races_track_date':''} ON r.track_id=t.id
+      CROSS JOIN race_entries re INDEXED BY idx_entries_race ON re.race_id=r.id
+      CROSS JOIN race_results rr ON rr.race_entry_id=re.id
       LEFT JOIN source_records rrs ON rrs.id=rr.source_record_id
       WHERE ${entryConditions.join(' AND ')}
     ),
@@ -211,8 +211,8 @@ async function loadScenarioRows(env, { trackId = null, countryCode = null, exclu
         sr.fetched_at AS source_selected_at,
         ROW_NUMBER() OVER (PARTITION BY rp.race_entry_id ORDER BY julianday(sr.fetched_at) DESC,rp.id DESC) AS row_number
       FROM eligible_entries e
-      JOIN race_positions rp INDEXED BY idx_positions_entry ON rp.race_entry_id=e.race_entry_id
-      JOIN source_records sr ON sr.id=rp.source_record_id
+      CROSS JOIN race_positions rp INDEXED BY idx_positions_entry ON rp.race_entry_id=e.race_entry_id
+      CROSS JOIN source_records sr ON sr.id=rp.source_record_id
       WHERE ${positionConditions.join(' AND ')}
     )
     SELECT * FROM ranked WHERE row_number=1 ORDER BY race_date,race_id,race_entry_id
@@ -280,9 +280,9 @@ async function loadPositionRows(env, { trackId = null, countryCode = null, exclu
       SELECT re.id AS race_entry_id,re.actual_lane,re.start_tier,re.handicap_m,
         r.id AS race_id,r.track_id,r.race_date,${canonicalStartMethodSql()} AS start_method,r.distance_m
       FROM tracks t
-      JOIN races r ${trackId&&startDate?'INDEXED BY idx_races_track_date':''} ON r.track_id=t.id
-      JOIN race_entries re INDEXED BY idx_entries_race ON re.race_id=r.id
-      JOIN race_results rr ON rr.race_entry_id=re.id
+      CROSS JOIN races r ${trackId&&startDate?'INDEXED BY idx_races_track_date':''} ON r.track_id=t.id
+      CROSS JOIN race_entries re INDEXED BY idx_entries_race ON re.race_id=r.id
+      CROSS JOIN race_results rr ON rr.race_entry_id=re.id
       LEFT JOIN source_records rrs ON rrs.id=rr.source_record_id
       WHERE ${entryConditions.join(' AND ')}
     ),
@@ -293,9 +293,9 @@ async function loadPositionRows(env, { trackId = null, countryCode = null, exclu
         sr.fetched_at AS source_selected_at,
         ROW_NUMBER() OVER (PARTITION BY rpc.race_entry_id,rpc.checkpoint_key ORDER BY julianday(sr.fetched_at) DESC,rpc.id DESC) AS row_number
       FROM eligible_entries e
-      JOIN race_position_checkpoints rpc INDEXED BY idx_position_checkpoints_entry_source
+      CROSS JOIN race_position_checkpoints rpc INDEXED BY idx_position_checkpoints_entry_source
         ON rpc.race_entry_id=e.race_entry_id
-      JOIN source_records sr ON sr.id=rpc.source_record_id
+      CROSS JOIN source_records sr ON sr.id=rpc.source_record_id
       WHERE ${checkpointConditions.join(' AND ')}
     )
     SELECT * FROM ranked WHERE row_number=1 ORDER BY race_date,race_id,race_entry_id
@@ -355,9 +355,9 @@ async function loadEarly500Rows(env, { trackId = null, countryCode = null, exclu
       SELECT re.id AS race_entry_id,r.id AS race_id,r.track_id,r.race_date,
         ${canonicalStartMethodSql()} AS start_method,r.distance_m,rr.placing
       FROM tracks t
-      JOIN races r ${trackId&&startDate?'INDEXED BY idx_races_track_date':''} ON r.track_id=t.id
-      JOIN race_entries re INDEXED BY idx_entries_race ON re.race_id=r.id
-      JOIN race_results rr ON rr.race_entry_id=re.id
+      CROSS JOIN races r ${trackId&&startDate?'INDEXED BY idx_races_track_date':''} ON r.track_id=t.id
+      CROSS JOIN race_entries re INDEXED BY idx_entries_race ON re.race_id=r.id
+      CROSS JOIN race_results rr ON rr.race_entry_id=re.id
       LEFT JOIN source_records rrs ON rrs.id=rr.source_record_id
       WHERE ${entryConditions.join(' AND ')}
     ),
@@ -371,9 +371,9 @@ async function loadEarly500Rows(env, { trackId = null, countryCode = null, exclu
           ORDER BY julianday(sr.fetched_at) DESC,rpc.id DESC
         ) AS row_number
       FROM eligible_entries e
-      JOIN race_position_checkpoints rpc INDEXED BY ${checkpointIndex}
+      CROSS JOIN race_position_checkpoints rpc INDEXED BY ${checkpointIndex}
         ON rpc.race_entry_id=e.race_entry_id
-      JOIN source_records sr ON sr.id=rpc.source_record_id
+      CROSS JOIN source_records sr ON sr.id=rpc.source_record_id
       WHERE ${checkpointConditions.join(' AND ')}
     )
     SELECT * FROM ranked WHERE row_number=1 ORDER BY race_date,race_id,race_entry_id
@@ -400,8 +400,8 @@ async function loadLaneOutcomeRows(env, trackId, { startMethod, distanceGroup, a
   const {results}=await env.DB.prepare(`
     SELECT r.id AS race_id,r.race_date,${canonicalStartMethodSql()} AS start_method,
       re.actual_lane,rr.placing
-    FROM ${startDate?'races r INDEXED BY idx_races_track_date JOIN race_entries re INDEXED BY idx_entries_race ON re.race_id=r.id':'race_entries re JOIN races r ON r.id=re.race_id'}
-    JOIN race_results rr ON rr.race_entry_id=re.id
+    FROM ${startDate?'races r INDEXED BY idx_races_track_date CROSS JOIN race_entries re INDEXED BY idx_entries_race ON re.race_id=r.id':'race_entries re JOIN races r ON r.id=re.race_id'}
+    CROSS JOIN race_results rr ON rr.race_entry_id=re.id
     LEFT JOIN source_records rrs ON rrs.id=rr.source_record_id
     WHERE ${conditions.join(' AND ')}
     ORDER BY r.race_date,r.id,re.actual_lane
@@ -434,8 +434,8 @@ async function loadEligibleCoverageCounts(env, trackId, { startMethod, distanceG
       ) THEN 1 ELSE 0 END) AS lane_starts,
       COUNT(DISTINCT CASE WHEN rr.placing=1 THEN r.id END) AS winner_races,
       COUNT(DISTINCT CASE WHEN rr.placing=1 THEN re.id END) AS winner_entries
-    FROM ${startDate?'races r INDEXED BY idx_races_track_date JOIN race_entries re INDEXED BY idx_entries_race ON re.race_id=r.id':'race_entries re JOIN races r ON r.id=re.race_id'}
-    JOIN race_results rr ON rr.race_entry_id=re.id
+    FROM ${startDate?'races r INDEXED BY idx_races_track_date CROSS JOIN race_entries re INDEXED BY idx_entries_race ON re.race_id=r.id':'race_entries re JOIN races r ON r.id=re.race_id'}
+    CROSS JOIN race_results rr ON rr.race_entry_id=re.id
     LEFT JOIN source_records rrs ON rrs.id=rr.source_record_id
     WHERE ${conditions.join(' AND ')}
   `).bind(...bindings).first();
@@ -455,7 +455,7 @@ async function countScenarioRaces(env, trackId, { startMethod, distanceGroup, as
   appendDateShardConditions(conditions,bindings,startDate,null); appendAsOfSourceConditions(conditions,bindings,{asOf});
   const row=await env.DB.prepare(`WITH ranked AS (
     SELECT r.id AS race_id,rp.race_entry_id,ROW_NUMBER() OVER (PARTITION BY rp.race_entry_id ORDER BY julianday(sr.fetched_at) DESC,rp.id DESC) AS row_number
-    FROM ${startDate?'races r INDEXED BY idx_races_track_date JOIN race_entries re INDEXED BY idx_entries_race ON re.race_id=r.id JOIN race_positions rp INDEXED BY idx_positions_entry ON rp.race_entry_id=re.id JOIN source_records sr ON sr.id=rp.source_record_id':'race_positions rp JOIN source_records sr ON sr.id=rp.source_record_id JOIN race_entries re ON re.id=rp.race_entry_id JOIN races r ON r.id=re.race_id'} JOIN race_results rr ON rr.race_entry_id=re.id LEFT JOIN source_records rrs ON rrs.id=rr.source_record_id
+    FROM ${startDate?'races r INDEXED BY idx_races_track_date CROSS JOIN race_entries re INDEXED BY idx_entries_race ON re.race_id=r.id CROSS JOIN race_positions rp INDEXED BY idx_positions_entry ON rp.race_entry_id=re.id CROSS JOIN source_records sr ON sr.id=rp.source_record_id':'race_positions rp CROSS JOIN source_records sr ON sr.id=rp.source_record_id JOIN race_entries re ON re.id=rp.race_entry_id JOIN races r ON r.id=re.race_id'} CROSS JOIN race_results rr ON rr.race_entry_id=re.id LEFT JOIN source_records rrs ON rrs.id=rr.source_record_id
     WHERE ${conditions.join(' AND ')}) SELECT COUNT(DISTINCT race_id) AS races FROM ranked WHERE row_number=1`).bind(...bindings).first();
   return Number(row?.races||0);
 }
@@ -819,4 +819,4 @@ export async function getTrackAnalysisV1(env,trackIdValue,options={}){
   return result;
 }
 
-export async function loadTripScenariosForEntries(env,entryIds,asOf=null){if(!env?.DB)throw new Error('DB is not configured');const ids=[...new Set((entryIds||[]).filter(Boolean).map(String))],out=new Map();for(const group of chunks(ids)){const bindings=[XLABS_TRIP_CLASSIFICATION_VERSION,...group],condition=asOf?'AND julianday(sr.fetched_at) <= julianday(?)':'';if(asOf)bindings.push(new Date(asOf).toISOString());const {results}=await env.DB.prepare(`WITH ranked AS (SELECT rp.*,sr.fetched_at,ROW_NUMBER() OVER (PARTITION BY rp.race_entry_id ORDER BY julianday(sr.fetched_at) DESC,rp.id DESC) row_number FROM race_positions rp JOIN source_records sr ON sr.id=rp.source_record_id WHERE rp.classification_version=? AND rp.race_entry_id IN (${group.map(()=>'?').join(',')}) ${condition}) SELECT * FROM ranked WHERE row_number=1`).bind(...bindings).all();for(const row of results||[]){const key=scenarioKeyFromRow(row);if(!key)continue;out.set(row.race_entry_id,{contract_version:'kentaurai-xlabs-trip-classification-v1',classification_version:row.classification_version,scenario_key:key,scenario_label:scenarioLabelFromRow(row),observed_at_m:finiteOrNull(row.observed_at_m),confidence:finiteOrNull(row.confidence),evidence_type:row.evidence_type||null,source_record_id:row.source_record_id||null,source_selected_at:row.fetched_at||null});}}return out;}
+export async function loadTripScenariosForEntries(env,entryIds,asOf=null){if(!env?.DB)throw new Error('DB is not configured');const ids=[...new Set((entryIds||[]).filter(Boolean).map(String))],out=new Map();for(const group of chunks(ids)){const bindings=[XLABS_TRIP_CLASSIFICATION_VERSION,...group],condition=asOf?'AND julianday(sr.fetched_at) <= julianday(?)':'';if(asOf)bindings.push(new Date(asOf).toISOString());const {results}=await env.DB.prepare(`WITH ranked AS (SELECT rp.*,sr.fetched_at,ROW_NUMBER() OVER (PARTITION BY rp.race_entry_id ORDER BY julianday(sr.fetched_at) DESC,rp.id DESC) row_number FROM race_positions rp INDEXED BY idx_positions_entry CROSS JOIN source_records sr ON sr.id=rp.source_record_id WHERE rp.classification_version=? AND rp.race_entry_id IN (${group.map(()=>'?').join(',')}) ${condition}) SELECT * FROM ranked WHERE row_number=1`).bind(...bindings).all();for(const row of results||[]){const key=scenarioKeyFromRow(row);if(!key)continue;out.set(row.race_entry_id,{contract_version:'kentaurai-xlabs-trip-classification-v1',classification_version:row.classification_version,scenario_key:key,scenario_label:scenarioLabelFromRow(row),observed_at_m:finiteOrNull(row.observed_at_m),confidence:finiteOrNull(row.confidence),evidence_type:row.evidence_type||null,source_record_id:row.source_record_id||null,source_selected_at:row.fetched_at||null});}}return out;}

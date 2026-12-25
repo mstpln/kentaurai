@@ -123,7 +123,7 @@ async function startPointsForHorses(env,ids,asOf) {
       WITH ranked AS (
         SELECT p.horse_id,p.points,p.observed_at,p.race_entry_id,p.source_record_id,
           ROW_NUMBER() OVER(PARTITION BY p.horse_id ORDER BY julianday(p.observed_at) DESC,p.id DESC) rn
-        FROM horse_start_points p JOIN source_records sr ON sr.id=p.source_record_id
+        FROM horse_start_points p INDEXED BY idx_horse_start_points_horse_observed CROSS JOIN source_records sr ON sr.id=p.source_record_id
         WHERE p.horse_id IN (${group.map(()=>'?').join(',')})
           AND sr.source_type='official_provider' AND sr.quality_status='normalized_verified_subset'
           AND julianday(p.observed_at)<=julianday(?) AND julianday(sr.fetched_at)<=julianday(?)
@@ -138,8 +138,8 @@ async function officialRaceConditions(env,roundId,asOf) {
   const {results}=await env.DB.prepare(`
     SELECT c.race_id,c.track_status,c.temperature_c,c.wind_mps,c.wind_direction,c.precipitation_mm,
       sr.fetched_at AS observed_at,c.source_record_id
-    FROM race_conditions c JOIN game_legs gl ON gl.race_id=c.race_id
-    JOIN source_records sr ON sr.id=c.source_record_id
+    FROM game_legs gl CROSS JOIN race_conditions c ON c.race_id=gl.race_id
+    CROSS JOIN source_records sr ON sr.id=c.source_record_id
     WHERE gl.game_round_id=? AND sr.source_type='official_provider'
       AND sr.quality_status='normalized_verified_subset' AND julianday(sr.fetched_at)<=julianday(?)
   `).bind(roundId,asOf).all();

@@ -402,8 +402,8 @@ async function loadFirstPrizeAsOf(env, raceIds, asOf) {
       WITH ranked AS (
         SELECT c.*,sr.fetched_at,ROW_NUMBER() OVER (PARTITION BY c.race_id ORDER BY julianday(c.observed_at) DESC,c.observation_id DESC) AS rn
         FROM official_race_first_prize_candidates c
-        JOIN normalized_observations o ON o.id=c.observation_id
-        JOIN source_records sr ON sr.id=o.source_record_id
+        CROSS JOIN normalized_observations o ON o.id=c.observation_id
+        CROSS JOIN source_records sr ON sr.id=o.source_record_id
         WHERE c.race_id IN (${placeholders(group)})
           AND julianday(c.observed_at)<=julianday(?)
           AND julianday(sr.fetched_at)<=julianday(?)
@@ -422,8 +422,8 @@ async function loadPropositionsAsOf(env, raceIds, asOf) {
     const { results } = await env.DB.prepare(`
       WITH ranked AS (
         SELECT p.*,sr.fetched_at,ROW_NUMBER() OVER (PARTITION BY p.race_id ORDER BY julianday(p.observed_at) DESC,p.id DESC) AS rn
-        FROM race_proposition_facts p
-        JOIN source_records sr ON sr.id=p.source_record_id
+        FROM race_proposition_facts p INDEXED BY idx_race_proposition_facts_asof
+        CROSS JOIN source_records sr ON sr.id=p.source_record_id
         WHERE p.race_id IN (${placeholders(group)})
           AND p.parser_version=?
           AND julianday(p.observed_at)<=julianday(?)
@@ -505,8 +505,8 @@ async function loadTrajectories(env, entryIds, asOf, { targeted = false } = {}) 
       WITH ranked AS (
         SELECT s.*,sr.fetched_at,
           ROW_NUMBER() OVER (PARTITION BY s.race_entry_id ORDER BY julianday(sr.fetched_at) DESC,s.source_record_id DESC) AS rn
-        FROM race_trajectory_summaries s
-        JOIN source_records sr ON sr.id=s.source_record_id
+        FROM race_trajectory_summaries s INDEXED BY idx_trajectory_summaries_entry_source
+        CROSS JOIN source_records sr ON sr.id=s.source_record_id
         WHERE s.race_entry_id IN (${placeholders(group)}) AND s.reconstruction_version=?
           AND julianday(sr.fetched_at)<=julianday(?)
       ) SELECT * FROM ranked WHERE rn=1

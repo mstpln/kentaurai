@@ -194,9 +194,9 @@ async function loadHorseFormsBatch(env,entityIds,filters,config){
           r.first_prize_sek,r.distance_m,re.actual_start_distance_m,rr.placing,rr.disqualified,rr.source_record_id,rsc.stl_class,
           ROW_NUMBER() OVER (PARTITION BY re.horse_id,r.id ORDER BY re.id DESC) AS duplicate_rank
         FROM race_entries re INDEXED BY idx_entries_horse_race
-        JOIN races r ON r.id=re.race_id
-        JOIN race_results rr ON rr.race_entry_id=re.id AND rr.result_status='official'
-        JOIN horses h ON h.id=re.horse_id
+        CROSS JOIN races r ON r.id=re.race_id
+        CROSS JOIN race_results rr ON rr.race_entry_id=re.id AND rr.result_status='official'
+        CROSS JOIN horses h ON h.id=re.horse_id
         LEFT JOIN race_stl_classifications rsc ON rsc.race_id=r.id
         WHERE ${conditions.join(' AND ')}
       ), ranked AS (
@@ -270,7 +270,7 @@ async function loadHorseFormsBatch(env,entityIds,filters,config){
             julianday(no.observed_at) DESC,no.id DESC LIMIT 1
         ) earnings_sek
       FROM race_entries re INDEXED BY idx_entries_race
-      JOIN races r ON r.id=re.race_id
+      CROSS JOIN races r ON r.id=re.race_id
       ${historicalResultJoin}
       LEFT JOIN latest_x x ON x.race_entry_id=re.id AND x.rn=1
       WHERE COALESCE(re.scratched,0)=0 AND re.race_id IN (${racePlaceholders})
@@ -489,8 +489,8 @@ export async function getCalendarYearPersonFormsBatch(env,entityType,entityIds,o
           rr.placing,rr.disqualified,
           ROW_NUMBER() OVER(PARTITION BY re.${config.entryColumn} ORDER BY r.race_date DESC,julianday(r.scheduled_start_at) DESC,r.race_number DESC,re.id DESC) rn
         FROM race_entries re INDEXED BY ${config.entryIndex}
-        JOIN races r ON r.id=re.race_id JOIN race_results rr ON rr.race_entry_id=re.id AND rr.result_status='official'
-        JOIN horses h ON h.id=re.horse_id WHERE ${conditions.join(' AND ')}
+        JOIN races r ON r.id=re.race_id CROSS JOIN race_results rr ON rr.race_entry_id=re.id AND rr.result_status='official'
+        CROSS JOIN horses h ON h.id=re.horse_id WHERE ${conditions.join(' AND ')}
       ) SELECT ranked.*,
         (SELECT COUNT(*) FROM race_entries field_re WHERE field_re.race_id=ranked.race_id AND field_re.scratched=0) field_size
       FROM ranked WHERE rn<=${PERSON_FORM_MAX_STARTS} ORDER BY person_id,rn

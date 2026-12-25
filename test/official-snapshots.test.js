@@ -504,3 +504,20 @@ test('idempotent retry from failed sync safely reuses matching partial snapshots
   assert.equal((await syncOfficialSnapshotsFromSource(env, 'partial-source')).status,'complete');
   assert.equal(db.prepare("SELECT COUNT(*) AS n FROM horse_profile_snapshots WHERE source_record_id='partial-source'").get().n,1);
 });
+
+test('horse as-of reads use target indexes before observation and source lookup', async () => {
+  const { db, env } = createTestEnv();
+  seedEntities(db);
+  const plans=[];
+  const original=env.DB;
+  const wrapped={...env,DB:{prepare(sql){const stmt=original.prepare(sql);return {bind(...args){const bound=stmt.bind(...args);return {all(){plans.push({sql,plan:db.prepare('EXPLAIN QUERY PLAN '+sql).all(...args)});return bound.all();}};}};}}};
+  await getOfficialHorseSnapshotsAsOf(wrapped,['horse-a'],'2026-09-11T00:00:00Z',{includePreviousYear:true});
+  for (const family of ['profile','stat','record']) {
+    const item=plans.find(x=>x.sql.includes('FROM horse_'+family+'_snapshots'));
+    assert.ok(item);
+    const plan=item.plan.map(x=>x.detail).join('\n');
+    assert.match(plan,new RegExp('SEARCH .*idx_horse_'+family+'_snapshots_asof'));
+    assert.match(plan,/SEARCH .*idx_official_snapshot_observations_snapshot_lookup/);
+    assert.doesNotMatch(plan,/SCAN (?:oso|os|sr)(?:\s|$)/);
+  }
+});

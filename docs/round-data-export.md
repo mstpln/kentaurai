@@ -57,7 +57,9 @@ reports returned rows, not Cloudflare's actual scanned rows.
 Official observations are read through the entity index. Standalone exports
 try a recent, timezone-safe indexed slice and fall back to the exact full
 as-of lookup for unresolved entities. Horse Form field queries are divided
-into smaller race batches; no scoring or historical evidence is omitted.
+into smaller race batches. Official horse snapshots and related ID-scoped
+queries materialize the requested entities first and use existing lookup
+indexes to avoid national scans; no scoring or historical evidence is omitted.
 Failures report a sanitized collection stage and reason without raw SQL or
 source records.
 

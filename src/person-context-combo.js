@@ -5,7 +5,7 @@ function parsePace(value){if(typeof value!=='string')return null;const m=value.t
 
 export async function loadDriverHorseXlabs(env,entryIds,cutoffIso){
   const ids=[...new Set((entryIds||[]).filter(Boolean))],latest=new Map();
-  for(let i=0;i<ids.length;i+=CHUNK){const group=ids.slice(i,i+CHUNK);const {results}=await env.DB.prepare(`SELECT x.race_entry_id,x.first_200_time,x.source_record_id,sr.fetched_at FROM xlabs_data x JOIN source_records sr ON sr.id=x.source_record_id WHERE x.race_entry_id IN (${ph(group)}) AND x.quality_status='xlabs-telemetry-v1' AND julianday(sr.fetched_at)<=julianday(?) ORDER BY x.race_entry_id,julianday(sr.fetched_at) DESC,x.id DESC`).bind(...group,cutoffIso).all();for(const row of results||[])if(!latest.has(row.race_entry_id))latest.set(row.race_entry_id,row);}
+  for(let i=0;i<ids.length;i+=CHUNK){const group=ids.slice(i,i+CHUNK);const {results}=await env.DB.prepare(`SELECT x.race_entry_id,x.first_200_time,x.source_record_id,sr.fetched_at FROM xlabs_data x INDEXED BY idx_xlabs_entry CROSS JOIN source_records sr ON sr.id=x.source_record_id WHERE x.race_entry_id IN (${ph(group)}) AND x.quality_status='xlabs-telemetry-v1' AND julianday(sr.fetched_at)<=julianday(?) ORDER BY x.race_entry_id,julianday(sr.fetched_at) DESC,x.id DESC`).bind(...group,cutoffIso).all();for(const row of results||[])if(!latest.has(row.race_entry_id))latest.set(row.race_entry_id,row);}
   return latest;
 }
 
