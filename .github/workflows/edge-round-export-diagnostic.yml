@@ -1,0 +1,42 @@
+name: Fixed round native Worker diagnostic (read-only)
+on:
+  push:
+    branches: ['diagnostic/round-export-native-20261226']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
+        with:
+          node-version: 22
+      - name: Run one fixed read-only diagnostic in temporary native Worker preview
+        shell: bash
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          diag_token=$(node -e "process.stdout.write(require('crypto').randomBytes(32).toString('hex'))")
+          echo "::add-mask::$diag_token"
+          export DIAG_TOKEN="$diag_token"
+          node --input-type=module - <<'NODE'
+          import {writeFileSync} from 'node:fs';
+          import {randomUUID} from 'node:crypto';
+          writeFileSync('wrangler.diagnostic.json',JSON.stringify({name:'kentaurai-api',main:'scripts/edge-round-export-diagnostic.js',compatibility_date:'2026-09-06',vars:{DIAG_TOKEN:process.env.DIAG_TOKEN},d1_databases:[{binding:'DB',database_name:'kentaurai',database_id:'d8189e0e-6127-4ef2-88cc-534cb2217340',preview_database_id:'d8189e0e-6127-4ef2-88cc-534cb2217340'}]}),{mode:0o600});
+          NODE
+          npx --yes wrangler@4.176.0 dev --remote --config wrangler.diagnostic.json --ip 127.0.0.1 --port 8789 > "$RUNNER_TEMP/round-preview.log" 2>&1 &
+          preview_pid=$!
+          trap 'kill "$preview_pid" 2>/dev/null || true; rm -f wrangler.diagnostic.json' EXIT
+          for i in $(seq 1 90); do
+            if curl -fsS --max-time 2 http://127.0.0.1:8789/ready | grep -q '"ready":true'; then break; fi
+            if ! kill -0 "$preview_pid" 2>/dev/null; then echo 'Temporary preview failed to start (no data read)'; sed -n '/ERROR/p' "$RUNNER_TEMP/round-preview.log" | cut -c1-180; exit 1; fi
+            sleep 2
+          done
+          curl -sS --max-time 100 -H "Authorization: Bearer $diag_token" http://127.0.0.1:8789/fixed-round > "$RUNNER_TEMP/round-summary.json"
+          node -e "const v=JSON.parse(require('fs').readFileSync(process.env.RUNNER_TEMP+'/round-summary.json','utf8')); if(!v.targetFound) throw Error('fixed target not found'); console.log(JSON.stringify({diagnostic:'native_round_export_20261226',...v})); if(v.metrics?.rowsWritten)process.exit(1);"
