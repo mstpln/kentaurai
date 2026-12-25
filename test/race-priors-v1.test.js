@@ -279,3 +279,21 @@ test('B6 date sharding preserves aggregates across multiple historical year wind
   assert.equal(pack.priors.starting_position.lane.win_rate.direct_effective_sample_size, 3);
   assert.ok(pack.priors.shape.winner_lane_hhi.value > 0);
 });
+
+test('standalone population uses only the target track and previous 365 days',async()=>{
+  const {env,db}=createTestEnv();
+  const target=seedTarget(db,{raceName:'Spårtrappa'});
+  seedHistoricalRace(db,1,{raceName:'Spårtrappa',dateOverride:'2026-08-01'});
+  seedHistoricalRace(db,2,{raceName:'Spårtrappa',dateOverride:'2024-08-02'});
+  seedHistoricalRace(db,3,{raceName:'Spårtrappa',trackId:'track-b',dateOverride:'2026-08-03'});
+  const exportPack=(await buildRacePriorsV1ForEntries(env,[target.entryId],'2026-09-20T10:00:00Z',{standaloneRoundExport:true})).get(target.entryId);
+  const scope=exportPack.starting_position_by_race_type;
+  assert.equal(scope.period_start_date,'2025-09-20');
+  assert.equal(scope.groups.all_comparable_starts.overall.starts,3);
+  assert.equal(scope.groups.classified_lane_ladder.overall.starts,3);
+  assert.equal(exportPack.provenance.parameters.populationScope,'selected_track_only');
+  assert.ok(exportPack.provenance.parameters.levelOrder.every(level=>level.includes('track')));
+  const ordinary=(await buildRacePriorsV1ForEntries(env,[target.entryId],'2026-09-20T10:00:00Z')).get(target.entryId);
+  assert.equal(ordinary.starting_position_by_race_type,undefined);
+  assert.ok(ordinary.provenance.parameters.levelOrder.includes('global'));
+});

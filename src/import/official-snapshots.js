@@ -731,14 +731,14 @@ function statFromRow(row) {
   };
 }
 
-export async function getOfficialHorseSnapshotsAsOf(env, horseIds, asOf) {
+export async function getOfficialHorseSnapshotsAsOf(env, horseIds, asOf, {includePreviousYear=false,targetYear=null}={}) {
   if (!env.DB) throw new Error('DB is not configured');
   const ids = [...new Set((horseIds || []).filter(Boolean).map(String))];
   if (!ids.length) return new Map();
   const cutoff = requireAsOf(asOf);
-  const year = new Date(cutoff).getUTCFullYear();
+  const year = targetYear==null?new Date(cutoff).getUTCFullYear():yearNumber(targetYear,'target year');
   const result = new Map(ids.map((id) => [id, {
-    age: null, currentRecord: null, officialStatistics: { year: null, life: null },
+    age: null, currentRecord: null, officialStatistics: { year: null, life: null, ...(includePreviousYear?{previousYear:null}:{}) },
     coverage: { ownKnownStarts: 0, officialLifeStarts: null, gap: null, ratio: null, status: 'no_official_life' }
   }]));
 
@@ -779,7 +779,7 @@ export async function getOfficialHorseSnapshotsAsOf(env, horseIds, asOf) {
       WITH base AS (
         SELECT hss.*
         FROM horse_stat_snapshots hss
-        WHERE hss.horse_id IN (${placeholders(group)}) AND hss.snapshot_scope IN ('life', ?)
+        WHERE hss.horse_id IN (${placeholders(group)}) AND hss.snapshot_scope IN ('life', ?${includePreviousYear?', ?':''})
       ), events AS (
         SELECT base.*, base.observed_at AS effective_observed_at, base.source_record_id AS effective_source_record_id
         FROM base
@@ -798,10 +798,11 @@ export async function getOfficialHorseSnapshotsAsOf(env, horseIds, asOf) {
         WHERE julianday(events.effective_observed_at) <= julianday(?)
           AND julianday(sr.fetched_at) <= julianday(?)
       ) SELECT * FROM ranked WHERE rn = 1
-    `).bind(...group, scope, cutoff, cutoff).all();
+    `).bind(...group, scope, ...(includePreviousYear?[`year:${year-1}`]:[]), cutoff, cutoff).all();
     for (const row of stats) {
       if (row.snapshot_scope === 'life') result.get(row.horse_id).officialStatistics.life = statFromRow(row);
-      else result.get(row.horse_id).officialStatistics.year = statFromRow(row);
+      else if(row.snapshot_scope===scope)result.get(row.horse_id).officialStatistics.year=statFromRow(row);
+      else if(includePreviousYear)result.get(row.horse_id).officialStatistics.previousYear=statFromRow(row);
     }
   }
 

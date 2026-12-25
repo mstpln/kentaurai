@@ -430,6 +430,9 @@ async function loadTrainerPriorResults(env,targets,filters){
 async function loadDriverForm(env,entityId,filters,config){
   const targets=await loadPersonTargetStarts(env,entityId,filters,config);
   const market=await loadDriverMarketRanks(env,targets,filters);
+  return scoreDriverForm(targets,market);
+}
+function scoreDriverForm(targets,market){
   return calculateDriverFormIndex(targets.map(row=>{
     const resultScore=resultPerformanceScore({placing:row.placing,disqualified:row.disqualified,fieldSize:row.field_size});
     const marketRow=market.get(row.race_entry_id);
@@ -448,6 +451,9 @@ async function loadDriverForm(env,entityId,filters,config){
 async function loadTrainerForm(env,entityId,filters,config){
   const targets=await loadPersonTargetStarts(env,entityId,filters,config);
   const prior=await loadTrainerPriorResults(env,targets,filters);
+  return scoreTrainerForm(targets,prior);
+}
+function scoreTrainerForm(targets,prior){
   return calculateTrainerFormIndex(targets.map(row=>{
     const resultScore=resultPerformanceScore({placing:row.placing,disqualified:row.disqualified,fieldSize:row.field_size});
     return{
@@ -457,6 +463,47 @@ async function loadTrainerForm(env,entityId,filters,config){
     };
   }));
 }
+// Bulk counterpart of the existing per-person Form score. Only export uses
+// this path; the historical market-derived driver component is exported
+// separately from sports. No new query per horse/person.
+export async function getCalendarYearPersonFormsBatch(env,entityType,entityIds,options={}){
+  if(!['drivers','trainers'].includes(entityType))throw new Error('unsupported person form');
+  const config=ENTITY_CONFIG[entityType],filters=normalizeFilters(options);
+  const ids=[...new Set((entityIds||[]).filter(Boolean).map(String))];
+  const byPerson=new Map(ids.map(id=>[id,[]]));
+  for(const group of chunks(ids,24)){
+    const conditions=['COALESCE(re.scratched,0)=0',`re.${config.entryColumn} IN (${group.map(()=>'?').join(',')})`,'(rr.placing IS NOT NULL OR rr.disqualified=1)'],bindings=[...group];
+    addCommonFilters(conditions,bindings,filters,{includeVolt:config.volt,includeYear:!filters.formAcrossYears});
+    if(options.minRaceDate){if(!/^\d{4}-\d{2}-\d{2}$/.test(options.minRaceDate))throw new Error('invalid form start date');conditions.push('r.race_date >= ?');bindings.push(options.minRaceDate);}
+    if(filters.asOfInstant){
+      conditions.push("rr.result_status='official'");
+      conditions.push("((r.scheduled_start_at IS NOT NULL AND julianday(r.scheduled_start_at)<julianday(?)) OR (r.scheduled_start_at IS NULL AND r.race_date<?))");
+      conditions.push("EXISTS (SELECT 1 FROM source_records result_sr WHERE result_sr.id=rr.source_record_id AND julianday(result_sr.fetched_at)<=julianday(?))");
+      bindings.push(filters.asOfInstant,filters.formTargetDate||filters.asOfDate,filters.asOfInstant);
+    }
+    const {results}=await env.DB.prepare(`
+      WITH ranked AS (
+        SELECT re.${config.entryColumn} person_id,re.id race_entry_id,re.horse_id,r.id race_id,r.race_date,r.race_number,r.scheduled_start_at,
+          rr.placing,rr.disqualified,
+          ROW_NUMBER() OVER(PARTITION BY re.${config.entryColumn} ORDER BY r.race_date DESC,julianday(r.scheduled_start_at) DESC,r.race_number DESC,re.id DESC) rn
+        FROM race_entries re INDEXED BY ${config.entryIndex}
+        JOIN races r ON r.id=re.race_id JOIN race_results rr ON rr.race_entry_id=re.id AND rr.result_status='official'
+        JOIN horses h ON h.id=re.horse_id WHERE ${conditions.join(' AND ')}
+      ) SELECT ranked.*,
+        (SELECT COUNT(*) FROM race_entries field_re WHERE field_re.race_id=ranked.race_id AND field_re.scratched=0) field_size
+      FROM ranked WHERE rn<=${PERSON_FORM_MAX_STARTS} ORDER BY person_id,rn
+    `).bind(...bindings).all();
+    for(const row of results||[])byPerson.get(row.person_id)?.push(row);
+  }
+  const targets=[...byPerson.values()].flat();
+  const extra=new Map();
+  for(const group of chunks(targets,entityType==='drivers'?72:48)){
+    const rows=entityType==='drivers'?await loadDriverMarketRanks(env,group,filters):await loadTrainerPriorResults(env,group,filters);
+    for(const [key,value] of rows)extra.set(key,value);
+  }
+  return new Map([...byPerson].map(([id,rows])=>[id,entityType==='drivers'?scoreDriverForm(rows,extra):scoreTrainerForm(rows,extra)]));
+}
+
 async function loadMarket(env,entityId,filters,config,kind){
   if(!config.market)return null;
   const targetConditions=['re.scratched=0',`re.${config.entryColumn}=?`],targetBindings=[entityId];

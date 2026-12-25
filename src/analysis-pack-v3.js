@@ -474,7 +474,7 @@ async function loadEditorialSignalsAsOf(env, rows, asOf) {
   return out;
 }
 
-async function loadTrajectories(env, entryIds, asOf) {
+async function loadTrajectories(env, entryIds, asOf, { targeted = false } = {}) {
   const ids = [...new Set(entryIds.filter(Boolean).map(String))];
   const out = new Map(ids.map((id) => [id, null]));
   if (!ids.length) return out;
@@ -495,16 +495,20 @@ async function loadTrajectories(env, entryIds, asOf) {
   const sourceIds = [...new Set(selected.map((row) => row.source_record_id))];
   const checkpoints = [];
   const episodes = [];
-  for (const group of chunks(sourceIds)) {
+  // Only the standalone export opts into entry-indexed reads. The
+  // selected source is still checked below; the Step 1 path is unchanged.
+  const lookupIds = targeted ? [...new Set(selected.map(row => row.race_entry_id))] : sourceIds;
+  const lookupColumn = targeted ? 'race_entry_id' : 'source_record_id';
+  for (const group of chunks(lookupIds)) {
     const cp = await env.DB.prepare(`
       SELECT * FROM race_position_checkpoints
-      WHERE source_record_id IN (${placeholders(group)}) AND reconstruction_version=?
+      WHERE ${lookupColumn} IN (${placeholders(group)}) AND reconstruction_version=?
       ORDER BY race_entry_id,frame_index,checkpoint_key
     `).bind(...group, XLABS_POSITION_RECONSTRUCTION_VERSION).all();
     checkpoints.push(...cp.results);
     const ep = await env.DB.prepare(`
       SELECT * FROM race_trajectory_episodes
-      WHERE source_record_id IN (${placeholders(group)}) AND reconstruction_version=?
+      WHERE ${lookupColumn} IN (${placeholders(group)}) AND reconstruction_version=?
       ORDER BY race_entry_id,start_frame_index,episode_type,id
     `).bind(...group, XLABS_POSITION_RECONSTRUCTION_VERSION).all();
     episodes.push(...ep.results);
@@ -683,7 +687,63 @@ function manifestVersions() {
   };
 }
 
-export async function createPreMarketAnalysisPackV3(env, roundId, options = {}) {
+// Derived only from the same cutoff-safe stored starts as the feature builder.
+// Missing measurements are not zero and these are NOT official career totals.
+function roundExportHistoryContext(hist, race, observation, facts, asOf, roundDate) {
+  if (!hist) return null;
+  const rows = hist.internalFullSafeHistory || [];
+  const fields = observation?.fields || {};
+  const year=Number(roundDate.slice(0,4));
+  const lastYear = new Date(asOf);
+  lastYear.setUTCFullYear(lastYear.getUTCFullYear()-1);
+  function summarize(selected) {
+    const known = selected.filter(row=>row.placing!=null);
+    const outcomes = selected.filter(row=>row.placing!=null||Number(row.disqualified)===1);
+    const wins = known.filter(row=>Number(row.placing)===1&&Number(row.disqualified)!==1).length;
+    const seconds = known.filter(row=>Number(row.placing)===2&&Number(row.disqualified)!==1).length;
+    const thirds = known.filter(row=>Number(row.placing)===3&&Number(row.disqualified)!==1).length;
+    const top3 = wins+seconds+thirds;
+    const prizes=selected.filter(row=>row.prize_sek!=null).map(row=>Number(row.prize_sek)).filter(Number.isFinite).sort((a,b)=>a-b);
+    const firstPrizes=selected.filter(row=>row.first_prize_sek!=null).map(row=>Number(row.first_prize_sek)).filter(Number.isFinite).sort((a,b)=>a-b);
+    const median=values=>values.length?(values[Math.floor((values.length-1)/2)]+values[Math.floor(values.length/2)])/2:null;
+    const gallopKnown = selected.filter(row=>row.gallop!=null);
+    const gallops = gallopKnown.filter(row=>Number(row.gallop)===1).length;
+    return {starts:selected.length,placing_known:known.length,outcome_known:outcomes.length,wins,seconds,thirds,top3,
+      win_rate:outcomes.length?wins/outcomes.length:null,top3_rate:outcomes.length?top3/outcomes.length:null,
+      prize_known_starts:prizes.length,prize_total_sek:prizes.length?prizes.reduce((a,b)=>a+b,0):null,median_prize_sek:median(prizes),
+      first_prize_known_starts:firstPrizes.length,median_first_prize_sek:median(firstPrizes),max_first_prize_sek:firstPrizes.at(-1)??null,
+      gallop_known:gallopKnown.length,gallops,gallop_rate:gallopKnown.length?gallops/gallopKnown.length:null};
+  }
+  const bucket = trackAnalysisDistanceGroup(facts.actual_start_distance_m??fields.distanceM);
+  const method = value => String(value||'').toLowerCase().replace(/(?:start|e)$/,'');
+  const currentMethod=method(fields.startMethod);
+  const laneType=(startMethod,lane)=>{
+    const m=method(startMethod),n=Number(lane);
+    if(lane==null||!Number.isFinite(n)||n<=0)return null;
+    if(m==='auto')return n<=8?'auto_front':n<=12?'auto_back':null;
+    if(m==='volt')return [1,6,7].includes(n)?'volt_advantage':'volt_other';
+    return null;
+  };
+  const currentLaneType=laneType(fields.startMethod,facts.actual_lane);
+  const result = {
+    scope:'stored_cutoff_safe_official_result_history_not_official_career_totals',
+    as_of:asOf,
+    calendar_year:year,
+    current_year:summarize(rows.filter(row=>String(row.race_date).startsWith(String(year)+'-'))),
+    previous_year:summarize(rows.filter(row=>String(row.race_date).startsWith(String(year-1)+'-'))),
+    last_12_months:summarize(rows.filter(row=>row.eventMs>=lastYear.getTime())),
+    same_track:race.track_id?summarize(rows.filter(row=>row.track_id===race.track_id)):null,
+    same_driver:facts.driver.id?summarize(rows.filter(row=>row.driver_id===facts.driver.id)):null,
+    same_trainer:facts.trainer.id?summarize(rows.filter(row=>row.trainer_id===facts.trainer.id)):null,
+    same_start_method:fields.startMethod?summarize(rows.filter(row=>method(row.start_method)===currentMethod)):null,
+    same_distance_group:bucket?summarize(rows.filter(row=>trackAnalysisDistanceGroup(row.actual_start_distance_m??row.distance_m)===bucket)):null,
+    relevant_lane_type:currentLaneType?{type:currentLaneType,...summarize(rows.filter(row=>laneType(row.start_method,row.actual_lane)===currentLaneType))}:null,
+    same_lane_and_method:fields.startMethod&&facts.actual_lane!=null?summarize(rows.filter(row=>method(row.start_method)===currentMethod&&Number(row.actual_lane)===facts.actual_lane&&row.actual_lane!=null)):null
+  };
+  return result;
+}
+
+export async function collectPreMarketAnalysisDataV3(env, roundId, options = {}) {
   if (!env?.DB) throw new Error('DB is not configured');
   const reportStage = typeof options.onStage === 'function' ? options.onStage : null;
   async function stage(name,action){
@@ -712,7 +772,7 @@ export async function createPreMarketAnalysisPackV3(env, roundId, options = {}) 
     loadLatestObservations(env,'race',raceIds,asOf),loadLatestObservations(env,'race_entry',entryIds,asOf),
     loadLatestObservations(env,'horse',horseIds,asOf),loadLatestObservations(env,'driver',driverIds,asOf),
     loadLatestObservations(env,'trainer',trainerIds,asOf),loadLatestObservations(env,'track',trackIds,asOf),
-    loadFirstPrizeAsOf(env,raceIds,asOf),loadPropositionsAsOf(env,raceIds,asOf),getOfficialHorseSnapshotsAsOf(env,horseIds,asOf)
+    loadFirstPrizeAsOf(env,raceIds,asOf),loadPropositionsAsOf(env,raceIds,asOf),getOfficialHorseSnapshotsAsOf(env,horseIds,asOf,options.standaloneRoundExport===true?{includePreviousYear:true,targetYear:Number(round.round_date.slice(0,4))}:{})
   ]));
   const missingRaceObs = raceIds.filter((id) => !raceObs.has(id));
   const missingEntryObs = entryIds.filter((id) => !entryObs.has(id));
@@ -730,7 +790,7 @@ export async function createPreMarketAnalysisPackV3(env, roundId, options = {}) 
   const performance=await stage('performance_features',()=>buildPerformanceFeaturesV3ForEntries(env,eligibleIds,asOf,{relevantHistory:history}));
   const equipment=await stage('equipment_response',()=>buildEquipmentResponseV1ForEntries(env,eligibleIds,asOf,{relevantHistory:history}));
   const personContext=await stage('person_context',()=>buildPersonContextV1ForEntries(env,eligibleIds,asOf,{relevantHistory:history}));
-  const racePriors=await stage('race_priors',()=>buildRacePriorsV1ForEntries(env,eligibleIds,asOf));
+  const racePriors=await stage('race_priors',()=>buildRacePriorsV1ForEntries(env,eligibleIds,asOf,{standaloneRoundExport:options.standaloneRoundExport===true}));
   const xlabsByRace = await stage('xlabs_profiles',()=>buildXlabsEvidenceProfilesForRaces(env,{
     raceIds,
     asOf,
@@ -738,7 +798,7 @@ export async function createPreMarketAnalysisPackV3(env, roundId, options = {}) 
   }));
   const historyIds = [...new Set([...history.values()].flatMap((item) => item.relevantHistoryUnion.map((start) => start.raceEntryId)))];
   const [trajectories,tripScenarios] = await stage('trajectory_trip',()=>Promise.all([
-    loadTrajectories(env,historyIds,asOf),
+    loadTrajectories(env,historyIds,asOf,{targeted:options.standaloneRoundExport===true}),
     loadTripScenariosForEntries(env,historyIds,asOf)
   ]));
   const trackAnalysisCache = new Map();
@@ -751,7 +811,7 @@ export async function createPreMarketAnalysisPackV3(env, roundId, options = {}) 
     const distanceGroup = trackAnalysisDistanceGroup(fields.distanceM) || 'all';
     const key = [raceRow.track_id,startMethod,distanceGroup,asOf].join('|');
     if (!trackAnalysisCache.has(key)) {
-      const value = await getTrackAnalysisV1(env,raceRow.track_id,{ startMethod,distanceGroup,asOf,populationCache:trackPopulationCache });
+      const value = await getTrackAnalysisV1(env,raceRow.track_id,{ startMethod,distanceGroup,asOf,populationCache:trackPopulationCache,standaloneRoundExport:options.standaloneRoundExport===true });
       if (value) {
         const { generated_at: _generatedAt, ...stableValue } = value;
         trackAnalysisCache.set(key,stableValue);
@@ -813,13 +873,14 @@ export async function createPreMarketAnalysisPackV3(env, roundId, options = {}) 
           performance:performance.get(id)||null,
           equipment_response:compactEquipmentFeature(eq),
           person_context:personContext.get(id)||null,
-          race_priors:racePriors.get(id)||null
+          race_priors:options.standaloneRoundExport===true&&racePriors.get(id)?Object.fromEntries(Object.entries(racePriors.get(id)).filter(([key])=>key!=='starting_position_by_race_type')):racePriors.get(id)||null
         },
         xlabs:{
           evidence_profile:profileByEntry.get(id)||null,
           relevant_history_reconstruction_coverage:coverageCounter(measuredHistory,relevantHistory.length)
         },
         history_aggregates:hist?.fullHistoryAggregates||null,
+        ...(options.standaloneRoundExport===true ? { stored_history_context: roundExportHistoryContext(hist,raceRow,raceObs.get(raceId),facts,asOf,round.round_date) } : {}),
         official_history_reference:hist?.officialHistoryReference||null,
         relevant_history:relevantHistory,
         history_selection:hist?{contract_version:hist.contractVersion,selection_version:hist.selectionVersion,counts:hist.counts,policy:hist.policy}:null,
@@ -831,6 +892,7 @@ export async function createPreMarketAnalysisPackV3(env, roundId, options = {}) 
       leg_number:legNumber,
       race:raceFact(raceRow,raceObs.get(raceId),trackObs.get(raceRow.track_id),propositions.get(raceId)||null,firstPrizes.get(raceId)||null,facts,round.game_type),
       track_analysis:trackAnalysis,
+      ...(options.standaloneRoundExport===true?{starting_position_by_race_type:legRows.map(row=>racePriors.get(row.race_entry_id)?.starting_position_by_race_type).find(Boolean)||null}:{}),
       xlabs_diagnostics:xRace?{coverage:xRace.coverage,population_shift:xRace.population_shift,separation:xRace.separation}:null,
       entries,
       warnings:facts.some((fact)=>!fact.scratch_status_verified)?[{code:'scratch_status_unverified'}]:[]
@@ -862,13 +924,13 @@ export async function createPreMarketAnalysisPackV3(env, roundId, options = {}) 
   const sourceFreshness = {
     official_current:maxIso([...raceObs.values(),...entryObs.values(),...horseObs.values(),...driverObs.values(),...trainerObs.values(),...trackObs.values()].map((value)=>value.observedAt)),
     official_snapshots:maxIso([...snapshots.values()].flatMap((snapshot)=>[
-      snapshot?.age?.observedAt,snapshot?.currentRecord?.observedAt,snapshot?.officialStatistics?.year?.observedAt,snapshot?.officialStatistics?.life?.observedAt
+      snapshot?.age?.observedAt,snapshot?.currentRecord?.observedAt,snapshot?.officialStatistics?.year?.observedAt,snapshot?.officialStatistics?.life?.observedAt, snapshot?.officialStatistics?.previousYear?.observedAt
     ])),
     xlabs:maxIso([...xlabsByRace.values()].flatMap((value)=>sourceRefTimes(value))),
     trip_scenarios:maxIso([...tripScenarios.values()].map((value)=>value.source_selected_at))
   };
   const versions = manifestVersions();
-  return buildAnalysisPackV3Files({
+  return {
     round:{
       round_id:round.id,
       game_type:round.game_type,
@@ -887,7 +949,12 @@ export async function createPreMarketAnalysisPackV3(env, roundId, options = {}) 
     parserVersions:versions.parserVersions,
     reconstructionVersions:versions.reconstructionVersions,
     evidenceContractVersion:ANALYSIS_V3_FOUNDATION_CONTRACTS.evidenceEnvelope
-  }, { maxFileBytes:options.maxFileBytes??ANALYSIS_PACK_V3_MAX_FILE_BYTES });
+  };
+}
+
+export async function createPreMarketAnalysisPackV3(env, roundId, options = {}) {
+  const data = await collectPreMarketAnalysisDataV3(env,roundId,options);
+  return buildAnalysisPackV3Files(data,{maxFileBytes:options.maxFileBytes??ANALYSIS_PACK_V3_MAX_FILE_BYTES});
 }
 
 export async function createAnalysisPackV3Response(env, roundId, { file = null, asOf = null } = {}) {

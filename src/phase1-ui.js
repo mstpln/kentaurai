@@ -145,6 +145,7 @@ async function initializePersonalSync(forceRefresh=false){
  }finally{personalSyncBusy=false}
 }
 let demoVisible=demoEnabled&&(()=>{try{return localStorage.getItem(demoFlagKey)==='1'}catch{return false}})();
+let roundExportBusy=false;
 let currentRoute='trend',spelView='upcoming',roundFilter='all',activeRound=null,activeLeg=1,roundToken=0,upcomingRequestToken=0,formLoadIssue='';
 let upcomingItems=[],historyRounds=[],builderType='V75',builderRoundId='',builderRound=null,builderLegs=emptyBuilderLegs();
 let builderName='',builderDemo=false,expandedSystems=new Set(),expandedHorses=new Set();
@@ -277,11 +278,66 @@ function saveRoundDraftSystem(){
  document.querySelectorAll('.p1-horse-selected').forEach(el=>{el.classList.remove('p1-horse-selected');const btn=el.querySelector('[data-p1-horse-select]');if(btn)btn.setAttribute('aria-pressed','false')});
  refreshRoundCouponUi(r);
 }
+const roundExportIcon='<svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></svg>';
+function syncRoundExportButton(){
+ const btn=document.querySelector('[data-p1-action="export-round"]');
+ if(!btn)return;
+ btn.disabled=roundExportBusy;
+ btn.innerHTML=roundExportIcon+'<span>'+(roundExportBusy?'Exporterar…':'Exportera')+'</span>';
+ btn.setAttribute('aria-busy',String(roundExportBusy));
+}
+function confirmRoundExport(trigger){
+ const round=activeRound;if(!round||round.source!=='live'||roundExportBusy||document.querySelector('[data-p1-export-confirm]'))return;
+ const dialog=document.createElement('dialog');
+ dialog.className='p1-modal p1-export-confirm';
+ dialog.setAttribute('data-p1-export-confirm','');
+ dialog.setAttribute('aria-labelledby','p1-export-confirm-title');
+ dialog.setAttribute('aria-describedby','p1-export-confirm-description');
+ dialog.innerHTML='<h2 id="p1-export-confirm-title">Exportera omgång</h2><p id="p1-export-confirm-description">Exportera all tillgänglig travdata för omgången som en JSON-fil för AI-analys.</p><div class="p1-modal-actions"><button type="button" class="p1-button" data-p1-export-cancel autofocus>Avbryt</button><button type="button" class="p1-round-export p1-export-confirm-submit" data-p1-export-submit>'+roundExportIcon+'<span>Exportera</span></button></div>';
+ function finish(confirmed){
+  if(!dialog.open)return;
+  dialog.close();dialog.remove();
+  if(trigger?.isConnected)trigger.focus();
+  if(confirmed&&activeRound===round)return exportActiveRound(round);
+ }
+ dialog.querySelector('[data-p1-export-cancel]').addEventListener('click',()=>finish(false));
+ dialog.querySelector('[data-p1-export-submit]').addEventListener('click',()=>finish(true));
+ dialog.addEventListener('cancel',event=>{event.preventDefault();finish(false)});
+ dialog.addEventListener('close',()=>dialog.remove(),{once:true});
+ document.body.appendChild(dialog);
+ try{dialog.showModal()}catch{
+  dialog.remove();
+  const status=document.getElementById('p1-round-export-status');if(status)status.textContent='Bekräftelserutan kunde inte öppnas. Ingen export har startats.';
+ }
+}
+async function exportActiveRound(round){
+ if(!round||activeRound!==round||round.source!=='live'||roundExportBusy)return;
+ roundExportBusy=true;syncRoundExportButton();
+ const status=document.getElementById('p1-round-export-status');if(status)status.textContent='';
+ try{
+  const response=await fetch('/app/api/round-export?round_id='+encodeURIComponent(round.id),{method:'GET',credentials:'same-origin',cache:'no-store',headers:{'x-kentaurai-export':'1'}});
+  if(!response.ok){
+   let code='';try{code=(await response.json()).error||''}catch{}
+   const messages={export_busy:'En export körs redan eller har precis startats. Vänta en stund.',export_cost_limit:'Exporten stoppades av kostnadsskyddet. Ingen ofullständig fil har sparats.',export_usage_unavailable:'Exporten stoppades eftersom läsusage inte kunde verifieras.',export_round_closed:'Omgången har passerat spelstopp.',export_file_too_large:'Exportfilen är för stor. Ingen ofullständig fil har sparats.',unauthorized:'Logga in igen och försök sedan.'};
+   throw new Error(messages[code]||'Exporten kunde inte slutföras. Ingen ofullständig fil har sparats.');
+  }
+  if(!(response.headers.get('content-type')||'').includes('application/json'))throw new Error('Exporten returnerade inte en JSON-fil.');
+  const blob=await response.blob();
+  const url=URL.createObjectURL(blob);
+  try{
+   const link=document.createElement('a');link.href=url;
+   link.download='kentaurai-'+String(round.gameType||'round').replace(/[^a-zA-Z0-9-]/g,'')+'-'+String(round.roundDate||'').replace(/[^0-9-]/g,'')+'.json';
+   document.body.appendChild(link);link.click();link.remove();
+  }finally{setTimeout(()=>URL.revokeObjectURL(url),60000)}
+ }catch(error){const currentStatus=document.getElementById('p1-round-export-status');if(activeRound===round&&currentStatus?.isConnected)currentStatus.textContent=error.message||'Exporten misslyckades.'}
+ finally{roundExportBusy=false;syncRoundExportButton()}
+}
 function renderRound(){
  const r=activeRound;if(!r)return;expandedHorses.clear();
  const backIcon='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 20v-7a4 4 0 0 0-4-4H4"/><path d="M9 14 4 9l5-5"/></svg>';
  const heading='<div class="p1-page-head"><div><div class="p1-kicker">Travdata</div><h1 class="p1-round-head-title"><span class="p1-game '+gameClass1(r.gameType)+'">'+esc1(r.gameType||'–')+'</span><span>'+esc1(roundTrackNames(r)||r.legs?.[0]?.trackName||'')+'</span></h1><p>'+esc1(date1(r.roundDate)+' · Start '+time1(r.scheduledStartAt)+' · Spelstopp '+time1(r.betStopAt))+'</p></div></div>';
- appEl.innerHTML='<div class="p1-round-view" data-p1-game-theme="'+esc1(r.gameType||'')+'"><div class="p1-row" style="justify-content:space-between;margin-bottom:12px"><button class="back" type="button" data-p1-action="back-upcoming">'+backIcon+'<span>Kommande omgångar</span></button>'+sourceTag(r.source)+'</div>'+heading+'<div id="p1-legs-host"></div><div id="p1-coupon-host"></div><div id="p1-leg-host"><div class="p1-loading-line"></div></div></div>';
+ appEl.innerHTML='<div class="p1-round-view" data-p1-game-theme="'+esc1(r.gameType||'')+'"><div class="p1-row" style="justify-content:space-between;margin-bottom:12px"><button class="back" type="button" data-p1-action="back-upcoming">'+backIcon+'<span>Kommande omgångar</span></button>'+(r.source==='live'?'<button type="button" class="p1-round-export" data-p1-action="export-round" aria-label="Exportera hela omgången" aria-haspopup="dialog">'+roundExportIcon+'<span>Exportera</span></button>':sourceTag(r.source))+'</div><div id="p1-round-export-status" class="p1-round-export-status" role="status" aria-live="polite"></div>'+heading+'<div id="p1-legs-host"></div><div id="p1-coupon-host"></div><div id="p1-leg-host"><div class="p1-loading-line"></div></div></div>';
+ syncRoundExportButton();
  refreshRoundCouponUi(r);
  if(r.source==='synthetic')renderLeg(r.legs.find(x=>x.number===activeLeg)||r.legs[activeLeg-1],true);
  else loadLiveLeg(r,activeLeg);
@@ -592,6 +648,7 @@ function bindNotePanel(){}
 function noteDraftFor(host){let starts=[];try{starts=JSON.parse(decodeURIComponent(host.dataset.p1Starts||'%5B%5D'))}catch{}return starts}
 function handleAction(action,element){
   if(action==='back-upcoming'){activeRound=null;roundToken++;renderUpcoming()}
+ else if(action==='export-round')confirmRoundExport(element)
  else if(action==='clear-round-draft'&&activeRound){const d=roundDraft(activeRound);d.legs=Array.from({length:legCount1(activeRound.gameType)},()=>[]);d.name='';d.message='';document.querySelectorAll('.p1-horse-selected').forEach(el=>{el.classList.remove('p1-horse-selected');const btn=el.querySelector('[data-p1-horse-select]');if(btn)btn.setAttribute('aria-pressed','false')});refreshRoundCouponUi(activeRound)}
  else if(action==='save-round-draft'){saveRoundDraftSystem()}
  else if(action==='open-systems'){activeRound=null;roundToken++;renderSystems()}

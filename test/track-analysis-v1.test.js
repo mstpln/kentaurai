@@ -411,3 +411,15 @@ test('scenario-only track loads only relevant same-country evidence family', asy
   assert.ok(data.coverage.trip_scenario.observations>0);
   assert.equal(data.selected_sample.races,30);
 });
+
+test('standalone track analysis bounds all comparisons to recent selected track without national scans',async()=>{
+  const {env,db}=createTestEnv();
+  seedTrackAnalysis(db);
+  const ordinary=await getTrackAnalysisV1(env,'track-a',{startMethod:'auto',distanceGroup:'2140',asOf:'2026-09-01T12:00:00Z'});
+  db.prepare("UPDATE races SET race_date='2024-06-01' WHERE id='race-1'").run();
+  const exported=await getTrackAnalysisV1(env,'track-a',{startMethod:'auto',distanceGroup:'2140',asOf:'2026-09-01T12:00:00Z',standaloneRoundExport:true});
+  assert.equal(exported.population_scope.start_date,'2025-09-01');
+  assert.equal(exported.population_scope.national_baseline_included,false);
+  assert.ok(exported.lane_outcomes.result_starts<ordinary.lane_outcomes.result_starts);
+  assert.ok(exported.start_position_200m.sections.flatMap(section=>section.rows).every(row=>row.baseline.observations===0&&row.lead_delta_pp===null));
+});

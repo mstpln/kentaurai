@@ -52,9 +52,9 @@ function maxIso(...values) {
   return values.filter(Boolean).sort().at(-1) || null;
 }
 
-async function raceDateShards(env, cutoff) {
+async function raceDateShards(env, cutoff, startDate=null) {
   const cutoffDate=String(cutoff).slice(0,10);
-  const row=await env.DB.prepare(`
+  const row=startDate?{min_date:startDate}:await env.DB.prepare(`
     SELECT MIN(race_date) AS min_date
     FROM races INDEXED BY idx_races_date
     WHERE race_date < ?
@@ -79,7 +79,7 @@ async function raceDateShards(env, cutoff) {
   while(cursor<horizon){
     const next=new Date(Date.UTC(cursor.getUTCFullYear(),cursor.getUTCMonth()+RACE_PRIOR_SHARD_MONTHS,1));
     shards.push({
-      startDate:cursor.toISOString().slice(0,10),
+      startDate:startDate&&cursor.toISOString().slice(0,10)<startDate?startDate:cursor.toISOString().slice(0,10),
       endDate:next.toISOString().slice(0,10)
     });
     cursor=next;
@@ -285,6 +285,7 @@ function normalizedEntropy(values) {
 }
 
 function rowMatchesLevel(row, context, level) {
+  if(context.exportPopulationStartDate&&!context.trackId)return false;
   if (level.includes('track') && row.trackId !== context.trackId) return false;
   if (level.includes('method') && row.method !== context.method) return false;
   if (level.includes('distance') && row.distanceBucket !== context.distanceBucket) return false;
@@ -292,36 +293,38 @@ function rowMatchesLevel(row, context, level) {
   return true;
 }
 
-async function loadRaceFieldSizesShard(env, shard) {
+async function loadRaceFieldSizesShard(env, shard, trackIds=null) {
   const { results } = await env.DB.prepare(`
     SELECT r.id AS race_id,
       SUM(CASE WHEN re.scratched = 0 THEN 1 ELSE 0 END) AS active_field_size
-    FROM races r INDEXED BY idx_races_date
+    FROM races r INDEXED BY ${trackIds?'idx_races_track_date':'idx_races_date'}
     JOIN race_entries re INDEXED BY idx_entries_race ON re.race_id = r.id
     WHERE r.race_date >= ? AND r.race_date < ?
+      ${trackIds?'AND r.track_id IN ('+placeholders(trackIds)+')':''}
     GROUP BY r.id
     ORDER BY r.id
-  `).bind(shard.startDate, shard.endDate).all();
+  `).bind(shard.startDate, shard.endDate, ...(trackIds||[])).all();
   return new Map((results || []).map((row) => [String(row.race_id), Number(row.active_field_size || 0)]));
 }
 
-async function loadRacePriorRowsShard(env, shard, cutoff, fieldSizes) {
+async function loadRacePriorRowsShard(env, shard, cutoff, fieldSizes, trackIds=null) {
   const { results } = await env.DB.prepare(`
     SELECT r.id AS race_id, r.track_id, r.race_date, r.start_method, r.distance_m,
       r.race_name, r.main_class, r.class_flags_json,
       re.id AS race_entry_id, re.actual_lane, re.start_tier, re.handicap_m,
       rr.placing, rr.gallop, rr.source_record_id, sr.fetched_at AS source_observed_at
-    FROM races r INDEXED BY idx_races_date
+    FROM races r INDEXED BY ${trackIds?'idx_races_track_date':'idx_races_date'}
     JOIN race_entries re INDEXED BY idx_entries_race ON re.race_id = r.id
     JOIN race_results rr ON rr.race_entry_id = re.id
     JOIN source_records sr ON sr.id = rr.source_record_id
     WHERE r.race_date >= ? AND r.race_date < ?
+      ${trackIds?'AND r.track_id IN ('+placeholders(trackIds)+')':''}
       AND re.scratched = 0
       AND rr.result_status = 'official'
       AND sr.fetched_at <= ?
       AND COALESCE(r.scheduled_start_at, r.race_date || 'T23:59:59.999Z') < ?
     ORDER BY r.race_date, r.id, re.actual_lane, re.id
-  `).bind(shard.startDate, shard.endDate, cutoff, cutoff).all();
+  `).bind(shard.startDate, shard.endDate, ...(trackIds||[]), cutoff, cutoff).all();
 
   return (results || []).map((row) => ({
     raceId:String(row.race_id),
@@ -340,18 +343,19 @@ async function loadRacePriorRowsShard(env, shard, cutoff, fieldSizes) {
   }));
 }
 
-async function loadRacePropositionsShard(env, shard, cutoff) {
+async function loadRacePropositionsShard(env, shard, cutoff, trackIds=null) {
   const { results } = await env.DB.prepare(`
     SELECT rpf.id, rpf.race_id, rpf.parse_status, rpf.facts_json, rpf.observed_at
-    FROM races r INDEXED BY idx_races_date
+    FROM races r INDEXED BY ${trackIds?'idx_races_track_date':'idx_races_date'}
     JOIN race_proposition_facts rpf ON rpf.race_id = r.id
     JOIN source_records sr ON sr.id = rpf.source_record_id
     WHERE r.race_date >= ? AND r.race_date < ?
+      ${trackIds?'AND r.track_id IN ('+placeholders(trackIds)+')':''}
       AND rpf.parser_version = ?
       AND julianday(rpf.observed_at) <= julianday(?)
       AND julianday(sr.fetched_at) <= julianday(?)
     ORDER BY rpf.race_id, julianday(rpf.observed_at) DESC, rpf.id DESC
-  `).bind(shard.startDate, shard.endDate, RACE_PROPOSITION_PARSER_VERSION, cutoff, cutoff).all();
+  `).bind(shard.startDate, shard.endDate, ...(trackIds||[]), RACE_PROPOSITION_PARSER_VERSION, cutoff, cutoff).all();
 
   const byRace = new Map();
   for (const row of results || []) {
@@ -661,12 +665,13 @@ function buildProvenance(context, targetProposition) {
       minEffectiveSampleSize: RACE_PRIOR_POLICY.minEffectiveSampleSize,
       priorEquivalentSampleSize: RACE_PRIOR_POLICY.priorEquivalentSampleSize,
       resultPopulationSource: 'official_race_results_as_of',
+      ...(context.exportPopulationStartDate?{populationScope:'selected_track_only',populationStartDate:context.exportPopulationStartDate}:{}),
       positionOutcomePriors: false
     }
   });
 }
 
-async function buildRaceContextsBatch(env, targets, requested) {
+async function buildRaceContextsBatch(env, targets, requested, options={}) {
   const uniqueTargets=[...new Map(targets.map((target)=>[target.race_id,target])).values()];
   const contextRows=[];
   for (const target of uniqueTargets) {
@@ -683,6 +688,12 @@ async function buildRaceContextsBatch(env, targets, requested) {
       propositionSignature:propositionSignature(targetProposition)
     };
     context.hierarchy=availableHierarchy(context);
+    if(options.standaloneRoundExport){
+      context.exportPopulationStartDate=new Date(Date.parse(cutoff)-365*86400000).toISOString().slice(0,10);
+      // Do not present a selected-track-only population as national/global.
+      context.hierarchy=context.trackId?context.hierarchy.filter(level=>level.includes('track')):['global'];
+      if(!context.hierarchy.length)context.hierarchy=['track'];
+    }
     contextRows.push({target,context,targetProposition});
   }
 
@@ -695,7 +706,8 @@ async function buildRaceContextsBatch(env, targets, requested) {
   const out=new Map();
   for(const [cutoff,items] of groups){
     const contexts=items.map((item)=>item.context);
-    const shards=await raceDateShards(env,cutoff);
+    const trackIds=options.standaloneRoundExport?[...new Set(contexts.map(context=>context.trackId).filter(Boolean))]:null;
+    const shards=trackIds?.length===0?[]:await raceDateShards(env,cutoff,options.standaloneRoundExport?contexts[0].exportPopulationStartDate:null);
     const aggregatePartsByRace=new Map(contexts.map((context)=>[context.raceId,[]]));
     const shapePartsByRace=new Map(contexts.map((context)=>[context.raceId,[]]));
     const specificRowsByRace=new Map(contexts.map((context)=>[context.raceId,[]]));
@@ -705,9 +717,9 @@ async function buildRaceContextsBatch(env, targets, requested) {
       // matching, grouping and shape aggregation happens deterministically in
       // the Worker. This avoids the production CPU resets caused by GROUP BY,
       // COUNT(DISTINCT) and repeated CTE scans over historical populations.
-      const fieldSizes=await loadRaceFieldSizesShard(env,shard);
-      const rows=await loadRacePriorRowsShard(env,shard,cutoff,fieldSizes);
-      const propositionByRace=await loadRacePropositionsShard(env,shard,cutoff);
+      const fieldSizes=await loadRaceFieldSizesShard(env,shard,trackIds);
+      const rows=await loadRacePriorRowsShard(env,shard,cutoff,fieldSizes,trackIds);
+      const propositionByRace=await loadRacePropositionsShard(env,shard,cutoff,trackIds);
 
       for(const context of contexts){
         const part=deriveRaceContextShard(context,rows,propositionByRace);
@@ -731,7 +743,7 @@ async function buildRaceContextsBatch(env, targets, requested) {
   return out;
 }
 
-function buildPack(target, requested, shared) {
+function buildPack(target, requested, shared, options={}) {
   const { context, levels, specificRows, shapeLevels, targetProposition } = shared;
   const raceType = context.raceTypeSignature;
   const proposition = context.propositionSignature;
@@ -768,6 +780,27 @@ function buildPack(target, requested, shared) {
   });
 
   const basePriorOptions = { directLevel, allowedLevels: context.hierarchy };
+  if(options.standaloneRoundExport&&!shared.startingPositionByRaceType) {
+    const ladder=row=>row.raceTypeSignature?.split('|').includes('lane_ladder')||parseJson(row.propositionSignature,{})?.is_lane_ladder===true;
+    const groups={
+      all_comparable_starts:specificRows,
+      classified_lane_ladder:specificRows.filter(ladder),
+      other_or_unclassified:specificRows.filter(row=>!ladder(row))
+    };
+    const byPosition=rows=>{
+      const positions=new Map();
+      for(const row of rows) {
+        if(row.actualLane==null)continue;
+        const key=JSON.stringify([row.actualLane,row.startTier,row.handicapM]);
+        if(!positions.has(key))positions.set(key,[]);
+        positions.get(key).push(row);
+      }
+      return [...positions.values()].map(items=>({actual_lane:items[0].actualLane,start_tier:items[0].startTier,handicap_m:items[0].handicapM,...aggregateRows(items,'direct_position_context')}));
+    };
+    shared.startingPositionByRaceType={scope:directLevel,period_start_date:context.exportPopulationStartDate,as_of:context.cutoff,
+      note:'Direct comparable population; other_or_unclassified may include unrecognized lane ladder races. No pooled backoff in these counts.',
+      groups:Object.fromEntries(Object.entries(groups).map(([key,rows])=>[key,{overall:aggregateRows(rows,key),positions:byPosition(rows)}]))};
+  }
   return Object.freeze({
     contractVersion: RACE_PRIOR_CONTRACT_VERSION,
     featureVersion: RACE_PRIOR_FEATURE_VERSION,
@@ -794,17 +827,18 @@ function buildPack(target, requested, shared) {
       starting_position: positionPriors(specificRows, levels, positionTarget, context.hierarchy),
       shape: shapePriors(shapeLevels, context.hierarchy)
     }),
+    ...(options.standaloneRoundExport?{starting_position_by_race_type:shared.startingPositionByRaceType}:{}),
     provenance: buildProvenance(context, targetProposition)
   });
 }
 
-export async function buildRacePriorsV1ForEntries(env, raceEntryIds, asOf) {
+export async function buildRacePriorsV1ForEntries(env, raceEntryIds, asOf, options={}) {
   if (!env?.DB) throw new Error('DB is not configured');
   if (!Array.isArray(raceEntryIds)) throw new Error('raceEntryIds must be an array');
   const ids = [...new Set(raceEntryIds.filter(Boolean).map(String))];
   if (!ids.length) return new Map();
   const requested = instant(asOf);
   const targets = await loadTargets(env, ids);
-  const sharedByRace = await buildRaceContextsBatch(env, targets, requested);
-  return new Map(targets.map((target) => [target.race_entry_id, buildPack(target, requested, sharedByRace.get(target.race_id))]));
+  const sharedByRace = await buildRaceContextsBatch(env, targets, requested,options);
+  return new Map(targets.map((target) => [target.race_entry_id, buildPack(target, requested, sharedByRace.get(target.race_id),options)]));
 }
