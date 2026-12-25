@@ -169,10 +169,16 @@ async function runBrowser(path,width,browser){
   assert.equal(await evaluate('window.__qaExportCalls.length'),1);
   for(const name of readdirSync(downloads).filter(name=>name.endsWith('.json')))assert.equal(readFileSync(join(downloads,name),'utf8'),'{"synthetic":true}');
   console.log(JSON.stringify({width,...data,automaticDownloadSaved:true,localRetrySaved:true,exportRequests:1}));
- }finally{cdp?.close();chrome.kill();await new Promise(resolve=>{if(chrome.exitCode!==null||launchError)resolve();else{chrome.once('exit',resolve);setTimeout(resolve,3000).unref()}})}
+ }finally{
+  // Ask Chromium to exit normally so subprocesses flush and close their
+  // profile files before the temporary directory is removed.
+  if(cdp){try{await Promise.race([cdp.send('Browser.close'),sleep(1500)])}catch{}cdp.close()}
+  if(chrome.exitCode===null&&!launchError)chrome.kill();
+  await new Promise(resolve=>{if(chrome.exitCode!==null||launchError)resolve();else{chrome.once('exit',resolve);setTimeout(resolve,3000).unref()}});
+ }
 }
 try{
  const path=join(dir,'index.html');writeFileSync(path,html);
  const browser=process.env.CHROME_BIN||'google-chrome';
  for(const width of [375,1280])await runBrowser(path,width,browser);
-}finally{rmSync(dir,{recursive:true,force:true});}
+}finally{rmSync(dir,{recursive:true,force:true,maxRetries:12,retryDelay:200});}
