@@ -362,3 +362,72 @@ test('D1 Step 1 handles a full 128-entry round without truncation, market leakag
   assert.equal(pack.files.some((file) => file.content.includes('wide_xlabs_future')),false);
   for (const file of pack.files) assert.equal(findAnalysisPackMarketLeaks(file.payload).length,0);
 });
+
+test('standalone round export covers all 128 starters and verified history/market without registering anything', async () => {
+  const { buildRoundDataExport } = await import('../src/round-data-export.js');
+  const { env, db, d1Metrics } = createTestEnv();
+  seedWideStep1Round(db);
+  db.prepare("UPDATE game_rounds SET game_type='V86' WHERE id='wide_round'").run();
+  db.prepare("INSERT INTO betting_snapshots (id,game_round_id,leg_number,race_entry_id,captured_at,bet_percent,market_rank,source_record_id) VALUES ('export-ok','wide_round',1,'wide_entry_1','2099-02-01T11:10:00Z',42,1,'wide_official'),('export-after','wide_round',1,'wide_entry_1','2099-02-01T11:15:00Z',99,1,'wide_official_future')").run();
+  db.prepare("INSERT INTO odds_snapshots (id,race_entry_id,captured_at,market_type,odds,source_record_id) VALUES ('export-win','wide_entry_1','2099-02-01T11:15:00Z','win',3.2,'wide_official')").run();
+  const result=await buildRoundDataExport(env,'wide_round',{asOf:'2099-02-01T11:30:00Z'});
+  const data=JSON.parse(result.content);
+  const entries=data.sports.legs.flatMap(leg=>leg.entries);
+  assert.equal(data.sports.legs.length,8);
+  assert.equal(entries.length,128);
+  assert.equal(new Set(entries.map(entry=>entry.race_entry_id)).size,128);
+  assert.ok(entries.every(entry=>entry.current_facts.horse.name&&entry.relevant_history.length===1&&entry.horse_form_index&&entry.stored_history_context.last_12_months.starts===1));
+  assert.equal(entries[0].current_facts.actual_lane,1);
+  assert.equal(data.market.betting[0].latest.market_ownership_percent,42);
+  assert.equal(data.market.betting[0].snapshot_count,1);
+  assert.equal(data.market.odds[0].latest.odds,3.2);
+  assert.ok(data.sports.legs.every(leg=>leg.starting_position_by_race_type));
+  const metric=entries[0].features.performance.families.capacity.metrics.best_relevant_xlabs_last400_km_seconds;
+  assert.equal(metric.value,71);
+  const fields=data.reading_guide.evidence_envelope.fields;
+  const meta=Object.fromEntries(fields.map((key,i)=>[key,data.evidence_catalog[metric.evidence_ref][i]]));
+  assert.equal(meta.sample_size,1);assert.equal(meta.evidence_level,'B');
+  const sourceIndices=entries[0].features.performance.families.capacity.provenance.source_refs.catalog_indices;
+  assert.ok(sourceIndices.length>0&&sourceIndices.every(index=>data.source_ref_catalog[index].source_record_id));
+  assert.equal(data.sports.person_form_scope.start_date,'2098-02-01');
+  assert.equal(Object.values(data.sports.track_contexts)[0].population_scope.national_baseline_included,false);
+  assert.equal(Object.keys(data.sports.driver_form_sport).length,128);
+  assert.equal(Object.keys(data.sports.trainer_form).length,128);
+  assert.equal(Object.keys(data.market.driver_form_with_historical_market).length,128);
+  const { getCalendarYearPersonFormsBatch, getCalendarYearDetailForm }=await import('../src/entity-detail-calendar-statistics.js');
+  const opts={asOfDate:'2099-02-01',asOfInstant:'2099-02-01T11:30:00Z',year:2099,formAcrossYears:true,formTargetDate:'2099-02-01'};
+  for(const [role,id] of [['drivers','wide_driver_1'],['trainers','wide_trainer_1']]){
+    const single=await getCalendarYearDetailForm(env,role,id,opts);
+    const batch=await getCalendarYearPersonFormsBatch(env,role,[id],opts);
+    assert.deepEqual(batch.get(id),single.formLast);
+  }
+  assert.equal(Object.keys(data.sports.track_contexts).length,1);
+  assert.ok(!result.content.includes('wide_editorial'));
+  assert.ok(!result.content.includes('current_signals'));
+  assert.ok(!result.content.includes('system_policy'));
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM analysis_entry_form_snapshots').get().n,0);
+  assert.equal(d1Metrics.runs||0,0);
+  assert.equal(result.metrics.rowsWritten,0);
+  assert.ok(result.metrics.statements<450);
+  assert.equal(result.bytes,new TextEncoder().encode(result.content).byteLength);
+  console.info('standalone wide fixture', JSON.stringify({bytes:result.bytes,...result.metrics}));
+});
+
+test('standalone V75 and GS75 exports contain all seven legs, including scratches, and reject closed round',async()=>{
+  const {buildRoundDataExport}=await import('../src/round-data-export.js');
+  for(const type of ['V75','GS75']){
+    const {db,env}=createTestEnv();
+    seedAsOfRound(db);
+    db.prepare('UPDATE game_rounds SET game_type=? WHERE id=?').run(type,'round_d1');
+    db.prepare('DELETE FROM game_legs WHERE game_round_id=? AND leg_number=8').run('round_d1');
+    db.prepare("UPDATE normalized_observations SET fields_json=json_set(fields_json,'$.scratched',json('true')) WHERE id='obs_entry_7'").run();
+    const result=await buildRoundDataExport(env,'round_d1',{asOf:'2099-01-02T11:30:00Z'});
+    const output=JSON.parse(result.content);
+    assert.equal(output.round.game_type,type);
+    assert.equal(output.sports.legs.length,7);
+    assert.equal(output.sports.legs[6].entries[0].current_facts.scratched,true);
+    assert.equal(output.sports.legs[6].entries[0].features,null);
+    assert.equal(output.sports.legs[6].entries[0].horse_form_index,null);
+    await assert.rejects(buildRoundDataExport(env,'round_d1',{asOf:'2099-01-02T12:00:00Z'}),/round_closed/);
+  }
+});

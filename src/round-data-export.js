@@ -1,0 +1,292 @@
+import { collectPreMarketAnalysisDataV3, assertAnalysisPackMarketBlind } from './analysis-pack-v3.js';
+import { loadMarketDeadlineV3, loadVerifiedMarketRowsV3 } from './analysis-market-pack-v3.js';
+import { getCalendarYearHorseFormsBatch, getCalendarYearPersonFormsBatch } from './entity-detail-calendar-statistics.js';
+import { isActiveGameType, isSupportedGameDate } from './game-types.js';
+import { firstLegStartSql } from './analysis-round-time.js';
+import { swedenDateKey } from './statistics/core.js';
+
+export const ROUND_EXPORT_PATH = '/app/api/round-export';
+export const ROUND_EXPORT_LIMITS = Object.freeze({
+  advisoryRows:250_000, rowsRead:1_000_000, statements:900, durationMs:45_000, bytes:20*1024*1024
+});
+
+class ExportError extends Error {
+  constructor(code,status) { super(code); this.code=code; this.status=status; }
+}
+
+// The only capability exposed to the collectors is read-only SQL. Serialize
+// even Promise.all calls so a failed budget check also cancels queued reads.
+// D1 bills scanned rows, not just returned rows; each completed statement
+// reports its actual scan count. A single query may cross the ceiling.
+export function boundedExportReader(db, limits=ROUND_EXPORT_LIMITS, now=Date.now) {
+  const started=now();
+  const metrics={rowsRead:0,rowsWritten:0,statements:0,d1DurationMs:0};
+  let tail=Promise.resolve(), stopped=false;
+  function stop(code='export_cost_limit') {
+    stopped=true;
+    throw new ExportError(code,429);
+  }
+  function check() {
+    if(stopped||metrics.rowsRead>=limits.rowsRead||metrics.statements>=limits.statements||now()-started>=limits.durationMs) stop();
+  }
+  function execute(sql,bindings,first,column) {
+    const job=tail.then(async()=>{
+      check();
+      metrics.statements++;
+      try {
+        const statement=db.prepare(first?'SELECT * FROM ('+sql+') AS export_first LIMIT 1':sql);
+        const result=await (bindings.length?statement.bind(...bindings):statement).all();
+        const meta=result?.meta;
+        if(!meta||!Number.isSafeInteger(meta.rows_read)||meta.rows_read<0||!Number.isSafeInteger(meta.rows_written)||meta.rows_written<0) stop('export_usage_unavailable');
+        metrics.rowsRead+=meta.rows_read;
+        metrics.rowsWritten+=meta.rows_written;
+        metrics.d1DurationMs+=Number.isFinite(meta.duration)?meta.duration:0;
+        if(metrics.rowsWritten!==0) stop('export_read_only_violation');
+        if(metrics.rowsRead>limits.rowsRead||now()-started>=limits.durationMs) stop();
+        if(!first)return result;
+        const row=result.results?.[0]??null;
+        if(row===null||column===undefined)return row;
+        if(!Object.hasOwn(row,column))throw new Error('D1 column not found');
+        return row[column];
+      } catch(error) {
+        stopped=true;
+        throw error;
+      }
+    });
+    tail=job.catch(()=>{});
+    return job;
+  }
+  function prepare(sql) {
+    // All SQL is authored in the existing application; user input is bound.
+    // No run/batch/raw/exec, writable CTEs or multiple statements allowed.
+    const normalized=String(sql).trim().replace(/;\s*$/,'');
+    const withoutLiterals=normalized.replace(/'(?:''|[^'])*'/g,"''");
+    if(!/^(SELECT|WITH)\b/i.test(normalized)||/;|\b(?:INSERT|UPDATE|DELETE|REPLACE|CREATE|DROP|ALTER|ATTACH|DETACH|PRAGMA|VACUUM|REINDEX)\b/i.test(withoutLiterals)) {
+      stopped=true;
+      throw new ExportError('export_read_only_violation',503);
+    }
+    function bound(bindings) {
+      return Object.freeze({bind:(...values)=>bound(values),all:()=>execute(normalized,bindings,false),first:(column)=>execute(normalized,bindings,true,column)});
+    }
+    return bound([]);
+  }
+  return {env:{DB:Object.freeze({prepare})},metrics,finish:async()=>{await tail;},stop:()=>{stopped=true;},elapsed:()=>now()-started};
+}
+
+const PLAYER_PROFILE = Object.freeze({
+  language:'sv',
+  principles:[
+    'Börja med sportslig bedömning utan att låta streck eller odds styra rankingen. Väg sedan den egna vinstchansen mot marknaden. En välgrundad favorit får vara stark; tvinga inte fram skrällar eller jämna ut skillnader.',
+    'Kapacitet, klass, motståndets kvalitet, form och prestationer i rätt sammanhang väger tungt. Bedöm både topprestationer och återkommande nivå, inte bara resultatraden. Hög startpoäng är en positiv statistisk signal om hårdhet/kapacitet, inte ett direkt fartmått.',
+    'Spårtrappa: hög intjäning och härdning är viktiga fördelar. Loppen körs ofta annorlunda än vanliga autolopp; spår 6–8 kan ha relativt bättre utfall än i andra autolopp. Kontrollera alltid proposition, jämförbar population, faktisk bana och urval; behandla inte detta som en universell spårbonus.',
+    'Voltstart: faktisk volt och spår, springspår, tillägg, startförmåga och galopprisk är viktiga. Skilj startnummer från faktiskt spår och jämför inom relevant startmetod, distans, bantyp och proposition.',
+    'Ston kan ha svårare mot valacker och hingstar; unga hästar (2–4 år) kan ha svårare mot äldre. Åldersskillnaden är ofta mindre påtaglig i slutet av kalenderåret. Pröva mot individuell mognad, klass, köns-/åldersvillkor och jämförbara prestationer; ingen fast schablon eller automatisk nedgradering.',
+    'Värdera loppbild: spetschans, position, tempo, överpace, ryggar, dödens och beroende av ett specifikt scenario. Använd uppmätt X-Labs-fart, avslutning, positionsförändring och extra distans där täckning finns. Skilj faktisk prestation från hypotetisk loppbild.',
+    'Väg kuskens och tränarens aktuella form, relevant kontext, kombinationen med hästen, utrustning, vila, galoppmönster och banans geometri/utfall. Kontextnära statistik med tillräckligt urval väger mer än breda genomsnitt; dubbelräkna inte korrelerade mått.',
+    'Saknade värden betyder okänt, inte noll eller negativt. Ange osäkerhet, stickprov och täckning. Använd inte råa procentsatser från små urval som säkra sannolikheter och hitta inte på uppgifter.'
+  ]
+});
+
+
+const EVIDENCE_FIELDS=Object.freeze(['evidence_source','evidence_level','sample_size','relevant_sample_size','coverage','confidence','as_of','feature_version']);
+// Keep the actual metric value readable beside an indexed metadata tuple.
+// Repeated identical sample/coverage/provenance metadata is stored once,
+// losslessly, without copying a second full round-sized object in memory.
+function evidenceEncoding() {
+  const catalog=[],refs=new Map(),sourceCatalog=[],sourceIndices=new Map();
+  function replacer(_key,value) {
+    if(_key==='source_refs'&&Array.isArray(value)&&value.length&&value.every(ref=>ref&&typeof ref==='object'&&typeof ref.source_record_id==='string')){
+      return {catalog_indices:value.map(ref=>{
+        const signature=JSON.stringify(ref);
+        if(!sourceIndices.has(signature)){sourceIndices.set(signature,sourceCatalog.length);sourceCatalog.push(ref);}
+        return sourceIndices.get(signature);
+      })};
+    }
+    if(!value||typeof value!=='object'||Array.isArray(value))return value;
+    if(value.contract_version==='kentaurai-evidence-v1'&&Object.hasOwn(value,'value')&&EVIDENCE_FIELDS.every(key=>Object.hasOwn(value,key))) {
+      const tuple=EVIDENCE_FIELDS.map(key=>value[key]);
+      const signature=JSON.stringify(tuple);
+      if(!refs.has(signature)){refs.set(signature,catalog.length);catalog.push(tuple);}
+      const extras=Object.fromEntries(Object.entries(value).filter(([key])=>key!=='contract_version'&&key!=='value'&&!EVIDENCE_FIELDS.includes(key)));
+      return {value:value.value,evidence_ref:refs.get(signature),...extras};
+    }
+    return value;
+  }
+  return {catalog,sourceCatalog,replacer};
+}
+
+async function startPointsForHorses(env,ids,asOf) {
+  const values=new Map();
+  for(let i=0;i<ids.length;i+=48) {
+    const group=ids.slice(i,i+48);
+    const {results}=await env.DB.prepare(`
+      WITH ranked AS (
+        SELECT p.horse_id,p.points,p.observed_at,p.race_entry_id,p.source_record_id,
+          ROW_NUMBER() OVER(PARTITION BY p.horse_id ORDER BY julianday(p.observed_at) DESC,p.id DESC) rn
+        FROM horse_start_points p JOIN source_records sr ON sr.id=p.source_record_id
+        WHERE p.horse_id IN (${group.map(()=>'?').join(',')})
+          AND sr.source_type='official_provider' AND sr.quality_status='normalized_verified_subset'
+          AND julianday(p.observed_at)<=julianday(?) AND julianday(sr.fetched_at)<=julianday(?)
+      ) SELECT horse_id,points,observed_at,race_entry_id,source_record_id FROM ranked WHERE rn=1
+    `).bind(...group,asOf,asOf).all();
+    for(const {horse_id,...row} of results)values.set(horse_id,row);
+  }
+  return values;
+}
+
+async function officialRaceConditions(env,roundId,asOf) {
+  const {results}=await env.DB.prepare(`
+    SELECT c.race_id,c.track_status,c.temperature_c,c.wind_mps,c.wind_direction,c.precipitation_mm,
+      sr.fetched_at AS observed_at,c.source_record_id
+    FROM race_conditions c JOIN game_legs gl ON gl.race_id=c.race_id
+    JOIN source_records sr ON sr.id=c.source_record_id
+    WHERE gl.game_round_id=? AND sr.source_type='official_provider'
+      AND sr.quality_status='normalized_verified_subset' AND julianday(sr.fetched_at)<=julianday(?)
+  `).bind(roundId,asOf).all();
+  return new Map(results.map(({race_id,...row})=>[race_id,row]));
+}
+
+function marketSeries(rows, odds=false) {
+  const groups=new Map();
+  for(const row of rows) {
+    const key=JSON.stringify([row.race_entry_id,odds?row.market_type:'streck']);
+    if(!groups.has(key))groups.set(key,{race_entry_id:row.race_entry_id,leg_number:row.leg_number,
+      ...(odds?{market_type:row.market_type}:{}),snapshots:[]});
+    groups.get(key).snapshots.push(odds?{captured_at:row.captured_at,odds:row.odds}:{captured_at:row.captured_at,market_ownership_percent:row.market_ownership_percent,market_rank:row.market_rank});
+  }
+  return [...groups.values()].map(group=>{
+    group.snapshots.sort((a,b)=>Date.parse(a.captured_at)-Date.parse(b.captured_at));
+    return {...group,opening:group.snapshots[0],latest:group.snapshots.at(-1),snapshot_count:group.snapshots.length};
+  });
+}
+
+export async function buildRoundDataExport(env,roundId,{asOf=new Date().toISOString(),limits=ROUND_EXPORT_LIMITS}={}) {
+  const reader=boundedExportReader(env.DB,limits);
+  let ok=false,failureCode=null;
+  try {
+    const ro=reader.env;
+    const round=await ro.DB.prepare(`SELECT gr.id,gr.game_type,gr.round_date,gr.status,gr.bet_stop_at,gr.scheduled_start_at,${firstLegStartSql()} AS first_leg_start FROM game_rounds gr WHERE gr.id=? LIMIT 1`).bind(roundId).first();
+    if(!round||!isActiveGameType(round.game_type)||!isSupportedGameDate(round.game_type,round.round_date))throw new ExportError('export_round_not_found',404);
+    const deadline=await loadMarketDeadlineV3(ro,roundId,asOf);
+    if([deadline.deadline_at,round.bet_stop_at,round.scheduled_start_at,round.first_leg_start].some(value=>value&&Date.parse(asOf)>=Date.parse(value)))throw new ExportError('export_round_closed',409);
+    const collected=await collectPreMarketAnalysisDataV3(ro,roundId,{asOf,standaloneRoundExport:true});
+    const ids=[...new Set(collected.legs.flatMap(leg=>leg.entries.filter(entry=>entry.current_facts.analysis_eligible).map(entry=>entry.horse_id)).filter(Boolean))];
+    const date=swedenDateKey(new Date(collected.asOf));
+    const formOptions={asOfDate:date,asOfInstant:collected.asOf,year:Number(date.slice(0,4)),
+      raceScope:'all',startMethod:'all',distanceGroup:'all',formAcrossYears:true,formTargetDate:round.round_date};
+    const forms=await getCalendarYearHorseFormsBatch(ro,ids,formOptions);
+    const eligible=collected.legs.flatMap(leg=>leg.entries.filter(entry=>entry.current_facts.analysis_eligible));
+    const personFormStartDate=new Date(Date.parse(collected.asOf)-365*86400000).toISOString().slice(0,10);
+    const personFormOptions={...formOptions,minRaceDate:personFormStartDate};
+    const driverForms=await getCalendarYearPersonFormsBatch(ro,'drivers',eligible.map(entry=>entry.current_facts.driver.id),personFormOptions);
+    const trainerForms=await getCalendarYearPersonFormsBatch(ro,'trainers',eligible.map(entry=>entry.current_facts.trainer.id),personFormOptions);
+    const startPoints=await startPointsForHorses(ro,[...new Set(collected.legs.flatMap(leg=>leg.entries.map(entry=>entry.horse_id)).filter(Boolean))],collected.asOf);
+    const conditions=await officialRaceConditions(ro,roundId,collected.asOf);
+    // Deduplicate repeated track/method/distance context without dropping any
+    // evidence. Entry IDs are the common key across sports and market.
+    const trackContexts={}, trackKeys=new Map();
+    const seen=new Set();
+    const legs=collected.legs.map(leg=>{
+      let trackContextId=null;
+      if(leg.track_analysis) {
+        const key=JSON.stringify(leg.track_analysis);
+        if(!trackKeys.has(key)){trackKeys.set(key,'track_context_'+(trackKeys.size+1));trackContexts[trackKeys.get(key)]=leg.track_analysis;}
+        trackContextId=trackKeys.get(key);
+      }
+      const {track_analysis,...other}=leg;
+      return {...other,race:{...other.race,conditions:conditions.get(other.race.race_id)||null},track_context_id:trackContextId,entries:leg.entries.map(entry=>{
+        if(seen.has(entry.race_entry_id))throw new ExportError('export_duplicate_entry',503);
+        seen.add(entry.race_entry_id);
+        const {current_signals,...facts}=entry;
+        return {...facts,official_start_points:startPoints.get(entry.horse_id)||null,horse_form_index:entry.current_facts.analysis_eligible?(forms.get(entry.horse_id)||null):null};
+      })};
+    });
+    // Keep the market-dependent portion of the driver's UI score out of sports.
+    const sports={as_of:collected.asOf,track_contexts:trackContexts,legs,person_form_scope:{start_date:personFormStartDate,max_starts:30,as_of:collected.asOf},
+      driver_form_sport:Object.fromEntries([...driverForms].map(([id,form])=>[id,{version:form.version,score:form.marketBlindScore,used_starts:form.usedStarts,requested_starts:form.requestedStarts}])),
+      trainer_form:Object.fromEntries([...trainerForms].map(([id,form])=>[id,{version:form.version,score:form.score,used_starts:form.usedStarts,requested_starts:form.requestedStarts,components:form.components}]))};
+    assertAnalysisPackMarketBlind(sports);
+    const market=await loadVerifiedMarketRowsV3(ro,roundId,deadline.cutoff);
+    const betting=marketSeries(market.betting.filter(row=>seen.has(row.race_entry_id)));
+    const odds=marketSeries(market.odds.filter(row=>seen.has(row.race_entry_id)),true);
+    const encoding=evidenceEncoding();
+    const payload={
+      contract_version:'kentaurai-round-data-export-v1',
+      generated_at:asOf,
+      data_mode:env.PREVIEW_DATA_MODE==='synthetic'?'synthetic_preview':'verified_stored_data',
+      round:collected.round,
+      reading_guide:{
+        sport_first:'Read sports before market. One shared file is not a technically blinded analysis.',
+        joins:'race_entry_id joins sports and market; track_context_id refers to sports.track_contexts. Driver/trainer Form tables are keyed by participant ID. Driver Form with historical market expectation belongs to market; sports includes its results-only score.',
+        missing:'null means unknown; empty arrays mean no qualifying stored rows. Counts/coverage refer to eligible stored evidence, not necessarily complete careers.',
+        units:'SEK; distances in metres; rates usually 0–1, market_ownership_percent 0–100; raw provider fields retain provider units; use unit metadata where present.',
+        provenance:'As-of official stored observations and derived features; no live refresh. Scratched entries remain in start lists but have no analysis features.',
+        evidence_envelope:{contract_version:'kentaurai-evidence-v1',representation:'A metric with evidence_ref retains its value inline, and resolves its other evidence fields from evidence_catalog[evidence_ref] (zero-based index) using the following ordered field names. Other properties remain named fields.',fields:EVIDENCE_FIELDS},
+        source_refs:'When source_refs contains catalog_indices, resolve each zero-based index in source_ref_catalog. Empty source_refs arrays remain empty.',
+        population_scope:'Track and race-prior comparisons use the selected track and latest 365 days; national comparisons are not calculated. Person Form uses up to 30 starts in the same recent 365-day window. Full horse-specific stored history aggregates are unaffected.',
+        history:'Full stored safe-history aggregates and selected relevant individual starts, not an unrestricted career database dump. Current/previous calendar-year scopes follow the round date. Age is the latest official reported age with its observation timestamp.'
+      },
+      player_profile:PLAYER_PROFILE,
+      sports,
+      market:{...deadline,driver_form_with_historical_market:Object.fromEntries([...driverForms].map(([id,form])=>[id,{version:form.version,score:form.score,used_starts:form.usedStarts,requested_starts:form.requestedStarts,components:form.components}])),source_quality:'normalized_verified_subset',betting,odds,
+        coverage:{entries:seen.size,with_betting:new Set(betting.map(row=>row.race_entry_id)).size,with_odds:new Set(odds.map(row=>row.race_entry_id)).size}},
+      coverage:{source_families:collected.sourceFamilyCoverage,source_freshness:collected.sourceFreshness,warnings:collected.warnings,
+        feature_versions:collected.featureVersions,parser_versions:collected.parserVersions,reconstruction_versions:collected.reconstructionVersions,evidence_contract:collected.evidenceContractVersion},
+      evidence_catalog:encoding.catalog,source_ref_catalog:encoding.sourceCatalog
+    };
+    const content=JSON.stringify(payload,encoding.replacer);
+    if(content.length>limits.bytes)throw new ExportError('export_file_too_large',413);
+    const bytes=new TextEncoder().encode(content).byteLength;
+    if(bytes>limits.bytes)throw new ExportError('export_file_too_large',413);
+    if(reader.elapsed()>=limits.durationMs)throw new ExportError('export_cost_limit',429);
+    ok=true;
+    return {content,bytes,filename:'kentaurai-'+round.game_type+'-'+String(round.round_date).replace(/[^0-9-]/g,'')+'.json',metrics:{...reader.metrics}};
+  } catch(error) {
+    failureCode=error instanceof ExportError?error.code:'export_data_unavailable';
+    throw error;
+  } finally {
+    reader.stop();
+    await reader.finish();
+    const safetyStop=['export_cost_limit','export_read_only_violation','export_usage_unavailable','export_file_too_large'].includes(failureCode);
+    console.info(JSON.stringify({event:'d1_cost_operation',operation:'round_data_export',...reader.metrics,durationMs:reader.elapsed(),safetyStop,safetyWarning:reader.metrics.rowsRead>limits.advisoryRows,ok,...(failureCode?{failureCode}:{})}));
+  }
+}
+
+// A per-isolate single-flight and cooldown complement the authenticated UI.
+// No distributed rate limit or database writes are introduced.
+let busy=false,lastStartedAt=0;
+function errorResponse(code,status) {
+  return new Response(JSON.stringify({error:code}),{status,headers:{'content-type':'application/json; charset=utf-8','cache-control':'no-store','x-content-type-options':'nosniff',...(status===429?{'retry-after':'30'}:{})}});
+}
+export async function handleRoundDataExport(request,env) {
+  if(request.method!=='GET')return errorResponse('method_not_allowed',405);
+  const url=new URL(request.url);
+  const keys=[...url.searchParams.keys()];
+  const id=url.searchParams.get('round_id');
+  if(keys.length!==1||keys[0]!=='round_id'||!id||id.length>240||/[\x00-\x1f\x7f]/.test(id))return errorResponse('invalid_round_id',400);
+  const fetchSite=request.headers.get('sec-fetch-site');
+  if((fetchSite&&fetchSite!=='same-origin')||request.headers.get('x-kentaurai-export')!=='1')return errorResponse('forbidden',403);
+  if(busy||Date.now()-lastStartedAt<30_000)return errorResponse('export_busy',429);
+  busy=true;
+  lastStartedAt=Date.now();
+  try {
+    // Reuse the already configured limiter under a distinct key, not the
+    // login counter. Fail closed if production's protection is unavailable.
+    if(typeof env.APP_LOGIN_RATE_LIMITER?.limit==='function') {
+      let decision;
+      try{decision=await env.APP_LOGIN_RATE_LIMITER.limit({key:'kentaurai-round-data-export'});}
+      catch{return errorResponse('export_rate_limit_unavailable',503);}
+      if(decision?.success!==true)return errorResponse('export_busy',429);
+    }else if(env.PREVIEW_DATA_MODE!=='synthetic')return errorResponse('export_rate_limit_unavailable',503);
+    const result=await buildRoundDataExport(env,id);
+    return new Response(result.content,{headers:{
+      'content-type':'application/json; charset=utf-8','content-disposition':'attachment; filename="'+result.filename+'"',
+      'cache-control':'private, no-store','x-content-type-options':'nosniff',
+      'x-export-rows-read':String(result.metrics.rowsRead)
+    }});
+  } catch(error) {
+    if(error instanceof ExportError)return errorResponse(error.code,error.status);
+    console.warn('round data export unavailable',error?.step1Stage||'collection');
+    return errorResponse('export_data_unavailable',503);
+  } finally {busy=false;}
+}

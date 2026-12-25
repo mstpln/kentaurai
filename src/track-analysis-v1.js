@@ -198,7 +198,7 @@ async function loadScenarioRows(env, { trackId = null, countryCode = null, exclu
       SELECT re.id AS race_entry_id,re.actual_lane,r.id AS race_id,r.track_id,r.race_date,
         ${canonicalStartMethodSql()} AS start_method,r.distance_m,rr.placing
       FROM tracks t
-      JOIN races r ON r.track_id=t.id
+      JOIN races r ${trackId&&startDate?'INDEXED BY idx_races_track_date':''} ON r.track_id=t.id
       JOIN race_entries re INDEXED BY idx_entries_race ON re.race_id=r.id
       JOIN race_results rr ON rr.race_entry_id=re.id
       LEFT JOIN source_records rrs ON rrs.id=rr.source_record_id
@@ -280,7 +280,7 @@ async function loadPositionRows(env, { trackId = null, countryCode = null, exclu
       SELECT re.id AS race_entry_id,re.actual_lane,re.start_tier,re.handicap_m,
         r.id AS race_id,r.track_id,r.race_date,${canonicalStartMethodSql()} AS start_method,r.distance_m
       FROM tracks t
-      JOIN races r ON r.track_id=t.id
+      JOIN races r ${trackId&&startDate?'INDEXED BY idx_races_track_date':''} ON r.track_id=t.id
       JOIN race_entries re INDEXED BY idx_entries_race ON re.race_id=r.id
       JOIN race_results rr ON rr.race_entry_id=re.id
       LEFT JOIN source_records rrs ON rrs.id=rr.source_record_id
@@ -355,7 +355,7 @@ async function loadEarly500Rows(env, { trackId = null, countryCode = null, exclu
       SELECT re.id AS race_entry_id,r.id AS race_id,r.track_id,r.race_date,
         ${canonicalStartMethodSql()} AS start_method,r.distance_m,rr.placing
       FROM tracks t
-      JOIN races r ON r.track_id=t.id
+      JOIN races r ${trackId&&startDate?'INDEXED BY idx_races_track_date':''} ON r.track_id=t.id
       JOIN race_entries re INDEXED BY idx_entries_race ON re.race_id=r.id
       JOIN race_results rr ON rr.race_entry_id=re.id
       LEFT JOIN source_records rrs ON rrs.id=rr.source_record_id
@@ -387,10 +387,11 @@ async function loadEarly500Rows(env, { trackId = null, countryCode = null, exclu
   }));
 }
 
-async function loadLaneOutcomeRows(env, trackId, { startMethod, distanceGroup, asOf }) {
+async function loadLaneOutcomeRows(env, trackId, { startMethod, distanceGroup, asOf, startDate=null }) {
   const conditions=['r.track_id = ?','re.scratched = 0','re.actual_lane BETWEEN 1 AND 8',"rr.result_status = 'official'"];
   const bindings=[trackId];
   appendContextConditions(conditions,bindings,{startMethod,distanceGroup,asOf});
+  appendDateShardConditions(conditions,bindings,startDate,null);
   if(asOf){
     conditions.push('rr.source_record_id IS NOT NULL');
     conditions.push('julianday(rrs.fetched_at) <= julianday(?)');
@@ -399,8 +400,7 @@ async function loadLaneOutcomeRows(env, trackId, { startMethod, distanceGroup, a
   const {results}=await env.DB.prepare(`
     SELECT r.id AS race_id,r.race_date,${canonicalStartMethodSql()} AS start_method,
       re.actual_lane,rr.placing
-    FROM race_entries re
-    JOIN races r ON r.id=re.race_id
+    FROM ${startDate?'races r INDEXED BY idx_races_track_date JOIN race_entries re INDEXED BY idx_entries_race ON re.race_id=r.id':'race_entries re JOIN races r ON r.id=re.race_id'}
     JOIN race_results rr ON rr.race_entry_id=re.id
     LEFT JOIN source_records rrs ON rrs.id=rr.source_record_id
     WHERE ${conditions.join(' AND ')}
@@ -415,10 +415,11 @@ async function loadLaneOutcomeRows(env, trackId, { startMethod, distanceGroup, a
 function sampleStatus(races) { return races>=25?'normal':races>=10?'limited':'sparse'; }
 function contextLabel(method,distance) { return `${method==='auto'?'Autostart':method==='volt'?'Voltstart':'Alla startmetoder'}, ${distance==='all'?'alla distanser':distance+' m'}`; }
 
-async function loadEligibleCoverageCounts(env, trackId, { startMethod, distanceGroup, asOf }) {
+async function loadEligibleCoverageCounts(env, trackId, { startMethod, distanceGroup, asOf, startDate=null }) {
   const conditions=['r.track_id = ?','re.scratched = 0',"rr.result_status = 'official'"];
   const bindings=[trackId];
   appendContextConditions(conditions,bindings,{startMethod,distanceGroup,asOf});
+  appendDateShardConditions(conditions,bindings,startDate,null);
   if(asOf){
     conditions.push('rr.source_record_id IS NOT NULL');
     conditions.push('julianday(rrs.fetched_at) <= julianday(?)');
@@ -433,8 +434,7 @@ async function loadEligibleCoverageCounts(env, trackId, { startMethod, distanceG
       ) THEN 1 ELSE 0 END) AS lane_starts,
       COUNT(DISTINCT CASE WHEN rr.placing=1 THEN r.id END) AS winner_races,
       COUNT(DISTINCT CASE WHEN rr.placing=1 THEN re.id END) AS winner_entries
-    FROM race_entries re
-    JOIN races r ON r.id=re.race_id
+    FROM ${startDate?'races r INDEXED BY idx_races_track_date JOIN race_entries re INDEXED BY idx_entries_race ON re.race_id=r.id':'race_entries re JOIN races r ON r.id=re.race_id'}
     JOIN race_results rr ON rr.race_entry_id=re.id
     LEFT JOIN source_records rrs ON rrs.id=rr.source_record_id
     WHERE ${conditions.join(' AND ')}
@@ -448,14 +448,14 @@ async function loadEligibleCoverageCounts(env, trackId, { startMethod, distanceG
   };
 }
 
-async function countScenarioRaces(env, trackId, { startMethod, distanceGroup, asOf }) {
+async function countScenarioRaces(env, trackId, { startMethod, distanceGroup, asOf, startDate=null }) {
   const conditions=['rp.classification_version = ?','r.track_id = ?','re.scratched = 0',"rr.result_status = 'official'"];
   const bindings=[XLABS_TRIP_CLASSIFICATION_VERSION,trackId];
-  appendContextConditions(conditions,bindings,{startMethod,distanceGroup,asOf}); appendAsOfSourceConditions(conditions,bindings,{asOf});
+  appendContextConditions(conditions,bindings,{startMethod,distanceGroup,asOf});
+  appendDateShardConditions(conditions,bindings,startDate,null); appendAsOfSourceConditions(conditions,bindings,{asOf});
   const row=await env.DB.prepare(`WITH ranked AS (
     SELECT r.id AS race_id,rp.race_entry_id,ROW_NUMBER() OVER (PARTITION BY rp.race_entry_id ORDER BY julianday(sr.fetched_at) DESC,rp.id DESC) AS row_number
-    FROM race_positions rp JOIN source_records sr ON sr.id=rp.source_record_id JOIN race_entries re ON re.id=rp.race_entry_id
-    JOIN races r ON r.id=re.race_id JOIN race_results rr ON rr.race_entry_id=re.id LEFT JOIN source_records rrs ON rrs.id=rr.source_record_id
+    FROM ${startDate?'races r INDEXED BY idx_races_track_date JOIN race_entries re INDEXED BY idx_entries_race ON re.race_id=r.id JOIN race_positions rp INDEXED BY idx_positions_entry ON rp.race_entry_id=re.id JOIN source_records sr ON sr.id=rp.source_record_id':'race_positions rp JOIN source_records sr ON sr.id=rp.source_record_id JOIN race_entries re ON re.id=rp.race_entry_id JOIN races r ON r.id=re.race_id'} JOIN race_results rr ON rr.race_entry_id=re.id LEFT JOIN source_records rrs ON rrs.id=rr.source_record_id
     WHERE ${conditions.join(' AND ')}) SELECT COUNT(DISTINCT race_id) AS races FROM ranked WHERE row_number=1`).bind(...bindings).first();
   return Number(row?.races||0);
 }
@@ -473,7 +473,7 @@ async function resolveAnalysisBasis(env,trackId,selected) {
   }
   let fallback={startMethod:selected.startMethod,distanceGroup:selected.distanceGroup,backoffLevel:'exact',races:selectedRaces};
   for (const candidate of candidates) {
-    const races=await countScenarioRaces(env,trackId,{...candidate,asOf:selected.asOf});
+    const races=await countScenarioRaces(env,trackId,{...candidate,asOf:selected.asOf,startDate:selected.startDate});
     fallback={...candidate,races};
     if (races>=10) break;
   }
@@ -705,9 +705,10 @@ export async function getTrackAnalysisV1(env,trackIdValue,options={}){
   if(!env?.DB)throw new Error('DB is not configured');const trackId=String(trackIdValue||'').trim();if(!trackId)return null;const track=await loadTrack(env,trackId);if(!track)return null;
   const startMethod=normalizeTrackAnalysisStartMethod(options.startMethod??'all'),distanceGroup=normalizeTrackAnalysisDistanceGroup(options.distanceGroup??'all'),asOf=options.asOf==null?null:new Date(options.asOf).toISOString();
   const populationCache=options.populationCache instanceof Map?options.populationCache:null;
-  const resolved=await resolveAnalysisBasis(env,trackId,{startMethod,distanceGroup,asOf});
-  const selectedContext={startMethod,distanceGroup,asOf};
-  const basisContext={startMethod:resolved.startMethod,distanceGroup:resolved.distanceGroup,asOf};
+  const exportStartDate=options.standaloneRoundExport&&asOf?new Date(Date.parse(asOf)-365*86400000).toISOString().slice(0,10):null;
+  const resolved=await resolveAnalysisBasis(env,trackId,{startMethod,distanceGroup,asOf,startDate:exportStartDate});
+  const selectedContext={startMethod,distanceGroup,asOf,startDate:exportStartDate};
+  const basisContext={startMethod:resolved.startMethod,distanceGroup:resolved.distanceGroup,asOf,startDate:exportStartDate};
   const sameBasis=resolved.backoffLevel==='exact';
   async function positionFamilies(context){
     // Check the exact track first. A blank track cannot use national baseline
@@ -718,7 +719,7 @@ export async function getTrackAnalysisV1(env,trackIdValue,options={}){
       loadScenarioRows(env,{trackId,...context}),
       loadEarly500Rows(env,{trackId,...context})
     ]);
-    if(!track.country_code || (!exactPos.length && !exactScen.length && !exactEarly.length)){
+    if(exportStartDate || !track.country_code || (!exactPos.length && !exactScen.length && !exactEarly.length)){
       return {exactPos,baselinePos:[],exactScen,baselineScen:[],exactEarly,baselineEarly:[]};
     }
     const requested={position:exactPos.length>0,scenario:exactScen.length>0,early:exactEarly.length>0};
@@ -797,6 +798,7 @@ export async function getTrackAnalysisV1(env,trackIdValue,options={}){
     track:{id:track.id,name:track.canonical_name,country_code:track.country_code||null},
     selection:{start_method:startMethod,distance_group:distanceGroup},
     selected_sample:selectedSample,
+    ...(exportStartDate?{population_scope:{track_only:true,start_date:exportStartDate,as_of:asOf,national_baseline_included:false}}:{}),
     analysis_basis:basis,
     track_context:trackContext,
     start_position_100m:{checkpoint_m:100,role:'supporting_start_signal',quality_scope:'complete_field_rank_only',sections:exactStart100Sections},

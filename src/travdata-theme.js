@@ -224,7 +224,7 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
 .skeleton,.p1-loading-line,.entity-detail-bootstrap-skeleton,.entity-detail-loading,.trend-loading{
   background:linear-gradient(90deg,#EDF1F9,#E1E7F4,#EDF1F9)!important;background-size:200% 100%!important
 }
-.p1-modal-backdrop{background:rgba(10,0,71,.36)!important}
+.p1-modal-backdrop,.p1-export-confirm::backdrop{background:rgba(10,0,71,.36)!important}
 .settings-code,.json-block{background:#EEF2FA!important;border-color:#DCE2F0!important;color:#2E3454!important}
 .settings-alert-badge{border-color:#F5F7FC!important}
 .p1-synthetic-banner{color:#0070F3!important}

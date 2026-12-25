@@ -1,3 +1,3 @@
 release=kentaurai-v0.6.0
-source_main=53d724c41de78553096b0665d18c42ffc689502d
-release_nonce=2026-12-18-pr406-pr407-wrangler-history-continuation
+source_main=6f8eb7872a4ab64d08bef7d70bcb7ef6e746e859
+release_nonce=2026-12-25-standalone-round-export
