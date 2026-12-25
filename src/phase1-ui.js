@@ -373,11 +373,11 @@ async function exportActiveRound(round,dialog,state){
  if(!round||activeRound!==round||round.source!=='live'||roundExportBusy){state.failed();state.close();return}
  roundExportBusy=true;syncRoundExportButton();
  const status=document.getElementById('p1-round-export-status');if(status)status.textContent='';
- dialog.innerHTML='<h2 id="p1-export-confirm-title">'+roundExportIcon+'Exporterar omgång</h2><p id="p1-export-confirm-description">Sammanställer data för samtliga lopp och hästar.</p><progress class="p1-export-progress" max="1" aria-label="Exportförlopp"></progress><p class="p1-export-progress-note" data-p1-export-progress-note role="status" aria-live="polite">Export pågår – vänta en stund.</p>';
+ dialog.innerHTML='<h2 id="p1-export-confirm-title">'+roundExportIcon+'Exporterar omgång</h2><p id="p1-export-confirm-description">Sammanställer data för samtliga lopp och hästar.</p><progress class="p1-export-progress" max="1" aria-label="Exportförlopp"></progress><p class="p1-export-progress-note" data-p1-export-progress-note role="status" aria-live="polite">Export pågår – det kan ta upp till cirka tre minuter.</p>';
  dialog.setAttribute('aria-busy','true');
  const progress=dialog.querySelector('progress'),note=dialog.querySelector('[data-p1-export-progress-note]');
  const controller=new AbortController();
- const timeout=setTimeout(()=>controller.abort(),150000);
+ const timeout=setTimeout(()=>controller.abort(),210000);
  try{
   const response=await fetch('/app/api/round-export?round_id='+encodeURIComponent(round.id),{method:'GET',credentials:'same-origin',cache:'no-store',headers:{'x-kentaurai-export':'1'},signal:controller.signal});
   if(!response.ok){

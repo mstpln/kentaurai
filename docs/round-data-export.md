@@ -41,8 +41,8 @@ polling/retry. No additional binding, database migration, provider calls,
 cache storage, system registration, or D1 writes. Read operations use a
 restricted D1 facade; a completed statement's actual D1 metadata counts
 against the ceiling and further reads stop immediately when over budget.
-Statements are serialized to prevent a burst of queued reads. A documented D1 queue-full overload rejection may retry the same unexecuted statement at most three times across the entire export, with 1 s, 2.5 s and 5 s waits; each attempt counts against the statement and time budgets. An ambiguous quota, rate limit, timeout or unknown error never retries. Missing usage metadata fails closed. Limits: advisory log at over 250,000 reads;
-stop over 4,000,000 reads, at most 900 statements, 120 seconds, 20 MiB JSON.
+Statements are serialized to prevent a burst of queued reads. A documented D1 queue-full overload rejection may retry the same unexecuted statement at most six times across the entire export, with 1 s, 2.5 s, 5 s, 8 s, 12 s and 16 s waits; each attempt counts against the statement and time budgets. An ambiguous quota, rate limit, timeout or unknown error never retries. Missing usage metadata fails closed. Limits: advisory log at over 250,000 reads;
+stop over 4,000,000 reads, at most 900 statements, 180 seconds, 20 MiB JSON.
 An individual statement can overshoot the read ceiling. These are
 per-request safeguards, not an account-wide spending cap. The existing
 rate-limit binding is reused with a separate constant key (8/minute under
@@ -64,3 +64,5 @@ by the receiving assistant. The exact file size depends on stored evidence
 and market snapshot coverage.
 
 A release explicitly marked `round_export_verify=required` temporarily enables a deployment-bound, 15-minute aggregate-only verification of the fixed Solvalla V75 round on 2026-12-26. It exercises normal app authentication and the real deployed export handler; the internal session never leaves the Worker. It uses exactly one export invocation, the unchanged export meter, and one indexed round lookup. It verifies all 17 sections, coverage counts, zero writes and the complete byte stream, and fails release verification if any section is incomplete. No raw file or credential is returned or logged. An unmarked release or expired capability cannot authorize verification.
+
+The production 26 December V75 verification completed at 113.791 s with three D1 overload retries, 2,597,326 rows read, and zero writes. Only the application's wall-clock deadline is extended from 120 to 180 seconds, with a matching 210-second browser/release timeout and six globally bounded queue-full retries. This is not a Cloudflare plan, CPU limit, row budget or statement-budget increase; successful statements are still never retried, and each retry attempt counts against the same 900-statement ceiling.

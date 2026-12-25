@@ -482,7 +482,7 @@ jobs:
           denied="$(curl --silent --show-error --max-time 10 --output /dev/null --write-out '%{http_code}' "$WORKER_URL/v1/diagnostics/round-export")"
           test "$denied" = 401
           # One invocation only. No automatic retry of this metered DB operation.
-          status="$(curl --silent --show-error --max-time 150 --output "$report" --write-out '%{http_code}' -H "Authorization: Bearer $(<"$token_file")" "$WORKER_URL/v1/diagnostics/round-export")"
+          status="$(curl --silent --show-error --max-time 210 --output "$report" --write-out '%{http_code}' -H "Authorization: Bearer $(<"$token_file")" "$WORKER_URL/v1/diagnostics/round-export")"
           REPORT_FILE="$report" REPORT_STATUS="$status" node scripts/verify-production-round-export-report.mjs
 
       - name: Verify private horse-card raw source parity when required

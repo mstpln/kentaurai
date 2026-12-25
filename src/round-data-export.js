@@ -8,7 +8,7 @@ import { getOfficialPersonAnnualSnapshotsAsOf } from './import/official-snapshot
 
 export const ROUND_EXPORT_PATH = '/app/api/round-export';
 export const ROUND_EXPORT_LIMITS = Object.freeze({
-  advisoryRows:250_000, rowsRead:4_000_000, statements:900, durationMs:120_000, bytes:20*1024*1024
+  advisoryRows:250_000, rowsRead:4_000_000, statements:900, durationMs:180_000, bytes:20*1024*1024
 });
 
 class ExportError extends Error {
@@ -19,7 +19,7 @@ class ExportError extends Error {
 // even Promise.all calls so a failed budget check also cancels queued reads.
 // D1 bills scanned rows, not just returned rows; each completed statement
 // reports its actual scan count. A single query may cross the ceiling.
-const OVERLOAD_BACKOFF_MS=Object.freeze([1000,2500,5000]);
+const OVERLOAD_BACKOFF_MS=Object.freeze([1000,2500,5000,8000,12000,16000]);
 // D1 documents this as a queue-full rejection, before a query can run. Do
 // not retry timeout, generic HTTP 429, CPU, billing, or unknown errors: those
 // may have consumed unmetered work. Completed statements are never retried.
