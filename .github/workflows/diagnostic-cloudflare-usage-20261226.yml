@@ -1,0 +1,36 @@
+name: Audit recent Cloudflare usage (read-only)
+on:
+  push:
+    branches:
+      - 'diagnostic/cloudflare-usage-20261226'
+    paths:
+      - '.github/workflows/diagnostic-cloudflare-usage-20261226.yml'
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
+        with:
+          node-version: 22
+      - name: Query account usage and last 28 complete UTC dates (no database writes)
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_USAGE_API_TOKEN: ${{ secrets.CLOUDFLARE_USAGE_API_TOKEN }}
+        run: node .github/diagnostics/usage-audit.mjs
+      - name: Read indexed morning run records only
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          report="$RUNNER_TEMP/kentaurai-morning-audit.json"
+          trap 'rm -f "$report"' EXIT
+          npx --yes wrangler@4.176.0 d1 execute kentaurai --remote --json --command "SELECT substr(started_at,1,10) AS day,status,json_extract(metadata_json,'$.recoveryAttempted') AS recovery,json_extract(metadata_json,'$.safety.stopped') AS stopped,json_extract(metadata_json,'$.safety.metrics') AS total,json_extract(metadata_json,'$.parts') AS parts FROM import_runs INDEXED BY idx_import_runs_scheduled_orchestrator_started WHERE source_type='scheduled_orchestrator' AND started_at>=strftime('%Y-%m-%dT00:00:00','now','-28 days') ORDER BY started_at DESC LIMIT 40;" > "$report"
+          REPORT_FILE="$report" node .github/diagnostics/morning-audit.mjs
