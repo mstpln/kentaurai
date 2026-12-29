@@ -76,6 +76,7 @@ import {
 } from './storage-cleanup-audit.js';
 import { getAutomationControl, getCloudflareUsage } from './settings-drift.js';
 import { MORNING_STAGE_BUDGETS, MORNING_RUN_BUDGET, evaluateWorkloadPressure, morningStageDecision } from './morning-budget.js';
+import { morningFailureReason, morningFailureCounts, morningStageError, morningPartWithPreviousAttempt } from './morning-recovery.js';
 
 import { NORMALIZATION_CONTINUATION_CRON, runDailyLiveNormalization, withLiveNormalizationLease, recordMorningCapture, runMorningPromotions, readMorningNormalization } from './morning-normalization.js';
 
@@ -841,7 +842,10 @@ async function runScheduledPart(name, env, fn) {
     return { name, ok: true, result: observed.value, cost: observed.metrics, safetyStop: observed.safetyStop };
   } catch (error) {
     console.error(error);
-    return { name, ok: false, error: String(error.message).slice(0, 1000), cost: error.costSafety?.metrics || null, safetyStop: Boolean(error.costSafety?.safetyStop) };
+    const details = error.morningDetails;
+    return { name, ok: false, error: String(error.message).slice(0, 1000), cost: error.costSafety?.metrics || null, safetyStop: Boolean(error.costSafety?.safetyStop),
+      ...(details?.failureCounts ? { failureCounts: details.failureCounts } : {}),
+      ...(name === 'live_capture_morning' && details?.captureRetryPlan ? { captureRetryPlan: details.captureRetryPlan } : {}) };
   }
 }
 
@@ -951,7 +955,9 @@ export async function runDailyOfficialIncremental(env, scheduledTime, runBatch =
     if (!attempted) break;
   }
   if (failures.length) {
-    throw new Error(`${failures.length} bounded official daily batch(es) failed`);
+    throw morningStageError(`${failures.length} bounded official daily batch(es) failed`, {
+      failureCounts: morningFailureCounts(failures.map(morningFailureReason))
+    });
   }
   return {
     lookbackDays: jobs.lookbackDays,
@@ -1155,7 +1161,7 @@ export async function handleScheduled(controller, env, options = {}) {
 
   async function record(part) {
     const existingIndex = parts.findIndex(value => value.name === part.name);
-    if (existingIndex >= 0) parts[existingIndex] = part;
+    if (existingIndex >= 0) parts[existingIndex] = morningPartWithPreviousAttempt(part, parts[existingIndex]);
     else parts.push(part);
     applyRunSafetyResult(safety, part.name, part);
     await checkpoint();
@@ -1216,8 +1222,10 @@ export async function handleScheduled(controller, env, options = {}) {
     await runStage('post_race_settlement', observedEnv => runPostRaceSettlementBatch(observedEnv));
     await runStage('manual_system_settlement', observedEnv => settleNextTravdataManualSystems(observedEnv));
     await runStage('xlabs_daily_incremental', observedEnv => runDailyXlabsIncremental(observedEnv, controller.scheduledTime));
+    const failedCapture = parts.find(part => part.name === 'live_capture_morning' && part.ok === false);
     await runStage('live_capture_morning', observedEnv => captureUpcomingOfficialGames(observedEnv, controller.scheduledTime, {
-      includeToday:true, daysAhead: 6, onCapture:(gameId,captured)=>recordMorningCapture(observedEnv,day,gameId,captured)
+      includeToday:true, daysAhead: 6, retryPlan:failedCapture?.captureRetryPlan,
+      onCapture:(gameId,captured)=>recordMorningCapture(observedEnv,day,gameId,captured)
     }));
     await runStage('live_normalize_morning', observedEnv => runLiveNormalizationMorning(observedEnv, controller.scheduledTime || Date.now()));
   } else {
