@@ -91,11 +91,24 @@ export async function markOfficialRaceSourceGap(env, sourceRecordId, gap) {
     if (Number.isInteger(gap[field])) metadata.sourceGap[field] = gap[field];
   }
 
+  const expectedMetadata = JSON.stringify(metadata);
   const result = await env.DB.prepare(`
     UPDATE source_records
     SET quality_status = ?, metadata_json = ?
     WHERE id = ? AND source_type = 'official_provider'
-  `).bind(OFFICIAL_SOURCE_GAP_QUALITY, JSON.stringify(metadata), id).run();
-  if (Number(result.meta?.changes ?? 0) !== 1) throw new Error('official source gap status was not persisted');
+  `).bind(OFFICIAL_SOURCE_GAP_QUALITY, expectedMetadata, id).run();
+  // D1 can count the revision-fence trigger's update as well as this row.
+  // As with snapshot writes, a nonstandard change count requires exact
+  // persisted-row proof, not a weaker >=1 check or a disabled fence.
+  if (result?.meta?.changes !== 1) {
+    const stored = await env.DB.prepare(`
+      SELECT quality_status, metadata_json FROM source_records
+      WHERE id = ? AND source_type = 'official_provider' LIMIT 1
+    `).bind(id).first();
+    if (stored?.quality_status !== OFFICIAL_SOURCE_GAP_QUALITY
+        || stored.metadata_json !== expectedMetadata) {
+      throw new Error('official source gap status was not persisted');
+    }
+  }
   return { sourceRecordId: id, qualityStatus: OFFICIAL_SOURCE_GAP_QUALITY, gap: metadata.sourceGap };
 }
