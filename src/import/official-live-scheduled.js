@@ -4,6 +4,7 @@ import { markOfficialRaceSourceGap, officialGameSourceGap } from './official-sou
 import { finishImportRun, startImportRun } from './common.js';
 import { getGameLegCount } from '../game-types.js';
 import { classifyCalendarGameSport } from './official-sport.js';
+import { captureRetryPlan, captureRetryScope, retryVerifiedGames, morningFailureReason, morningFailureCounts, morningStageError } from '../morning-recovery.js';
 
 const DEFAULT_DAYS_AHEAD = 6;
 const AUTO_NORMALIZE_SOURCE_TYPE = 'official_live_normalize_auto';
@@ -113,7 +114,9 @@ export async function captureUpcomingOfficialGames(env, scheduledTime, options =
   if (!env.DB) throw new Error('DB is not configured');
   if (!env.RAW_BUCKET?.get || !env.RAW_BUCKET?.put) throw new Error('RAW_BUCKET read/write access is not configured');
   const includeToday = options.includeToday !== false;
-  const dates = scheduledLiveDates(scheduledTime, { includeToday, daysAhead: options.daysAhead ?? DEFAULT_DAYS_AHEAD });
+  const horizon = scheduledLiveDates(scheduledTime, { includeToday, daysAhead: options.daysAhead ?? DEFAULT_DAYS_AHEAD });
+  const scope = captureRetryScope(horizon, options.retryPlan);
+  const dates = horizon.filter(date => scope.has(date));
   const run = await startImportRun(env, 'official_live_scheduled_capture', {
     mode: includeToday ? 'morning' : 'evening',
     dates
@@ -129,10 +132,17 @@ export async function captureUpcomingOfficialGames(env, scheduledTime, options =
       counts.inserted += Number(!calendar.reused);
       counts.skipped += Number(calendar.reused);
       const payload = await loadJsonObject(env, calendar.rawObjectKey, 'official calendar');
-      const games = gameEntriesFromCalendar(payload, date, SCHEDULED_INGESTION_GAME_TYPES, reason => {
+      const verified = gameEntriesFromCalendar(payload, date, SCHEDULED_INGESTION_GAME_TYPES, reason => {
         sportSkips[reason === 'gallop' ? 'gallop' : 'unverified'] += 1;
         counts.skipped += 1;
       });
+      const { games, unresolved } = retryVerifiedGames(verified, scope.get(date));
+      // Revalidate against the new calendar. A missing or no-longer-verified
+      // target is not a successful retry and must not trigger a game fetch.
+      for (const gameId of unresolved) {
+        counts.errors += 1;
+        failures.push({ date, gameId, reason: 'retry_target_unverified' });
+      }
       for (const { id: gameId, raceIds } of games) {
         try {
           const game = await captureGame(env, gameId, {
@@ -145,16 +155,19 @@ export async function captureUpcomingOfficialGames(env, scheduledTime, options =
           if (options.onCapture) await options.onCapture(gameId, game);
         } catch (error) {
           counts.errors += 1;
-          failures.push({ date, gameId, message: String(error.message).slice(0, 300) });
+          failures.push({ date, gameId, reason: morningFailureReason(error) });
         }
       }
     } catch (error) {
       counts.errors += 1;
-      failures.push({ date, message: String(error.message).slice(0, 300) });
+      failures.push({ date, reason: morningFailureReason(error) });
     }
   }
 
-  const aggregateError = failures.length ? new Error(`${failures.length} scheduled live capture operation(s) failed`) : null;
+  const aggregateError = failures.length ? morningStageError(`${failures.length} scheduled live capture operation(s) failed`, {
+    failureCounts: morningFailureCounts(failures.map(failure => failure.reason)),
+    captureRetryPlan: captureRetryPlan(failures)
+  }) : null;
   await finishImportRun(env, run.id, counts, aggregateError);
   if (aggregateError) throw aggregateError;
   return {
