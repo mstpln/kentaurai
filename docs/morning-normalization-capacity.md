@@ -10,6 +10,20 @@ The existing 05:15 and 05:45 **UTC** provider collection/recovery schedules rema
 - Provider boundaries used by the existing scheduled workflows share independent counters and leases for ATG (100 requests/day) and X-Labs (80/day). These are local safety ceilings, not contractual provider allowances. Redirects count. `429` pauses the relevant provider using `Retry-After` or a conservative default; `403` pauses it for 24 hours. An exhausted or unavailable guard fails closed. Authorized manual historical workflows keep their existing separate limits; these are not an account-wide provider quota. No extra collection requests are introduced.
 - Freshness: the receipt ties a morning game to the actual captured source and UTC timestamp. The same source's normalized market, odds and equipment row counts must match the fields actually supplied before marking the source normalized. Source-missing fields stay unknown; the Spel market read does not revive an older percentage when the newest verified game lacks it (legacy sources without a game capture keep their existing fallback). The Settings health panel shows capture/progression counts, source gaps, absent market fields and today's older source pool timestamps. Completion of a promotion indicates the supplied source was processed, not that every statistic exists at the provider. No source fact or timestamp is invented.
 
+## Recovery and failure reporting
+
+The recovery slot retains the preceding attempt's outcome, measured cost and
+sanitized failure category counts in the private orchestrator checkpoint.
+If the primary live capture records a failed calendar or game, the recovery
+slot retries only those calendar dates or games within the original horizon.
+Every game retry requires fresh verified calendar discipline evidence; a
+missing or contradictory target remains unresolved and is not fetched or
+accepted as a successful retry. When an older or interrupted checkpoint has
+no retry plan, the existing bounded recovery behavior is retained. The source
+gap writer verifies exact persisted quality and metadata for nonstandard D1
+change counts, including counts that include revision-fence trigger writes;
+the trigger, source provenance and failure thresholds remain intact.
+
 ## Release verification
 
 Do not deploy without explicit production approval. Apply migration 0078 through the standard reviewed production release. Monitor the next morning's actual captured and normalized rounds, source gaps, completed start-point/statistic promotions, cumulative costs, and provider error/rate-limit counts. A successful synthetic test or deployment does not guarantee real upstream data or that 96 batches fit the available time window. If the cloud usage check is unknown or a resource/time limit is reached, the status remains inspectable and pending work can resume safely on eligible later slots. No paid-plan upgrade or increased Cloudflare billing quota is required by this change.
