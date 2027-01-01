@@ -4,7 +4,7 @@ import { createTestEnv } from './helpers/d1.js';
 import { stableId } from '../src/ids.js';
 import {
   getOfficialHorseSnapshotsAsOf,
-  syncOfficialSnapshotPage,
+  SNAPSHOT_PAGE_MAX_FACTS, syncOfficialSnapshotPage,
   syncOfficialSnapshotsFromSource,
   syncOnePendingOfficialSnapshotSource
 } from '../src/import/official-snapshots.js';
@@ -219,6 +219,30 @@ test('each page limits fact work and canonical lookups even for a 95-horse captu
   assert.equal((await getOfficialHorseSnapshotsAsOf(runtime.env, ['horse-a'], '2026-12-06T00:00:00Z')).get('horse-a').age, null);
 });
 
+test('larger opt-in page remains bounded under D1 trigger-inclusive metadata', async () => {
+  const starts=Array.from({length:95},(_,i)=>({horse:{id:100+i,age:4}}));
+  const f=await fixture({races:[{starts}]});
+  for(let i=1;i<95;i++){
+    f.db.prepare('INSERT INTO horses(id,canonical_name) VALUES(?,?)').run('horse-'+i,'Synthetic Horse '+i);
+    f.db.prepare("INSERT INTO horse_external_ids(horse_id,source_type,external_id) VALUES(?,'official',?)").run('horse-'+i,String(100+i));
+  }
+  activateRevisionFence(f.db);
+  const runtime=d1RuntimeMetadata(f),before=f.d1Metrics.statements;
+  const r=await syncOfficialSnapshotPage(runtime.env,'page-source',{maxFacts:SNAPSHOT_PAGE_MAX_FACTS});
+  assert.equal(r.nextCursor,24);
+  assert.equal(r.counts.horseProfiles,24);
+  assert.equal(runtime.mappings.length,24);
+  assert.equal(runtime.writes.length,48);
+  assert.ok(f.d1Metrics.statements-before<=174,'bounded trigger-aware statement work');
+  assert.equal(r.done,false);
+  assert.equal(f.db.prepare('SELECT COUNT(*) AS n FROM official_snapshot_source_sync').get().n,0);
+  const replay=await syncOfficialSnapshotPage(runtime.env,'page-source',{maxFacts:SNAPSHOT_PAGE_MAX_FACTS});
+  assert.deepEqual(replay,r);
+  const completed=await finishPages(runtime.env,'page-source',{cursor:r.nextCursor,counts:r.counts,maxFacts:SNAPSHOT_PAGE_MAX_FACTS});
+  assert.equal(completed.counts.horseProfiles,95);
+  assert.equal(f.db.prepare('SELECT COUNT(*) AS n FROM official_snapshot_observations').get().n,95);
+});
+
 test('paged skipped counts retain unique-horse and per-person-year full-sync semantics', async () => {
   const body = syntheticPayload();
   body.races[0].starts.push({ horse: {
@@ -274,7 +298,7 @@ test('a replay retains borrowed observations when intervening older captures cha
 test('malformed page inputs and inconsistent cursor counters fail closed', async () => {
   const f = await fixture();
   for (const options of [
-    { cursor: -1 }, { maxFacts: 0 }, { maxFacts: 9 }, { cursor: 1 },
+    { cursor: -1 }, { maxFacts: 0 }, { maxFacts: SNAPSHOT_PAGE_MAX_FACTS + 1 }, { cursor: 1 },
     { counts: { ...ZERO_COUNTS, horseProfiles: '0' } },
     { counts: { ...ZERO_COUNTS, extra: 0 } },
     { counts: { ...ZERO_COUNTS, horseProfiles: 1 } },

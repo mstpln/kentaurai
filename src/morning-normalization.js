@@ -2,7 +2,7 @@ import { observeD1Operation } from './cost-safety.js';
 import { expectedGameObservations } from './import/official-live-chunked.js';
 import { normalizeNextPendingOfficialGame } from './import/official-live-scheduled.js';
 import { syncHorseStartPointsPage } from './import/official-start-points.js';
-import { syncOfficialSnapshotPage } from './import/official-snapshots.js';
+import { SNAPSHOT_PAGE_MAX_FACTS, syncOfficialSnapshotPage } from './import/official-snapshots.js';
 import { getAutomationControl } from './settings-drift.js';
 
 // Four batches per invocation preserve the established Worker execution shape.
@@ -10,7 +10,8 @@ import { getAutomationControl } from './settings-drift.js';
 export const NORMALIZATION_CONTINUATION_CRON = '*/5 6-10 * * *';
 export const NORMALIZATION_CAPACITY = Object.freeze({ normal:64, maximum:96, perRun:4,
   rowsRead:5_000_000, rowsWritten:250_000, reserveReads:250_000, reserveWrites:10_000,
-  maxRunMs:300_000, maxChunkMs:120_000, promotionPages:384, promotionPagesPerRun:8 });
+  maxRunMs:300_000, maxChunkMs:120_000, promotionPages:384, promotionPagesPerRun:8,
+  snapshotFactsPerPage:SNAPSHOT_PAGE_MAX_FACTS });
 const C = NORMALIZATION_CAPACITY;
 const iso = n => new Date(n).toISOString();
 const count = n => Number.isSafeInteger(n) && n >= 0 ? n : null;
@@ -182,7 +183,7 @@ export async function runMorningPromotions(env, scheduledTime, options={}) {
       try {
         observed=await observeD1Operation(env,'morning_cron:promotion_page',async pageEnv=>kind==='start_points'
           ?(options.startPoints||syncHorseStartPointsPage)(pageEnv,id,{cursor})
-          :(options.snapshots||syncOfficialSnapshotPage)(pageEnv,id,{cursor,counts}),
+          :(options.snapshots||syncOfficialSnapshotPage)(pageEnv,id,{cursor,counts,maxFacts:C.snapshotFactsPerPage}),
           {rowsRead:C.reserveReads,rowsWritten:C.reserveWrites,durationMs:C.maxChunkMs});
         const result=observed.value;
         if(!result || (!result.done && (!Number.isInteger(result.nextCursor)||result.nextCursor<=cursor))) throw new Error('promotion cursor did not advance');

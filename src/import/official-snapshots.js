@@ -540,7 +540,9 @@ export async function syncOfficialSnapshotsFromSource(env, sourceRecordId) {
 const SNAPSHOT_COUNT_FIELDS = Object.freeze([
   'horseProfiles', 'horseStats', 'horseRecords', 'personStats', 'skippedUnmapped'
 ]);
-const SNAPSHOT_PAGE_MAX_FACTS = 8;
+// Preserve the established default and historical callers' page size.
+const SNAPSHOT_PAGE_DEFAULT_FACTS = 8;
+export const SNAPSHOT_PAGE_MAX_FACTS = 24;
 
 function snapshotPageCounts(value, cursor) {
   if (value === undefined && cursor === 0) {
@@ -591,14 +593,14 @@ function validateSnapshotPageCheckpoint(tasks, firstHorseTask, cursor, counts) {
 // advanced from the caller's prior checkpoint, never from a partial sync row.
 // Task ordering depends only on the immutable captured payload, before any ID
 // lookup. Incomplete pages stay invisible to readers requiring a complete sync.
-export async function syncOfficialSnapshotPage(env, sourceRecordId, { cursor = 0, counts: checkpointCounts, maxFacts = SNAPSHOT_PAGE_MAX_FACTS } = {}) {
+export async function syncOfficialSnapshotPage(env, sourceRecordId, { cursor = 0, counts: checkpointCounts, maxFacts = SNAPSHOT_PAGE_DEFAULT_FACTS } = {}) {
   if (!env.DB) throw new Error('DB is not configured');
   if (!env.RAW_BUCKET?.get) throw new Error('RAW_BUCKET read access is not configured');
   const id = String(sourceRecordId || '').trim();
   if (!id) throw new Error('source_record_id is required');
   if (!Number.isSafeInteger(cursor) || cursor < 0) throw new Error('official snapshot page cursor is invalid');
   if (!Number.isSafeInteger(maxFacts) || maxFacts < 1 || maxFacts > SNAPSHOT_PAGE_MAX_FACTS) {
-    throw new Error('official snapshot page size must be between 1 and 8');
+    throw new Error(`official snapshot page size must be between 1 and ${SNAPSHOT_PAGE_MAX_FACTS}`);
   }
   const counts = snapshotPageCounts(checkpointCounts, cursor);
   const existingSync = await env.DB.prepare(`
