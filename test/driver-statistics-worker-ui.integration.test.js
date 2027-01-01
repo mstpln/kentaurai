@@ -19,17 +19,24 @@ function seedDriver(db) {
 
 async function authenticatedCookie(env) { return (await createAppSessionCookie(env)).split(';')[0]; }
 
-test('driver statistics routes are private through actual Worker', async () => {
-  const {env,db}=createTestEnv();seedDriver(db);env.APP_PASSWORD='synthetic-app-password-with-high-entropy';
-  const url='https://example.test/app/api/drivers/statistics?period=1y&race_scope=all&race_type=all&breed_type=warmblood&sex=mare&age=6&start_method=all&distance_group=all&volt_lane=all&handicap_m=all&min_starts=all';
-  let response=await worker.fetch(new Request(url),env);assert.equal(response.status,401);
-  const cookie=await authenticatedCookie(env);
-  response=await worker.fetch(new Request(url,{headers:{cookie}}),env);assert.equal(response.status,200);
-  const data=await response.json();assert.equal(data.rankings.highestWinRate[0].id,'driver-d');assert.equal(data.filters.sex,'mare');assert.equal(data.filters.age,6);assert.equal(data.definitions.longshotPercentMax,5);
-  response=await worker.fetch(new Request(url+'&mode=extended',{headers:{cookie}}),env);assert.equal(response.status,200);
-  const extended=await response.json();assert.equal(Object.hasOwn(extended.rankings,'highestWinRate'),false);assert.equal(Object.hasOwn(extended.rankings,'bestAuto'),true);
-  response=await worker.fetch(new Request('https://example.test/app/api/drivers/driver-d/statistics?period=1y&sex=mare&age=6',{headers:{cookie}}),env);assert.equal(response.status,200);
-  const detail=await response.json();assert.equal(detail.summary.winRate,1);assert.equal(detail.driver.id,'driver-d');assert.equal(detail.filters.age,6);
+test('driver statistics routes are private through actual Worker before and after year rollover', async t => {
+  // The horse is born in 2020; filter ages use the Stockholm as-of year.
+  // Freeze each synthetic fixture's date rather than depending on CI wall time.
+  for(const [asOf,age] of [['2026-12-31T12:00:00Z',6],['2027-01-01T12:00:00Z',7]]){
+    await t.test(asOf,async t=>{
+      t.mock.timers.enable({apis:['Date'],now:new Date(asOf)});
+      const {env,db}=createTestEnv();seedDriver(db);env.APP_PASSWORD='synthetic-app-password-with-high-entropy';
+      const url=`https://example.test/app/api/drivers/statistics?period=1y&race_scope=all&race_type=all&breed_type=warmblood&sex=mare&age=${age}&start_method=all&distance_group=all&volt_lane=all&handicap_m=all&min_starts=all`;
+      let response=await worker.fetch(new Request(url),env);assert.equal(response.status,401);
+      const cookie=await authenticatedCookie(env);
+      response=await worker.fetch(new Request(url,{headers:{cookie}}),env);assert.equal(response.status,200);
+      const data=await response.json();assert.equal(data.rankings.highestWinRate[0].id,'driver-d');assert.equal(data.filters.sex,'mare');assert.equal(data.filters.age,age);assert.equal(data.definitions.longshotPercentMax,5);
+      response=await worker.fetch(new Request(url+'&mode=extended',{headers:{cookie}}),env);assert.equal(response.status,200);
+      const extended=await response.json();assert.equal(Object.hasOwn(extended.rankings,'highestWinRate'),false);assert.equal(Object.hasOwn(extended.rankings,'bestAuto'),true);
+      response=await worker.fetch(new Request(`https://example.test/app/api/drivers/driver-d/statistics?period=1y&sex=mare&age=${age}`,{headers:{cookie}}),env);assert.equal(response.status,200);
+      const detail=await response.json();assert.equal(detail.summary.winRate,1);assert.equal(detail.driver.id,'driver-d');assert.equal(detail.filters.age,age);
+    });
+  }
 });
 
 test('driver statistics returns 400 for invalid filters and 404 for missing driver', async () => {
