@@ -47,8 +47,10 @@ export function retryVerifiedGames(games, requested) {
 export function morningFailureReason(error) {
   const message = error?.message;
   if (message === 'official source gap status was not persisted') return 'source_gap_status_not_persisted';
-  if (message === 'official sport check requires trotting races'
-      || message === 'official game sport is unverified'
+  // A contradictory declared discipline is a source conflict, not an
+  // unverified identity or a transient technical failure. Still reject it.
+  if (error?.code === 'OFFICIAL_NON_TROT_DECLARATION' || message === 'official sport check requires trotting races') return 'sport_declaration_conflict';
+  if (message === 'official game sport is unverified'
       || message === 'official game sport race identity is unverified'
       || message === 'official game races differ from verified calendar'
       || message === 'official game races are unverified'

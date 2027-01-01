@@ -36,7 +36,8 @@ test('real capture flow recovers only failed game with fresh calendar proof; mis
   const captured = [];
   let plan;
   await assert.rejects(captureUpcomingOfficialGames(env,time,{daysAhead:1,fetchImpl:primary.fetchImpl,onCapture:id=>captured.push(id)}),error=>{
-    assert.deepEqual(error.morningDetails.failureCounts,{sport_validation:1});
+    assert.deepEqual(error.morningDetails.failureCounts,{sport_declaration_conflict:1});
+    assert.equal(db.prepare("SELECT COUNT(*) n FROM source_records WHERE external_id=?").get(`game:${bad}`).n,0);
     plan = error.morningDetails.captureRetryPlan;
     assert.deepEqual(plan,[{date:day,gameIds:[bad]}]);
     return true;
@@ -51,6 +52,15 @@ test('real capture flow recovers only failed game with fresh calendar proof; mis
     return true;
   });
   assert.deepEqual(invalid.calls,[day]);
+  assert.equal(db.prepare("SELECT COUNT(*) n FROM source_records WHERE external_id=?").get(`game:${bad}`).n,0);
+
+  const stillConflicting = source({conflict:true});
+  await assert.rejects(captureUpcomingOfficialGames(env,time,{daysAhead:1,fetchImpl:stillConflicting.fetchImpl,retryPlan:plan}),error=>{
+    assert.deepEqual(error.morningDetails.failureCounts,{sport_declaration_conflict:1});
+    assert.deepEqual(error.morningDetails.captureRetryPlan,plan);
+    return true;
+  });
+  assert.deepEqual(stillConflicting.calls,[day,bad]);
   assert.equal(db.prepare("SELECT COUNT(*) n FROM source_records WHERE external_id=?").get(`game:${bad}`).n,0);
 
   const recovery = source();

@@ -81,8 +81,8 @@ test('recovery scope retries failed games or failed calendar dates, never succes
 });
 
 test('failure categories and preceding attempt survive recovery without leaking raw details', () => {
-  const reasons = [Error('official source gap status was not persisted'), Error('official sport check requires trotting races'), Error('synthetic unrecognized detail')].map(morningFailureReason);
-  assert.deepEqual(morningFailureCounts(reasons), {source_gap_status_not_persisted:1,sport_validation:1,unclassified:1});
+  const reasons = [Error('official source gap status was not persisted'), Error('official sport check requires trotting races'), Error('official game races differ from verified calendar'), Error('synthetic unrecognized detail')].map(morningFailureReason);
+  assert.deepEqual(morningFailureCounts(reasons), {source_gap_status_not_persisted:1,sport_declaration_conflict:1,sport_validation:1,unclassified:1});
   const failureCounts = {sport_validation:1};
   const error = morningStageError('1 scheduled live capture operation(s) failed', {failureCounts, captureRetryPlan:[{date:dates[0],gameIds:[a]}]});
   assert.equal(Object.keys(error).includes('morningDetails'), false);
