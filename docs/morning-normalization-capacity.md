@@ -10,6 +10,23 @@ The existing 05:15 and 05:45 **UTC** provider collection/recovery schedules rema
 - Provider boundaries used by the existing scheduled workflows share independent counters and leases for ATG (100 requests/day) and X-Labs (80/day). These are local safety ceilings, not contractual provider allowances. Redirects count. `429` pauses the relevant provider using `Retry-After` or a conservative default; `403` pauses it for 24 hours. An exhausted or unavailable guard fails closed. Authorized manual historical workflows keep their existing separate limits; these are not an account-wide provider quota. No extra collection requests are introduced.
 - Freshness: the receipt ties a morning game to the actual captured source and UTC timestamp. The same source's normalized market, odds and equipment row counts must match the fields actually supplied before marking the source normalized. Source-missing fields stay unknown; the Spel market read does not revive an older percentage when the newest verified game lacks it (legacy sources without a game capture keep their existing fallback). The Settings health panel shows capture/progression counts, source gaps, absent market fields and today's older source pool timestamps. Completion of a promotion indicates the supplied source was processed, not that every statistic exists at the provider. No source fact or timestamp is invented.
 
+## Snapshot continuation across UTC days
+
+The primary snapshot stage processes at most one page of 24 facts from the
+current capture under its existing time threshold. Its checkpoint and the
+continuation share the same source ID, counts, cursor, lease and page budget.
+A successful page alone does not establish source completion.
+
+After normalization is idle and current normalized receipts have both
+promotions, pressure-approved continuation slots use spare pages for the
+previous three UTC capture days, oldest first. Match each receipt by game,
+source and fetch time. A separate rolling 72-hour fallback covers normalized
+game sources without a receipt. Active or failed V75 recovery jobs retain
+ownership. No provider fetch, quota change or migration is required.
+Charge work to the execution day and keep freshness on the capture day.
+Outside those windows, a missing completion requires separate review and
+explicit authorization for historical repair.
+
 ## Recovery and failure reporting
 
 The recovery slot retains the preceding attempt's outcome, measured cost and
