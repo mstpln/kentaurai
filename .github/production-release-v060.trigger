@@ -1,3 +1,3 @@
 release=kentaurai-v0.6.0
-source_main=68c6c2a6a25831335bdd00547f5e9fb971dc8c68
-release_nonce=2027-01-02-mounted-trotting
+source_main=37544c19fd6b6bcb192afe64c0a3b9cea3114cce
+release_nonce=2027-01-02-paged-snapshot-recovery
