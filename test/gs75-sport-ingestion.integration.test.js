@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createTestEnv } from './helpers/d1.js';
-import { classifyCalendarGameSport } from '../src/import/official-sport.js';
+import { assertCapturedGameSport, assertCapturedRaceSport, assertNormalizationGameSport, classifyCalendarGameSport } from '../src/import/official-sport.js';
 import { captureGame, captureRace } from '../src/provider/official.js';
 import {
   activeGameIdsFromCalendar, captureUpcomingOfficialGames, normalizeNextPendingOfficialGame
@@ -126,7 +126,9 @@ test('all-gallop, mixed and unknown GS75 never fetch a detailed game or persist 
 test('foreign GS75 trot including monté uses one calendar plus one game and completes 7 legs and 14 starts',async()=>{
   const { env,db }=createTestEnv();
   const calls=[];
-  const result=await capture(env,calls);
+  const details=game();
+  details.races.forEach((race,i)=>{race.sport=i===3?'monté':'trot'});
+  const result=await capture(env,calls,{details});
   assert.deepEqual(result.capturedGameIds,[GAME]);
   assert.equal(calls.length,2,'no extra sport API lookups');
   assert.equal(result.skippedGallopRounds,0);
@@ -220,4 +222,39 @@ test('direct gallop race capture and historical normalization validation are rej
   badGame.races[0].sport='gallop';
   assert.throws(()=>validateOfficialGamePayload(badGame),/trotting races/);
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM source_records').get().n,0);
+});
+
+test('race-level monté is compatible with verified trot and never overrides a conflicting declaration',()=>{
+  const fixture=calendar();
+  fixture.tracks[0].races[1].sport='monté';
+  assert.deepEqual(activeGameIdsFromCalendar(fixture,DATE),[GAME]);
+  const details=game(), ids=details.races.map(r=>r.id);
+  const race=details.races[1];
+  race.sport=' MONTÉ '.normalize('NFD');
+  race.track.sport='trot';
+  assertCapturedRaceSport(race);
+  assertCapturedGameSport(details,ids);
+  assertNormalizationGameSport(details,JSON.stringify({sportCheck:'trot',verifiedCalendarRaceIds:ids}));
+  assert.throws(()=>assertCapturedGameSport(details,ids.slice().reverse()),/differ/);
+  assert.throws(()=>assertCapturedGameSport(details),/unverified/);
+  for (const invalid of ['gallop','unknown','monte','monté mix','',false,{}]) {
+    for (const [sport,trackSport] of [['monté',invalid],[invalid,'trot']]) {
+      race.sport=sport;
+      race.track.sport=trackSport;
+      assert.throws(()=>assertCapturedRaceSport(race,race.id),/trotting/);
+      assert.throws(()=>assertCapturedGameSport(details,ids),/trotting/);
+      assert.throws(()=>assertNormalizationGameSport(details),/trotting/);
+    }
+    fixture.tracks[0].sport=invalid;
+    assert.deepEqual(activeGameIdsFromCalendar(fixture,DATE),[]);
+  }
+});
+
+test('a monté leg cannot mask a gallop leg in the same game',async()=>{
+  const {env,db}=createTestEnv();
+  const details=game();
+  details.races[1].sport='monté';
+  details.races[6].sport='gallop';
+  await assert.rejects(capture(env,[],{details}),e=>e.morningDetails.failureCounts.sport_declaration_conflict===1);
+  assert.equal(db.prepare("SELECT count(*) n FROM source_records WHERE external_id=?").get('game:'+GAME).n,0);
 });

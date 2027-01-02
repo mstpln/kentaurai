@@ -1,12 +1,15 @@
 // ATG sport identifies racing discipline; result.galloped is a separate
 // trotting race result fact, not a galopp-discipline indicator.
-// Monté is trotting, represented as sport='trot'.
+// A trotting track can carry a ridden trotting race (ATG race.sport='monté').
 function sportText(value) {
   return typeof value === 'string' && value.trim() ? value.trim().toLowerCase() : null;
 }
 
 function declaredSports(race) {
-  return [race?.sport, race?.track?.sport].filter(value => value != null);
+  // Map the race discipline only. Keep independent track evidence strict
+  // and preserve the original payload for statistics and provenance.
+  const sport = sportText(race?.sport)?.normalize('NFC') === 'monté' ? 'trot' : race?.sport;
+  return [sport, race?.track?.sport].filter(value => value != null);
 }
 
 export function declaredRaceSport(race) {
