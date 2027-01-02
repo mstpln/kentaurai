@@ -85,3 +85,33 @@ test('older eight-fact checkpoint resumes at the same cursor using larger pages 
   assert.equal((await readMorningFreshness(env,day)).snapshots,1);
   assert.equal(db.prepare('SELECT COUNT(*) n FROM official_snapshot_observations').get().n,totalFacts);
 });
+
+test('primary promotes one bounded page and a later idle morning resumes that exact source',async()=>{
+  const {env,db}=createTestEnv();
+  const {totalFacts}=await denseReceipts(env,db,1);
+  const primary=slot-45*60_000,source='synthetic-source-0';
+  db.prepare('UPDATE morning_normalization_daily SET last_slot=?').run(new Date(primary).toISOString());
+  const first=await runMorningPromotions(env,primary,{...opts,primarySnapshot:true});
+  assert.equal(first.pages,1);
+  assert.equal(first.freshness.snapshots,0);
+  const checkpoint=()=>db.prepare("SELECT cursor FROM morning_promotion_progress WHERE kind='snapshots'").get().cursor;
+  assert.equal(checkpoint(),C.snapshotFactsPerPage);
+  const later=slot+3*86400000;
+  db.prepare("INSERT INTO morning_normalization_daily(day,status) VALUES('2099-01-18','idle')").run();
+  const recovery={...opts,allowSpare:true,currentComplete:true};
+  const realFetch=globalThis.fetch;
+  globalThis.fetch=async()=>assert.fail('provider fetch forbidden');
+  try {
+    for(let i=0;i<30;i++) {
+      const r=await runMorningPromotions(env,later+i*300000,recovery);
+      if(r.skipped) break;
+      assert.equal(r.freshness.captured,0);
+      assert.ok(r.pages<=C.promotionPagesPerRun);
+    }
+    assert.equal(db.prepare('SELECT status FROM official_snapshot_source_sync WHERE source_record_id=?').get(source)?.status,'complete');
+    assert.equal(db.prepare('SELECT COUNT(*) n FROM official_snapshot_observations').get().n,totalFacts);
+    assert.equal(db.prepare('SELECT COUNT(*) n FROM horse_start_points').get().n,90);
+    assert.equal(db.prepare('SELECT promotion_pages FROM morning_normalization_daily WHERE day=?').get(day).promotion_pages,1);
+    assert.equal(db.prepare("SELECT reserved_reads FROM morning_normalization_daily WHERE day='2099-01-18'").get().reserved_reads,0);
+  } finally {globalThis.fetch=realFetch}
+});

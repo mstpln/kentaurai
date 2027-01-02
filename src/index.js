@@ -10,7 +10,6 @@ import { getV75BackfillReport } from './import/v75-backfill-report.js';
 import { authorizeV75BackfillRequest, v75BackfillAuthSummary, v75BackfillWorkflowState } from './v75-backfill-auth.js';
 import { captureUpcomingOfficialGames, normalizeNextPendingOfficialGame } from './import/official-live-scheduled.js';
 import { syncOnePendingHorseStartPointSource } from './import/official-start-points.js';
-import { syncOnePendingOfficialSnapshotSource } from './import/official-snapshots.js';
 import { inspectPrivateRawSnapshotEvidence } from './storage-raw-source-diagnostic.js';
 import { inspectPrivateSnapshotReconciliationPage } from './storage-snapshot-reconciliation-reader.js';
 import { inspectHistoricalRestorationPage } from './storage-historical-recovery-page.js';
@@ -892,9 +891,11 @@ async function runMorningNormalizationContinuation(controller, env, options={}) 
   }
   const progress=await readMorningNormalization(env,day);
   if(progress?.status==='idle'||(progress?.status==='paused'&&progress.reason==='daily_batch_limit')) {
-    if(progress.freshness.startPoints===progress.freshness.normalized && progress.freshness.snapshots===progress.freshness.normalized)
-      return {skipped:true,reason:'normalization_and_promotions_idle',progress};
-    return runMorningPromotions(env,at.getTime(),options.promotionOptions);
+    const f=progress.freshness;
+    const currentComplete=f.startPoints===f.normalized && f.snapshots===f.normalized;
+    const allowSpare=progress.status==='idle' && f.pending<=f.sourceGaps;
+    if(currentComplete && !allowSpare) return {skipped:true,reason:'normalization_and_promotions_idle',progress};
+    return runMorningPromotions(env,at.getTime(),{...options.promotionOptions,allowSpare,currentComplete});
   }
   return runDailyLiveNormalization(env,at.getTime(),{continuation:true,...options.normalizationOptions});
 }
@@ -1241,9 +1242,11 @@ export async function handleScheduled(controller, env, options = {}) {
   await runStage('recent_start_points_promotion', observedEnv => syncOnePendingHorseStartPointSource(observedEnv, {
     minFetchedAt: recentPromotionCutoff
   }));
-  await runStage('recent_official_snapshot_promotion', observedEnv => syncOnePendingOfficialSnapshotSource(observedEnv, {
-    minFetchedAt: recentPromotionCutoff
-  }));
+  await runStage('recent_official_snapshot_promotion', async observedEnv => {
+    const page=await runMorningPromotions(observedEnv,controller.scheduledTime,{primarySnapshot:true});
+    if(page.reason==='promotion_page_failed'||page.reason==='abnormal_chunk') throw new Error(page.reason);
+    return {pages:page.pages,reason:page.reason,skipped:page.skipped};
+  });
 
   await checkpoint(true);
   return { skipped:false, recovery, parts, safety, usagePressure:pressure.level };

@@ -149,3 +149,80 @@ test('two 90-horse rounds finish across bounded real D1 batches without provider
   assert.equal(db.prepare("SELECT COUNT(*) AS n FROM betting_snapshots").get().n,180);
   assert.equal(db.prepare("SELECT COUNT(*) AS n FROM odds_snapshots").get().n,180);
 });
+
+test('continuation puts today first and resumes prior receipts only with spare budget',async()=>{
+  const {env,db}=createTestEnv();
+  morningCheckpoint(db,{level:'normal',allowExpansion:true});
+  for(const [id,date] of [['old','2099-01-12'],['expired','2099-01-11'],['current',DAY]]) {
+    seedReceipt(db,id,date,'normalized_verified_subset');
+  }
+  db.prepare("INSERT INTO morning_normalization_daily(day,status,promotion_pages) VALUES(?,'idle',?)").run(DAY,C.promotionPages-3);
+  const seen=[];
+  const promotionOptions={...opts,
+    startPoints:async(e,id)=>{
+      seen.push('points:'+id);
+      db.prepare("INSERT INTO horse_start_point_source_sync(source_record_id,status) VALUES(?,'complete')").run(id);
+      return {done:true};
+    },
+    snapshots:async(e,id)=>{
+      seen.push('snapshot:'+id);
+      db.prepare("INSERT INTO official_snapshot_source_sync(source_record_id,status) VALUES(?,'complete')").run(id);
+      return {done:true};
+    }};
+  const run=i=>handleScheduled({cron:NORMALIZATION_CONTINUATION_CRON,scheduledTime:START+(45+i*5)*60000},env,{promotionOptions});
+  assert.equal((await run(0)).reason,'daily_promotion_budget');
+  assert.deepEqual(seen,['points:current','snapshot:current','points:old']);
+  assert.equal((await run(0)).reason,'promotion_slot_unavailable');
+  assert.equal((await run(1)).reason,'daily_promotion_budget');
+  assert.equal(seen.length,3);
+  assert.equal((await readMorningNormalization(env,DAY)).promotionPages,C.promotionPages);
+});
+
+test('idle scheduler restores a prior receipt but excludes failures, active backfills and expired sources',async()=>{
+  const {env,db}=createTestEnv();
+  morningCheckpoint(db,{level:'normal',allowExpansion:true});
+  db.prepare("INSERT INTO morning_normalization_daily(day,status) VALUES(?,'idle')").run(DAY);
+  for(const [id,date] of [['old','2099-01-12'],['expired','2099-01-11'],['blocked','2099-01-14'],['capped','2099-01-13']]) {
+    seedReceipt(db,id,date,'normalized_verified_subset');
+    db.prepare("INSERT INTO horse_start_point_source_sync(source_record_id,status) VALUES(?,'complete')").run(id);
+  }
+  db.prepare("INSERT INTO v75_backfill_jobs(id,start_date,end_date,next_date,status,game_source_record_id) VALUES('job',?,?,?,'running','blocked')").run(DAY,DAY,DAY);
+  db.prepare("INSERT INTO morning_promotion_progress(source_record_id,kind,failures) VALUES('capped','snapshots',3)").run();
+  const seen=[];
+  const promotionOptions={...opts,snapshots:async(e,id)=>{
+    seen.push(id);
+    db.prepare("INSERT INTO official_snapshot_source_sync(source_record_id,status) VALUES(?,'complete')").run(id);
+    return {done:true};
+  }};
+  const run=i=>handleScheduled({cron:NORMALIZATION_CONTINUATION_CRON,scheduledTime:START+(45+i*5)*60000},env,{promotionOptions});
+  assert.equal((await run(0)).pages,1);
+  assert.deepEqual(seen,['old']);
+  assert.equal((await run(1)).reason,'normalization_and_promotions_idle');
+  assert.equal((await readMorningFreshness(env,DAY)).captured,0);
+});
+
+test('unreceipted game resumes within 72h while unrelated raw objects stay untouched',async()=>{
+  const {env,db}=createTestEnv();
+  morningCheckpoint(db,{level:'normal',allowExpansion:true});
+  for(const [id,date] of [['game','2099-01-14'],['other','2099-01-13'],['stale','2099-01-12']])
+    seedReceipt(db,id,date,'normalized_verified_subset');
+  db.prepare('DELETE FROM morning_capture_receipts').run();
+  db.prepare("UPDATE source_records SET external_id='calendar:synthetic' WHERE id='other'").run();
+  db.prepare("INSERT INTO morning_normalization_daily(day,status) VALUES(?,'idle')").run(DAY);
+  const seen=[];
+  const promotionOptions={...opts,snapshots:async(e,id,{cursor})=>{
+    seen.push([id,cursor]);
+    if(seen.length===1)return {done:false,nextCursor:8,counts:{}};
+    if(seen.length===2){
+      db.prepare("INSERT INTO official_snapshot_source_sync(source_record_id,status) VALUES(?,'failed')").run(id);
+      throw new Error('interrupted');
+    }
+    db.prepare("UPDATE official_snapshot_source_sync SET status='complete' WHERE source_record_id=?").run(id);
+    return {done:true};
+  }};
+  const run=i=>handleScheduled({cron:NORMALIZATION_CONTINUATION_CRON,scheduledTime:START+(45+i*5)*60000},env,{promotionOptions});
+  assert.equal((await run(0)).reason,'promotion_page_failed');
+  assert.equal((await run(1)).pages,1);
+  assert.deepEqual(seen,[['game',0],['game',8],['game',8]]);
+  assert.equal((await run(2)).reason,'normalization_and_promotions_idle');
+});

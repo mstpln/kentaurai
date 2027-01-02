@@ -145,30 +145,82 @@ export async function runDailyLiveNormalization(env, scheduledTime, options={}) 
   return run.status==='busy'?{runCount:0,maxRuns,finalStatus:'busy',pausedByBudget:true,reason:run.reason}:run;
 }
 
-// Promote only the exact morning captures, using existing replay-safe pages.
-// This shares the normalization lease and day budget; it cannot fetch providers.
+// Keep current receipts first. Only the pressure-approved continuation may
+// spend spare capacity on the previous three UTC capture days. Restrict
+// recovery to the recorded game and source, never the latest version of it.
+async function receiptTarget(env, day, { older=false, snapshotOnly=false }={}) {
+  // CROSS JOIN pins the indexed receipt range before the source PK lookup.
+  const firstDay=older ? iso(Date.parse(day)-3*86_400_000).slice(0,10) : day;
+  const needsPoints="COALESCE(hs.status,'pending')<>'complete' AND COALESCE(hp.failures,0)<3";
+  const needsSnapshots="COALESCE(ss.status,'pending')<>'complete' AND COALESCE(sp.failures,0)<3";
+  return env.DB.prepare(`SELECT mr.source_record_id,
+      CASE WHEN ${snapshotOnly?'0':needsPoints} THEN 'start_points' ELSE 'snapshots' END AS kind
+    FROM morning_capture_receipts mr CROSS JOIN source_records sr ON sr.id=mr.source_record_id
+    LEFT JOIN horse_start_point_source_sync hs ON hs.source_record_id=sr.id
+    LEFT JOIN official_snapshot_source_sync ss ON ss.source_record_id=sr.id
+    LEFT JOIN morning_promotion_progress hp ON hp.source_record_id=sr.id AND hp.kind='start_points'
+    LEFT JOIN morning_promotion_progress sp ON sp.source_record_id=sr.id AND sp.kind='snapshots'
+    WHERE mr.day>=? AND mr.day ${older?'<':'<='} ? AND sr.quality_status='normalized_verified_subset'
+      AND sr.source_type='official_provider' AND sr.raw_object_key IS NOT NULL
+      AND sr.external_id='game:'||mr.game_id AND sr.fetched_at=mr.fetched_at AND substr(sr.fetched_at,1,10)=mr.day
+      AND sr.id NOT IN (SELECT j.game_source_record_id FROM v75_backfill_jobs j
+        WHERE j.game_source_record_id IS NOT NULL AND j.status IN ('running','failed'))
+      AND ((${snapshotOnly?'0':needsPoints}) OR (${needsSnapshots}))
+    ORDER BY mr.day, CASE WHEN instr(mr.game_id,?)>0 THEN 0 ELSE 1 END,mr.game_id LIMIT 1`)
+    .bind(firstDay,day,day).first();
+}
+
+// Preserve the original rolling 72h sweep for normalized games without a
+// morning receipt. Never sweep calendar, race or other non-game payloads.
+async function spareTarget(env, slot) {
+  const day=slot.slice(0,10);
+  const receipt=await receiptTarget(env,day,{older:true});
+  if(receipt) return receipt;
+  return env.DB.prepare(`SELECT sr.id AS source_record_id,'snapshots' AS kind
+    FROM source_records sr
+    LEFT JOIN official_snapshot_source_sync ss ON ss.source_record_id=sr.id
+    LEFT JOIN morning_promotion_progress sp ON sp.source_record_id=sr.id AND sp.kind='snapshots'
+    WHERE sr.source_type='official_provider' AND sr.quality_status='normalized_verified_subset'
+      AND sr.raw_object_key IS NOT NULL AND sr.fetched_at>=? AND sr.fetched_at<=?
+      AND sr.external_id GLOB 'game:*' AND COALESCE(sp.failures,0)<3
+      AND (ss.source_record_id IS NULL OR (ss.status='failed' AND sp.failures>0))
+      AND NOT EXISTS (SELECT 1 FROM morning_capture_receipts mr WHERE mr.day=substr(sr.fetched_at,1,10)
+        AND mr.game_id=substr(sr.external_id,6) AND mr.source_record_id=sr.id)
+      AND sr.id NOT IN (SELECT j.game_source_record_id FROM v75_backfill_jobs j
+        WHERE j.game_source_record_id IS NOT NULL AND j.status IN ('running','failed'))
+    ORDER BY sr.fetched_at,sr.id LIMIT 1`).bind(iso(Date.parse(slot)-3*86_400_000),slot).first();
+}
+
 export async function runMorningPromotions(env, scheduledTime, options={}) {
   const slot=iso(scheduledTime),day=slot.slice(0,10),now=options.clock||Date.now,started=now();
+  const primary=options.primarySnapshot===true;
+  const spare=!primary && options.allowSpare===true;
+  if(spare && options.currentComplete && !(await spareTarget(env,slot)))
+    return {skipped:true,reason:'normalization_and_promotions_idle'};
   return withLiveNormalizationLease(env,async token=>{
-    const claimed=await env.DB.prepare(`UPDATE morning_normalization_daily SET last_slot=?,updated_at=?
-      WHERE day=? AND (last_slot IS NULL OR last_slot<?) AND stop_reason IS NOT 'abnormal_chunk'`)
-      .bind(slot,iso(now()),day,slot).run();
-    if(Number(claimed.meta?.changes)!==1) return {skipped:true,reason:'promotion_slot_unavailable'};
+    // The primary orchestrator already claimed this slot for normalization.
+    // Its durable stage checkpoint prevents redelivery. Never advance last_slot here.
+    if(primary) {
+      const row=await env.DB.prepare(`SELECT 1 AS allowed FROM morning_normalization_daily
+        WHERE day=? AND last_slot=? AND stop_reason IS NOT 'abnormal_chunk'`).bind(day,slot).first();
+      if(!row) return {skipped:true,reason:'promotion_slot_unavailable'};
+    } else {
+      const claimed=await env.DB.prepare(`UPDATE morning_normalization_daily SET last_slot=?,updated_at=?
+        WHERE day=? AND (last_slot IS NULL OR last_slot<?) AND stop_reason IS NOT 'abnormal_chunk'`)
+        .bind(slot,iso(now()),day,slot).run();
+      if(Number(claimed.meta?.changes)!==1) return {skipped:true,reason:'promotion_slot_unavailable'};
+    }
     let pages=0,reason=null;
-    for(let i=0;i<C.promotionPagesPerRun;i++) {
+    for(let i=0;i<(primary?1:C.promotionPagesPerRun);i++) {
       if(now()-started>=C.maxRunMs-C.maxChunkMs){reason='invocation_time';break;}
       if(!(await (options.automation||getAutomationControl)(env)).enabled){reason='automation_paused';break;}
-      const target=await env.DB.prepare(`SELECT mr.source_record_id,
-        CASE WHEN COALESCE(hs.status,'pending')<>'complete' AND COALESCE(hp.failures,0)<3 THEN 'start_points' ELSE 'snapshots' END AS kind
-        FROM morning_capture_receipts mr JOIN source_records sr ON sr.id=mr.source_record_id
-        LEFT JOIN horse_start_point_source_sync hs ON hs.source_record_id=sr.id
-        LEFT JOIN official_snapshot_source_sync ss ON ss.source_record_id=sr.id
-        LEFT JOIN morning_promotion_progress hp ON hp.source_record_id=sr.id AND hp.kind='start_points'
-        LEFT JOIN morning_promotion_progress sp ON sp.source_record_id=sr.id AND sp.kind='snapshots'
-        WHERE mr.day=? AND sr.quality_status='normalized_verified_subset'
-        AND ((COALESCE(hs.status,'pending')<>'complete' AND COALESCE(hp.failures,0)<3)
-          OR (COALESCE(ss.status,'pending')<>'complete' AND COALESCE(sp.failures,0)<3))
-        ORDER BY CASE WHEN instr(mr.game_id,?)>0 THEN 0 ELSE 1 END,mr.game_id LIMIT 1`).bind(day,day).first();
+      let target=await receiptTarget(env,day,{snapshotOnly:primary});
+      if(!target && spare) {
+        const f=await readMorningFreshness(env,day);
+        if(f.pending<=f.sourceGaps && f.startPoints===f.normalized && f.snapshots===f.normalized)
+          target=await spareTarget(env,slot);
+        else {reason='current_capture_incomplete';break;}
+      }
       if(!target){reason='promotion_queue_empty';break;}
       const reservation=await env.DB.prepare(`UPDATE morning_normalization_daily SET promotion_pages=promotion_pages+1,
         reserved_reads=reserved_reads+?,reserved_writes=reserved_writes+?,updated_at=? WHERE day=? AND promotion_pages<?
@@ -178,9 +230,10 @@ export async function runMorningPromotions(env, scheduledTime, options={}) {
       if(Number(reservation.meta?.changes)!==1){reason='daily_promotion_budget';break;}
       const id=target.source_record_id,kind=target.kind;
       const old=await env.DB.prepare('SELECT cursor,counts_json FROM morning_promotion_progress WHERE source_record_id=? AND kind=?').bind(id,kind).first();
-      const cursor=old?.cursor||0,counts=old?.counts_json?JSON.parse(old.counts_json):undefined;
+      const cursor=old?.cursor||0;
       let observed;
       try {
+        const counts=old?.counts_json?JSON.parse(old.counts_json):undefined;
         observed=await observeD1Operation(env,'morning_cron:promotion_page',async pageEnv=>kind==='start_points'
           ?(options.startPoints||syncHorseStartPointsPage)(pageEnv,id,{cursor})
           :(options.snapshots||syncOfficialSnapshotPage)(pageEnv,id,{cursor,counts,maxFacts:C.snapshotFactsPerPage}),
@@ -200,7 +253,7 @@ export async function runMorningPromotions(env, scheduledTime, options={}) {
         // A failed/uncertain page retains its reservation and cursor.
         await env.DB.prepare(`INSERT INTO morning_promotion_progress(source_record_id,kind,cursor,counts_json,failures)
           VALUES(?,?,?,?,1) ON CONFLICT(source_record_id,kind) DO UPDATE SET failures=failures+1`)
-          .bind(id,kind,cursor,counts?JSON.stringify(counts):null).run();
+          .bind(id,kind,cursor,old?.counts_json??null).run();
         const cost=observed?.metrics||error.costSafety?.metrics||{},extraRead=Math.max(0,(count(cost.rowsRead)||0)-C.reserveReads),extraWrite=Math.max(0,(count(cost.rowsWritten)||0)-C.reserveWrites);
         if(extraRead||extraWrite) await env.DB.prepare(`UPDATE morning_normalization_daily SET stop_reason='abnormal_chunk',rows_read=rows_read+?,rows_written=rows_written+? WHERE day=?`).bind(extraRead,extraWrite,day).run();
         reason=extraRead||extraWrite?'abnormal_chunk':'promotion_page_failed';break;
