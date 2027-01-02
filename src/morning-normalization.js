@@ -149,12 +149,13 @@ export async function runDailyLiveNormalization(env, scheduledTime, options={}) 
 // spend spare capacity on the previous three UTC capture days. Restrict
 // recovery to the recorded game and source, never the latest version of it.
 async function receiptTarget(env, day, { older=false, snapshotOnly=false }={}) {
+  // CROSS JOIN pins the indexed receipt range before the source PK lookup.
   const firstDay=older ? iso(Date.parse(day)-3*86_400_000).slice(0,10) : day;
   const needsPoints="COALESCE(hs.status,'pending')<>'complete' AND COALESCE(hp.failures,0)<3";
   const needsSnapshots="COALESCE(ss.status,'pending')<>'complete' AND COALESCE(sp.failures,0)<3";
   return env.DB.prepare(`SELECT mr.source_record_id,
       CASE WHEN ${snapshotOnly?'0':needsPoints} THEN 'start_points' ELSE 'snapshots' END AS kind
-    FROM morning_capture_receipts mr JOIN source_records sr ON sr.id=mr.source_record_id
+    FROM morning_capture_receipts mr CROSS JOIN source_records sr ON sr.id=mr.source_record_id
     LEFT JOIN horse_start_point_source_sync hs ON hs.source_record_id=sr.id
     LEFT JOIN official_snapshot_source_sync ss ON ss.source_record_id=sr.id
     LEFT JOIN morning_promotion_progress hp ON hp.source_record_id=sr.id AND hp.kind='start_points'
@@ -162,8 +163,8 @@ async function receiptTarget(env, day, { older=false, snapshotOnly=false }={}) {
     WHERE mr.day>=? AND mr.day ${older?'<':'<='} ? AND sr.quality_status='normalized_verified_subset'
       AND sr.source_type='official_provider' AND sr.raw_object_key IS NOT NULL
       AND sr.external_id='game:'||mr.game_id AND sr.fetched_at=mr.fetched_at AND substr(sr.fetched_at,1,10)=mr.day
-      AND NOT EXISTS (SELECT 1 FROM v75_backfill_jobs j WHERE j.game_source_record_id=sr.id
-        AND j.status IN ('running','failed'))
+      AND sr.id NOT IN (SELECT j.game_source_record_id FROM v75_backfill_jobs j
+        WHERE j.game_source_record_id IS NOT NULL AND j.status IN ('running','failed'))
       AND ((${snapshotOnly?'0':needsPoints}) OR (${needsSnapshots}))
     ORDER BY mr.day, CASE WHEN instr(mr.game_id,?)>0 THEN 0 ELSE 1 END,mr.game_id LIMIT 1`)
     .bind(firstDay,day,day).first();
@@ -185,8 +186,8 @@ async function spareTarget(env, slot) {
       AND (ss.source_record_id IS NULL OR (ss.status='failed' AND sp.failures>0))
       AND NOT EXISTS (SELECT 1 FROM morning_capture_receipts mr WHERE mr.day=substr(sr.fetched_at,1,10)
         AND mr.game_id=substr(sr.external_id,6) AND mr.source_record_id=sr.id)
-      AND NOT EXISTS (SELECT 1 FROM v75_backfill_jobs j WHERE j.game_source_record_id=sr.id
-        AND j.status IN ('running','failed'))
+      AND sr.id NOT IN (SELECT j.game_source_record_id FROM v75_backfill_jobs j
+        WHERE j.game_source_record_id IS NOT NULL AND j.status IN ('running','failed'))
     ORDER BY sr.fetched_at,sr.id LIMIT 1`).bind(iso(Date.parse(slot)-3*86_400_000),slot).first();
 }
 
