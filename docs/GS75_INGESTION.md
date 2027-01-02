@@ -7,9 +7,11 @@ V75 has 7 legs (SEK 0.60); V86 has 8 legs (SEK 0.25); historical V85
 has 8 legs (SEK 0.50). Exact three spike legs is still compulsory for
 registered systems.
 
-Import **only ATG sport `trot`**. Monté is trotting and allowed; gallop,
-mixed and unverified disciplines are not. Country and track name are not
-evidence of sport; verified international trot is allowed.
+Require ATG calendar track sport `trot` for scheduled games. A race can
+declare `trot` or `monté` (ridden trotting). Only the race-level value
+is mapped for validation. Raw facts retain the original value. Never infer
+discipline from a name, country or start method. Reject gallop, mixed
+disciplines and unverified games, including conflicting track evidence.
 
 Do not persist any gallop game, race, horse, jockey, trainer, start or
 result in normalized D1. The existing once-per-day raw calendar R2
